@@ -1,0 +1,22 @@
+services:
+  db:
+    image: mysql:8.4
+    container_name: fyp-mysql
+    environment:
+      MYSQL_DATABASE: railway
+      MYSQL_USER: railway
+      MYSQL_PASSWORD: railway
+      MYSQL_ROOT_PASSWORD: railwayroot
+    ports:
+      - "3306:3306"
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./database:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-urailway", "-prailway"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  mysql_data:

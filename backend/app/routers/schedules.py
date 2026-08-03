@@ -1,28 +1,36 @@
-from datetime import date, datetime, time
+from datetime import date as date_type
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy import func, or_
+from sqlalchemy.orm import Session, aliased, joinedload
 
 from app.db import get_db
 from app.deps import get_current_user
-from app.models import ACTIVE_TICKET_STATUSES, Route, Schedule, Ticket, Train, User, seat_labels
-from app.schemas import ScheduleOut, SeatMapOut, SeatOut
+from app.models import (
+    ACTIVE_TICKET_STATUSES,
+    Schedule,
+    ScheduleStop,
+    Station,
+    Ticket,
+    User,
+    seat_labels,
+    segment_fare,
+)
+from app.schemas import ScheduleOut, SeatMapOut, SeatOut, SegmentOut
+from app.serializers import schedule_out, schedule_path
 
 router = APIRouter(prefix="/schedules", tags=["schedules"])
 
 
-def _schedule_out(schedule: Schedule, remaining: int | None = None) -> ScheduleOut:
-    return ScheduleOut(
-        id=schedule.id,
-        train_id=schedule.train_id,
-        route_id=schedule.route_id,
-        train_code=schedule.train.code,
-        origin=schedule.route.origin,
-        destination=schedule.route.destination,
-        depart_at=schedule.depart_at,
-        arrive_at=schedule.arrive_at,
-        price=schedule.price,
-        remaining_seats=remaining,
+def _active_seat_count(db: Session, schedule_id: int) -> int:
+    return (
+        db.query(func.count(Ticket.id))
+        .filter(
+            Ticket.schedule_id == schedule_id,
+            Ticket.status.in_(ACTIVE_TICKET_STATUSES),
+        )
+        .scalar()
+        or 0
     )
 
 
@@ -38,36 +46,94 @@ def _taken_seats(db: Session, schedule_id: int) -> set[str]:
     return {row[0] for row in rows}
 
 
-@router.get("/search", response_model=list[ScheduleOut])
+def _load_schedule(db: Session, schedule_id: int) -> Schedule:
+    schedule = (
+        db.query(Schedule)
+        .options(
+            joinedload(Schedule.train),
+            joinedload(Schedule.stops).joinedload(ScheduleStop.station),
+        )
+        .filter(Schedule.id == schedule_id)
+        .first()
+    )
+    if schedule is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
+    return schedule
+
+
+@router.get("/search", response_model=list[SegmentOut])
 def search(
     origin: str = Query(min_length=1),
     destination: str = Query(min_length=1),
-    date: date = Query(),
+    date: date_type = Query(),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
-) -> list[ScheduleOut]:
-    start = datetime.combine(date, time.min)
-    end = datetime.combine(date, time.max)
+) -> list[SegmentOut]:
+    """Find runs that call at `origin` before `destination` on that date.
+
+    A run counts as a match when the boarding stop comes earlier in the path
+    than the alighting stop, so mid-route stations are bookable too.
+    """
+    board_stop = aliased(ScheduleStop)
+    alight_stop = aliased(ScheduleStop)
+    board_station = aliased(Station)
+    alight_station = aliased(Station)
+
+    origin_text = origin.strip()
+    destination_text = destination.strip()
+
     rows = (
-        db.query(Schedule)
-        .join(Schedule.route)
-        .join(Schedule.train)
-        .options(joinedload(Schedule.route), joinedload(Schedule.train))
-        .filter(
-            Route.origin == origin.strip(),
-            Route.destination == destination.strip(),
-            Schedule.depart_at >= start,
-            Schedule.depart_at <= end,
+        db.query(Schedule, board_stop, alight_stop)
+        .join(board_stop, board_stop.schedule_id == Schedule.id)
+        .join(alight_stop, alight_stop.schedule_id == Schedule.id)
+        .join(board_station, board_station.id == board_stop.station_id)
+        .join(alight_station, alight_station.id == alight_stop.station_id)
+        .options(
+            joinedload(Schedule.train),
+            joinedload(Schedule.stops).joinedload(ScheduleStop.station),
         )
-        .order_by(Schedule.depart_at)
+        .filter(
+            Schedule.service_date == date,
+            board_stop.seq < alight_stop.seq,
+            or_(board_station.name == origin_text, board_station.code == origin_text),
+            or_(
+                alight_station.name == destination_text,
+                alight_station.code == destination_text,
+            ),
+        )
+        .order_by(board_stop.depart_at)
         .all()
     )
-    out: list[ScheduleOut] = []
-    for schedule in rows:
-        taken = _taken_seats(db, schedule.id)
-        remaining = max(schedule.train.capacity - len(taken), 0)
-        out.append(_schedule_out(schedule, remaining))
+
+    out: list[SegmentOut] = []
+    for schedule, board, alight in rows:
+        remaining = max(schedule.train.capacity - _active_seat_count(db, schedule.id), 0)
+        out.append(
+            SegmentOut(
+                schedule_id=schedule.id,
+                train_code=schedule.train.code,
+                service_date=schedule.service_date,
+                board_station_id=board.station_id,
+                alight_station_id=alight.station_id,
+                origin=board.station.name,
+                destination=alight.station.name,
+                depart_at=board.depart_at,
+                arrive_at=alight.arrive_at,
+                fare=segment_fare(board, alight),
+                path=schedule_path(schedule),
+                remaining_seats=remaining,
+            )
+        )
     return out
+
+
+@router.get("/{schedule_id}", response_model=ScheduleOut)
+def schedule_detail(
+    schedule_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+) -> ScheduleOut:
+    return schedule_out(_load_schedule(db, schedule_id))
 
 
 @router.get("/{schedule_id}/seats", response_model=SeatMapOut)
@@ -76,14 +142,9 @@ def seat_map(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> SeatMapOut:
-    schedule = (
-        db.query(Schedule)
-        .options(joinedload(Schedule.train))
-        .filter(Schedule.id == schedule_id)
-        .first()
-    )
-    if schedule is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
+    schedule = _load_schedule(db, schedule_id)
+    # A seat is taken for the whole run. Per-segment availability (a seat free
+    # on a leg nobody occupies) is the segment-inventory extension.
     taken = _taken_seats(db, schedule.id)
     seats = [
         SeatOut(seat_no=label, taken=label in taken)

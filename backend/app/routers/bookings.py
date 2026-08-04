@@ -1,12 +1,22 @@
 import secrets
+from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_db
 from app.deps import get_current_user
-from app.models import ACTIVE_TICKET_STATUSES, Schedule, Ticket, User, seat_labels
-from app.schemas import BookingIn, BookingOut, TicketOut
+from app.models import (
+    ACTIVE_TICKET_STATUSES,
+    Schedule,
+    ScheduleStop,
+    Ticket,
+    User,
+    seat_labels,
+    segment_fare,
+)
+from app.schemas import BookingIn, BookingOut
+from app.serializers import ticket_out
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
@@ -21,7 +31,8 @@ def _group(tickets: list[Ticket]) -> BookingOut:
     return BookingOut(
         booking_ref=tickets[0].booking_ref,
         status=status_value,
-        tickets=[TicketOut.model_validate(t) for t in tickets],
+        total_fare=sum((Decimal(t.fare) for t in tickets), Decimal("0.00")),
+        tickets=[ticket_out(t) for t in tickets],
     )
 
 
@@ -50,12 +61,30 @@ def create_booking(
         )
     schedule = (
         db.query(Schedule)
-        .options(joinedload(Schedule.train))
+        .options(
+            joinedload(Schedule.train),
+            joinedload(Schedule.stops).joinedload(ScheduleStop.station),
+        )
         .filter(Schedule.id == body.schedule_id)
         .first()
     )
     if schedule is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
+
+    stops = {stop.station_id: stop for stop in schedule.stops}
+    board = stops.get(body.board_station_id)
+    alight = stops.get(body.alight_station_id)
+    if board is None or alight is None:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "This train does not call at the requested station",
+        )
+    if board.seq >= alight.seq:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Boarding station must come before the alighting station",
+        )
+    fare = segment_fare(board, alight)
 
     wanted = [s.strip().upper() for s in body.seat_nos]
     if len(set(wanted)) != len(wanted):
@@ -67,6 +96,8 @@ def create_booking(
 
     # Phase 1: naive check-then-insert (no row lock). Phase 2 will add a unique
     # constraint + transaction so two users cannot take the same seat.
+    # A seat is treated as taken for the whole run; per-segment availability
+    # would compare board/alight sequences instead.
     taken = {
         row[0]
         for row in db.query(Ticket.seat_no)
@@ -86,8 +117,11 @@ def create_booking(
         ticket = Ticket(
             user_id=user.id,
             schedule_id=schedule.id,
+            board_stop_id=board.id,
+            alight_stop_id=alight.id,
             seat_no=seat_no,
             passenger_name=name.strip() or "Passenger",
+            fare=fare,
             status="reserved",
             booking_ref=ref,
         )

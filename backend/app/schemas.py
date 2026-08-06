@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
@@ -27,6 +27,19 @@ class UserOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class StationIn(BaseModel):
+    code: str = Field(min_length=1, max_length=16)
+    name: str = Field(min_length=1, max_length=64)
+
+
+class StationOut(BaseModel):
+    id: int
+    code: str
+    name: str
+
+    model_config = {"from_attributes": True}
+
+
 class TrainIn(BaseModel):
     code: str = Field(min_length=1, max_length=32)
     capacity: int = Field(gt=0, le=200)
@@ -40,40 +53,57 @@ class TrainOut(BaseModel):
     model_config = {"from_attributes": True}
 
 
-class RouteIn(BaseModel):
-    origin: str = Field(min_length=1, max_length=64)
-    destination: str = Field(min_length=1, max_length=64)
+class ScheduleStopIn(BaseModel):
+    station_id: int
+    arrive_at: datetime | None = None
+    depart_at: datetime | None = None
+    fare_from_origin: Decimal = Field(ge=0, default=Decimal("0.00"))
 
 
-class RouteOut(BaseModel):
+class ScheduleStopOut(BaseModel):
     id: int
-    origin: str
-    destination: str
-
-    model_config = {"from_attributes": True}
+    seq: int
+    station_id: int
+    station_code: str
+    station_name: str
+    arrive_at: datetime | None
+    depart_at: datetime | None
+    fare_from_origin: Decimal
 
 
 class ScheduleIn(BaseModel):
     train_id: int
-    route_id: int
-    depart_at: datetime
-    arrive_at: datetime
-    price: Decimal = Field(gt=0)
+    service_date: date
+    stops: list[ScheduleStopIn] = Field(min_length=2)
 
 
 class ScheduleOut(BaseModel):
     id: int
     train_id: int
-    route_id: int
     train_code: str
+    service_date: date
     origin: str
     destination: str
-    depart_at: datetime
-    arrive_at: datetime
-    price: Decimal
-    remaining_seats: int | None = None
+    depart_at: datetime | None
+    arrive_at: datetime | None
+    stops: list[ScheduleStopOut]
 
-    model_config = {"from_attributes": True}
+
+class SegmentOut(BaseModel):
+    """One bookable origin-to-destination leg of a run."""
+
+    schedule_id: int
+    train_code: str
+    service_date: date
+    board_station_id: int
+    alight_station_id: int
+    origin: str
+    destination: str
+    depart_at: datetime | None
+    arrive_at: datetime | None
+    fare: Decimal
+    path: str
+    remaining_seats: int | None = None
 
 
 class SeatOut(BaseModel):
@@ -90,6 +120,8 @@ class SeatMapOut(BaseModel):
 
 class BookingIn(BaseModel):
     schedule_id: int
+    board_station_id: int
+    alight_station_id: int
     seat_nos: list[str] = Field(min_length=1)
     passenger_names: list[str] = Field(min_length=1)
 
@@ -99,15 +131,17 @@ class TicketOut(BaseModel):
     schedule_id: int
     seat_no: str
     passenger_name: str
+    origin: str
+    destination: str
+    fare: Decimal
     status: str
     booking_ref: str
-
-    model_config = {"from_attributes": True}
 
 
 class BookingOut(BaseModel):
     booking_ref: str
     status: str
+    total_fare: Decimal
     tickets: list[TicketOut]
 
 
@@ -115,4 +149,3 @@ class AdminTicketOut(TicketOut):
     user_id: int
     user_email: str
     created_at: datetime
-

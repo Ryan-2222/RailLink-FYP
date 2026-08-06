@@ -1,16 +1,73 @@
-from datetime import datetime, timedelta
+from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 
 from sqlalchemy.orm import Session
 
 from app.db import Base, SessionLocal, engine
-from app.models import Route, Schedule, Train, User
+from app.models import Schedule, ScheduleStop, Station, Train, User
 from app.security import hash_password
+
+STATIONS = [
+    ("HKW", "Hong Kong West Kowloon"),
+    ("FTN", "Futian"),
+    ("SZN", "Shenzhen North"),
+    ("HMN", "Humen"),
+    ("GZS", "Guangzhou South"),
+]
+
+# (station_code, arrive_min, depart_min, fare_from_origin) — minutes after midnight.
+PATTERNS: dict[str, tuple[int, list[tuple[str, int | None, int | None, str]]]] = {
+    "G6531": (
+        16,
+        [
+            ("HKW", None, 495, "0.00"),
+            ("FTN", 509, 511, "68.00"),
+            ("SZN", 518, 520, "75.00"),
+            ("HMN", 538, 540, "207.00"),
+            ("GZS", 562, None, "247.00"),
+        ],
+    ),
+    "G6532": (
+        16,
+        [
+            ("GZS", None, 605, "0.00"),
+            ("HMN", 624, 626, "40.00"),
+            ("SZN", 645, 647, "172.00"),
+            ("FTN", 654, 656, "179.00"),
+            ("HKW", 670, None, "247.00"),
+        ],
+    ),
+    "G6581": (
+        20,
+        [
+            ("HKW", None, 540, "0.00"),
+            ("SZN", 558, None, "75.00"),
+        ],
+    ),
+    "G6551": (
+        16,
+        [
+            ("HKW", None, 750, "0.00"),
+            ("HMN", 790, None, "207.00"),
+        ],
+    ),
+}
 
 
 def _user(db: Session, email: str, password: str, is_admin: bool) -> None:
     if db.query(User).filter(User.email == email).first():
         return
     db.add(User(email=email, password_hash=hash_password(password), is_admin=is_admin))
+
+
+def _station(db: Session, code: str, name: str) -> Station:
+    station = db.query(Station).filter(Station.code == code).first()
+    if station:
+        return station
+    station = Station(code=code, name=name)
+    db.add(station)
+    db.flush()
+    return station
 
 
 def _train(db: Session, code: str, capacity: int) -> Train:
@@ -23,48 +80,38 @@ def _train(db: Session, code: str, capacity: int) -> Train:
     return train
 
 
-def _route(db: Session, origin: str, destination: str) -> Route:
-    route = (
-        db.query(Route)
-        .filter(Route.origin == origin, Route.destination == destination)
-        .first()
-    )
-    if route:
-        return route
-    route = Route(origin=origin, destination=destination)
-    db.add(route)
-    db.flush()
-    return route
+def _at(service_date: date, minutes: int | None) -> datetime | None:
+    if minutes is None:
+        return None
+    return datetime.combine(service_date, time.min) + timedelta(minutes=minutes)
 
 
 def _schedule(
     db: Session,
     train: Train,
-    route: Route,
-    depart: datetime,
-    arrive: datetime,
-    price: str,
+    service_date: date,
+    stations: dict[str, Station],
+    pattern: list[tuple[str, int | None, int | None, str]],
 ) -> None:
     exists = (
         db.query(Schedule)
-        .filter(
-            Schedule.train_id == train.id,
-            Schedule.route_id == route.id,
-            Schedule.depart_at == depart,
-        )
+        .filter(Schedule.train_id == train.id, Schedule.service_date == service_date)
         .first()
     )
     if exists:
         return
-    db.add(
-        Schedule(
-            train_id=train.id,
-            route_id=route.id,
-            depart_at=depart,
-            arrive_at=arrive,
-            price=price,
+    schedule = Schedule(train_id=train.id, service_date=service_date)
+    schedule.stops = [
+        ScheduleStop(
+            station_id=stations[code].id,
+            seq=seq,
+            arrive_at=_at(service_date, arrive_min),
+            depart_at=_at(service_date, depart_min),
+            fare_from_origin=Decimal(fare),
         )
-    )
+        for seq, (code, arrive_min, depart_min, fare) in enumerate(pattern)
+    ]
+    db.add(schedule)
 
 
 def run() -> None:
@@ -74,22 +121,13 @@ def run() -> None:
         _user(db, "admin@example.com", "admin123", True)
         _user(db, "user@example.com", "user12345", False)
 
-        g6531 = _train(db, "G6531", 16)
-        g6532 = _train(db, "G6532", 16)
-        g6581 = _train(db, "G6581", 20)
+        stations = {code: _station(db, code, name) for code, name in STATIONS}
 
-        hk_gz = _route(db, "Hong Kong West Kowloon", "Guangzhou South")
-        gz_hk = _route(db, "Guangzhou South", "Hong Kong West Kowloon")
-        hk_sz = _route(db, "Hong Kong West Kowloon", "Shenzhen North")
-        sz_hk = _route(db, "Shenzhen North", "Hong Kong West Kowloon")
-
-        today = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
-        for day in range(7):
-            d = today + timedelta(days=day)
-            _schedule(db, g6531, hk_gz, d.replace(hour=8, minute=15), d.replace(hour=9, minute=10), "342.00")
-            _schedule(db, g6532, gz_hk, d.replace(hour=10, minute=5), d.replace(hour=11, minute=0), "342.00")
-            _schedule(db, g6581, hk_sz, d.replace(hour=9, minute=0), d.replace(hour=9, minute=18), "80.00")
-            _schedule(db, g6581, sz_hk, d.replace(hour=18, minute=30), d.replace(hour=18, minute=48), "80.00")
+        today = date.today()
+        for train_code, (capacity, pattern) in PATTERNS.items():
+            train = _train(db, train_code, capacity)
+            for day in range(7):
+                _schedule(db, train, today + timedelta(days=day), stations, pattern)
 
         db.commit()
         print("Seed OK. Logins:")

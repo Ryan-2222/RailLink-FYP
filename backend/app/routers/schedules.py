@@ -1,17 +1,16 @@
 from datetime import date as date_type
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_
+from sqlalchemy import or_
 from sqlalchemy.orm import Session, aliased, joinedload
 
 from app.db import get_db
 from app.deps import get_current_user
+from app.inventory import seats_sold_on_segment, taken_seats
 from app.models import (
-    ACTIVE_TICKET_STATUSES,
     Schedule,
     ScheduleStop,
     Station,
-    Ticket,
     User,
     seat_labels,
     segment_fare,
@@ -20,30 +19,6 @@ from app.schemas import ScheduleOut, SeatMapOut, SeatOut, SegmentOut
 from app.serializers import schedule_out, schedule_path
 
 router = APIRouter(prefix="/schedules", tags=["schedules"])
-
-
-def _active_seat_count(db: Session, schedule_id: int) -> int:
-    return (
-        db.query(func.count(Ticket.id))
-        .filter(
-            Ticket.schedule_id == schedule_id,
-            Ticket.status.in_(ACTIVE_TICKET_STATUSES),
-        )
-        .scalar()
-        or 0
-    )
-
-
-def _taken_seats(db: Session, schedule_id: int) -> set[str]:
-    rows = (
-        db.query(Ticket.seat_no)
-        .filter(
-            Ticket.schedule_id == schedule_id,
-            Ticket.status.in_(ACTIVE_TICKET_STATUSES),
-        )
-        .all()
-    )
-    return {row[0] for row in rows}
 
 
 def _load_schedule(db: Session, schedule_id: int) -> Schedule:
@@ -107,7 +82,8 @@ def search(
 
     out: list[SegmentOut] = []
     for schedule, board, alight in rows:
-        remaining = max(schedule.train.capacity - _active_seat_count(db, schedule.id), 0)
+        sold = seats_sold_on_segment(db, schedule.id, board.seq, alight.seq)
+        remaining = max(schedule.train.capacity - sold, 0)
         out.append(
             SegmentOut(
                 schedule_id=schedule.id,
@@ -139,13 +115,31 @@ def schedule_detail(
 @router.get("/{schedule_id}/seats", response_model=SeatMapOut)
 def seat_map(
     schedule_id: int,
+    board_station_id: int | None = Query(default=None),
+    alight_station_id: int | None = Query(default=None),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> SeatMapOut:
+    """Seat map for a journey, or for the whole run when no stations are given."""
     schedule = _load_schedule(db, schedule_id)
-    # A seat is taken for the whole run. Per-segment availability (a seat free
-    # on a leg nobody occupies) is the segment-inventory extension.
-    taken = _taken_seats(db, schedule.id)
+    board_seq = alight_seq = None
+    if board_station_id is not None or alight_station_id is not None:
+        stops = {stop.station_id: stop for stop in schedule.stops}
+        board = stops.get(board_station_id)
+        alight = stops.get(alight_station_id)
+        if board is None or alight is None:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "This train does not call at the requested station",
+            )
+        if board.seq >= alight.seq:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Boarding station must come before the alighting station",
+            )
+        board_seq, alight_seq = board.seq, alight.seq
+
+    taken = taken_seats(db, schedule.id, board_seq, alight_seq)
     seats = [
         SeatOut(seat_no=label, taken=label in taken)
         for label in seat_labels(schedule.train.capacity)

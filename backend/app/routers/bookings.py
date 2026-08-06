@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_db
 from app.deps import get_current_user
+from app.inventory import overlaps_segment
 from app.models import (
     ACTIVE_TICKET_STATUSES,
     Schedule,
@@ -94,10 +95,8 @@ def create_booking(
     if unknown:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown seats: {unknown}")
 
-    # Phase 1: naive check-then-insert (no row lock). Phase 2 will add a unique
-    # constraint + transaction so two users cannot take the same seat.
-    # A seat is treated as taken for the whole run; per-segment availability
-    # would compare board/alight sequences instead.
+    # Phase 1: naive check-then-insert (no row lock). Phase 2 will add a
+    # transaction so two users cannot take the same seat at the same moment.
     taken = {
         row[0]
         for row in db.query(Ticket.seat_no)
@@ -105,11 +104,15 @@ def create_booking(
             Ticket.schedule_id == schedule.id,
             Ticket.status.in_(ACTIVE_TICKET_STATUSES),
             Ticket.seat_no.in_(wanted),
+            overlaps_segment(board.seq, alight.seq),
         )
         .all()
     }
     if taken:
-        raise HTTPException(status.HTTP_409_CONFLICT, f"Seats already taken: {sorted(taken)}")
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"Seats already taken on this part of the journey: {sorted(taken)}",
+        )
 
     ref = _booking_ref()
     tickets: list[Ticket] = []

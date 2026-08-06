@@ -3,9 +3,10 @@
 -- Manual: docker exec -i fyp-mysql mysql -urailway -prailway railway < database/01_schema.sql
 --
 -- A train run (schedules) calls at a list of stations (schedule_stops) in `seq`
--- order. A ticket stores the boarding and alighting stop, so fares and journeys
--- are per segment. Seat availability is still per whole run: there is no unique
--- constraint on (schedule_id, seat_no) yet, which is the next booking task.
+-- order. A ticket stores the boarding and alighting stop, so fares and seat
+-- availability are per segment: the same seat can be sold again on a part of
+-- the run nobody is riding. That rule lives in the application, not in a unique
+-- constraint, because it compares ranges rather than equal values.
 
 USE railway;
 

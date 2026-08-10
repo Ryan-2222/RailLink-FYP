@@ -1,5 +1,6 @@
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -16,6 +17,7 @@ class Settings(BaseSettings):
     jwt_secret: str = "dev-secret-change-me"
     jwt_expire_minutes: int = 60 * 24
     cors_origins: str = "http://localhost:5173"
+    hold_minutes: int = Field(default=10, gt=0, le=1440)
 
 
 settings = Settings()

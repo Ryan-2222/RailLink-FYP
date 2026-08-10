@@ -1,3 +1,4 @@
+import asyncio
 import time
 from contextlib import asynccontextmanager
 
@@ -8,6 +9,7 @@ from sqlalchemy.exc import OperationalError
 from app.config import settings
 from app.db import Base, engine
 from app import models  # noqa: F401  — register tables with Base.metadata
+from app.hold_expiry import hold_expiry_loop
 from app.routers import admin, auth, bookings, schedules, stations
 
 
@@ -26,7 +28,15 @@ def _wait_for_db() -> None:
 async def lifespan(_app: FastAPI):
     _wait_for_db()
     Base.metadata.create_all(bind=engine)
-    yield
+    expiry_task = asyncio.create_task(hold_expiry_loop())
+    try:
+        yield
+    finally:
+        expiry_task.cancel()
+        try:
+            await expiry_task
+        except asyncio.CancelledError:
+            pass
 
 
 app = FastAPI(

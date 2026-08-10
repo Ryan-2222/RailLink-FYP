@@ -12,9 +12,12 @@ On a run stopping at 0 Hong Kong, 1 Futian, 2 Shenzhen North, 3 Humen,
 overlaps both and is refused.
 """
 
+from datetime import timedelta
+
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
+from app.config import settings
 from app.models import ACTIVE_TICKET_STATUSES, ScheduleStop, Ticket
 
 
@@ -32,6 +35,19 @@ def overlaps_segment(board_seq: int, alight_seq: int):
         )
         .exists()
     )
+
+
+def expire_reserved(db: Session) -> int:
+    """Cancel unpaid tickets older than the hold limit, freeing their segments."""
+    # created_at is set by MySQL, whose clock can be in a different time zone.
+    cutoff = db.scalar(select(func.now())) - timedelta(minutes=settings.hold_minutes)
+    expired = (
+        db.query(Ticket)
+        .filter(Ticket.status == "reserved", Ticket.created_at < cutoff)
+        .update({Ticket.status: "cancelled"}, synchronize_session=False)
+    )
+    db.commit()
+    return expired
 
 
 def taken_seats(

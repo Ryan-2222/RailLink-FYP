@@ -11,6 +11,10 @@ engine = create_engine(
     pool_pre_ping=True,
     pool_recycle=3600,
     connect_args={"check_same_thread": False} if _is_sqlite else {},
+    # Under MySQL's default REPEATABLE READ, a booking that waited for the
+    # schedule lock would recheck seats against a snapshot taken before the
+    # other booking committed, and sell the seat twice.
+    **({} if _is_sqlite else {"isolation_level": "READ COMMITTED"}),
 )
 
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)

@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_db
 from app.deps import get_current_user
-from app.inventory import overlaps_segment
+from app.inventory import expire_reserved, overlaps_segment
 from app.models import (
     ACTIVE_TICKET_STATUSES,
     Schedule,
@@ -60,6 +60,7 @@ def create_booking(
             status.HTTP_400_BAD_REQUEST,
             "seat_nos and passenger_names must be the same length",
         )
+    expire_reserved(db)
     schedule = (
         db.query(Schedule)
         .options(
@@ -141,6 +142,7 @@ def list_bookings(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> list[BookingOut]:
+    expire_reserved(db)
     tickets = (
         db.query(Ticket)
         .filter(Ticket.user_id == user.id)
@@ -159,6 +161,7 @@ def pay_mock(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> BookingOut:
+    expire_reserved(db)
     tickets = _owned_group(db, booking_ref, user)
     if any(t.status == "cancelled" for t in tickets):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot pay a cancelled booking")

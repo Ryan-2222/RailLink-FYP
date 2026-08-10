@@ -172,7 +172,7 @@ def create_train(
 ) -> Train:
     if db.query(Train).filter(Train.code == body.code.strip().upper()).first():
         raise HTTPException(status.HTTP_409_CONFLICT, "Train code already exists")
-    train = Train(code=body.code.strip().upper(), capacity=body.capacity)
+    train = Train(code=body.code.strip().upper(), capacity=body.capacity, business_rows=body.business_rows)
     db.add(train)
     db.commit()
     db.refresh(train)
@@ -195,6 +195,7 @@ def update_train(
         raise HTTPException(status.HTTP_409_CONFLICT, "Train code already exists")
     train.code = code
     train.capacity = body.capacity
+    train.business_rows = body.business_rows
     db.commit()
     db.refresh(train)
     return train

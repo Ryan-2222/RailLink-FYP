@@ -35,6 +35,8 @@ CREATE TABLE IF NOT EXISTS trains (
     id INT NOT NULL AUTO_INCREMENT,
     code VARCHAR(32) NOT NULL,
     capacity INT NOT NULL,
+    -- The first N rows are business class (2+1). The rest are standard.
+    business_rows INT NOT NULL DEFAULT 0,
     PRIMARY KEY (id),
     UNIQUE KEY ix_trains_code (code)
 );

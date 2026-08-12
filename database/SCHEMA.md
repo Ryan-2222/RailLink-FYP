@@ -1,0 +1,99 @@
+# Database changes
+
+Recreated on 22 Sep 2026 with `docker compose down -v && docker compose up -d`.
+The old volume is gone. Current database: `railway` on `localhost:3306`.
+
+## Schedules are not generated every day
+
+Nothing in the running API creates tomorrow's trains. The seed SQL inserts
+**one run per train for today and the next 6 days**, once, when the MySQL
+volume is empty. After that the rows just sit there.
+
+`schedules` has a unique key on `(train_id, service_date)`, so a train code
+can run **once on a given date**. A return journey needs its own train code
+(G6531 goes north, G6532 comes back). Further days are added through
+`POST /admin/schedules`, not by a daily job.
+
+Loaded now: 4 trains × 7 days = **28 schedules**. G6551 adds 2 stops per day, so **98 stops**, **0 tickets**.
+
+## What changed
+
+| Before | Now |
+|--------|-----|
+| `routes` with a text `origin` and `destination` | Removed. There is no route table. |
+| `schedules.route_id`, `depart_at`, `arrive_at`, `price` | `schedules` is only `train_id` + `service_date` |
+| Station names typed into routes | `stations` (`code`, `name`) |
+| One price for the whole route | `schedule_stops.fare_from_origin`, cumulative from the first stop |
+| Ticket had `schedule_id` + `seat_no` only | Ticket also has `board_stop_id`, `alight_stop_id`, `fare` |
+
+A fare between two stops is one subtraction. Futian is 68 and Humen is 207 on
+G6531, so Futian → Humen is 139. The first stop is always 0.
+
+## Tables
+
+```
+users
+stations
+trains
+schedules          train_id + service_date, unique together
+schedule_stops     seq, arrive_at, depart_at, fare_from_origin
+tickets            board_stop_id, alight_stop_id, seat_no, fare, status
+idempotency_records
+saved_passengers
+favourites
+search_history
+user_preferences
+```
+
+`seq` is the order along the run, starting at 0. Search only returns a journey
+when the boarding stop has a smaller `seq` than the alighting stop, so the
+reverse direction does not match the same train.
+
+Tickets use `reserved`, `paid`, `cancelled`, and `used` statuses. A `used`
+ticket remains in the inventory calculation so check-in does not free its seat
+while the train is still running. `trains.business_rows` describes the front
+business-class rows. The user's saved passengers, favourite journeys, recent
+searches, and station preferences are stored in the tables above.
+
+## Seeded path for one day
+
+G6531, 22 Sep 2026:
+
+| seq | station | arrive | depart | fare from origin |
+|-----|---------|--------|--------|------------------|
+| 0 | Hong Kong West Kowloon | | 08:15 | 0 |
+| 1 | Futian | 08:29 | 08:31 | 68 |
+| 2 | Shenzhen North | 08:38 | 08:40 | 75 |
+| 3 | Humen | 08:58 | 09:00 | 207 |
+| 4 | Guangzhou South | 09:22 | | 247 |
+
+G6532 is the same stations in reverse, departing Guangzhou South at 10:05.
+G6581 is only Hong Kong West Kowloon 09:00 → Shenzhen North 09:18, fare 75.
+G6551 is only Hong Kong West Kowloon 12:30 → Humen 13:10, fare 207, with no rows in between.
+The evening return that used to share the G6581 code was removed, because one
+train code cannot have two runs on the same date.
+
+## Seat availability is per segment
+
+A seat is occupied only between the stop where a passenger boards and the stop
+where they alight. On G6531 (0 HKW, 1 FTN, 2 SZN, 3 HMN, 4 GZS) seat `01A` can
+be sold twice: Hong Kong → Shenzhen North and Shenzhen North → Guangzhou South.
+Futian → Humen overlaps both and is refused.
+
+Two journeys clash when
+`existing.board_seq < wanted.alight_seq AND wanted.board_seq < existing.alight_seq`.
+The check is in `backend/app/inventory.py`, not in a unique constraint, because
+it compares ranges instead of equal values.
+
+## Simultaneous bookings and unpaid holds
+
+A booking locks its `schedules` row with `SELECT ... FOR UPDATE`, rechecks the
+overlap, and inserts in one transaction. A second booking on the same run waits
+for the first to commit. The connection uses READ COMMITTED so that recheck sees
+the ticket the first booking just wrote.
+
+A `reserved` ticket older than `HOLD_MINUTES` (10 by default), measured with
+MySQL's own clock, is set to `cancelled`, which frees only its segment. The API
+runs this pass every 30 seconds and before inventory-related requests. Paid and
+used tickets are not touched. Apply `database/03_user_data.sql` to an existing
+database to add the per-user tables and `business_rows` column.

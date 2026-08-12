@@ -9,8 +9,9 @@ from sqlalchemy.exc import OperationalError
 from app.config import settings
 from app.db import Base, engine
 from app import models  # noqa: F401  — register tables with Base.metadata
+from app.clock import router as clock_router
 from app.hold_expiry import hold_expiry_loop
-from app.routers import admin, auth, bookings, schedules, stations
+from app.routers import admin, auth, bookings, me, schedules, stations
 
 
 def _wait_for_db() -> None:
@@ -54,7 +55,9 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(clock_router)
 app.include_router(auth.router)
+app.include_router(me.router)
 app.include_router(stations.router)
 app.include_router(schedules.router)
 app.include_router(bookings.router)

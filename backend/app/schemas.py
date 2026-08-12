@@ -43,12 +43,14 @@ class StationOut(BaseModel):
 class TrainIn(BaseModel):
     code: str = Field(min_length=1, max_length=32)
     capacity: int = Field(gt=0, le=200)
+    business_rows: int = Field(ge=0, default=0)
 
 
 class TrainOut(BaseModel):
     id: int
     code: str
     capacity: int
+    business_rows: int
 
     model_config = {"from_attributes": True}
 
@@ -109,6 +111,7 @@ class SegmentOut(BaseModel):
 class SeatOut(BaseModel):
     seat_no: str
     taken: bool
+    seat_class: str = "standard"
 
 
 class SeatMapOut(BaseModel):
@@ -143,9 +146,59 @@ class BookingOut(BaseModel):
     status: str
     total_fare: Decimal
     tickets: list[TicketOut]
+    hold_expires_at: datetime | None = None
 
 
 class AdminTicketOut(TicketOut):
     user_id: int
     user_email: str
     created_at: datetime
+
+
+class SavedPassengerIn(BaseModel):
+    name: str = Field(min_length=1, max_length=128)
+
+
+class SavedPassengerOut(BaseModel):
+    id: int
+    name: str
+
+    model_config = {"from_attributes": True}
+
+
+class FavouriteIn(BaseModel):
+    train_code: str = Field(min_length=1, max_length=32)
+    # A station code or its full name. The server stores the code.
+    origin: str = Field(min_length=1, max_length=64)
+    destination: str = Field(min_length=1, max_length=64)
+
+
+class FavouriteOut(BaseModel):
+    id: int
+    train_code: str
+    origin: str
+    destination: str
+
+    model_config = {"from_attributes": True}
+
+
+class SearchHistoryIn(BaseModel):
+    origin: str = Field(min_length=1, max_length=64)
+    destination: str = Field(min_length=1, max_length=64)
+    date: date
+
+
+class SearchHistoryOut(BaseModel):
+    origin: str
+    destination: str
+    date: date
+    at: datetime
+
+
+class PreferenceIn(BaseModel):
+    origin: str = Field(min_length=1, max_length=64)
+    destination: str = Field(min_length=1, max_length=64)
+
+
+class PreferenceOut(PreferenceIn):
+    pass

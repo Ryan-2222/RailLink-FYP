@@ -9,6 +9,8 @@ from app.deps import require_admin
 from app.models import Schedule, ScheduleStop, Station, Ticket, Train, User
 from app.schemas import (
     AdminTicketOut,
+    ScanIn,
+    ScanOut,
     ScheduleIn,
     ScheduleOut,
     ScheduleStopIn,
@@ -17,7 +19,8 @@ from app.schemas import (
     TrainIn,
     TrainOut,
 )
-from app.serializers import schedule_out
+from app.serializers import schedule_out, ticket_out
+from app.ticketsign import open_ticket_code
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
@@ -193,6 +196,19 @@ def update_train(
     clash = db.query(Train).filter(Train.code == code, Train.id != train_id).first()
     if clash:
         raise HTTPException(status.HTTP_409_CONFLICT, "Train code already exists")
+    layout_changed = train.capacity != body.capacity or train.business_rows != body.business_rows
+    has_tickets = (
+        db.query(Ticket.id)
+        .join(Schedule, Ticket.schedule_id == Schedule.id)
+        .filter(Schedule.train_id == train_id)
+        .first()
+        is not None
+    )
+    if layout_changed and has_tickets:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Seat layout cannot change after tickets have been sold on this train",
+        )
     train.code = code
     train.capacity = body.capacity
     train.business_rows = body.business_rows
@@ -318,6 +334,7 @@ def list_tickets(
         db.query(Ticket)
         .options(
             joinedload(Ticket.user),
+            joinedload(Ticket.schedule).joinedload(Schedule.train),
             joinedload(Ticket.board_stop).joinedload(ScheduleStop.station),
             joinedload(Ticket.alight_stop).joinedload(ScheduleStop.station),
         )
@@ -326,18 +343,101 @@ def list_tickets(
     )
     return [
         AdminTicketOut(
-            id=t.id,
-            schedule_id=t.schedule_id,
-            seat_no=t.seat_no,
-            passenger_name=t.passenger_name,
-            origin=t.board_stop.station.name,
-            destination=t.alight_stop.station.name,
-            fare=t.fare,
-            status=t.status,
-            booking_ref=t.booking_ref,
+            **ticket_out(t).model_dump(),
             user_id=t.user_id,
             user_email=t.user.email,
             created_at=t.created_at,
         )
         for t in rows
     ]
+
+
+@router.post("/tickets/{ticket_id}/check-in", response_model=AdminTicketOut)
+def check_in_ticket(
+    ticket_id: int,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+) -> AdminTicketOut:
+    ticket = (
+        db.query(Ticket)
+        .options(
+            joinedload(Ticket.user),
+            joinedload(Ticket.schedule).joinedload(Schedule.train),
+            joinedload(Ticket.board_stop).joinedload(ScheduleStop.station),
+            joinedload(Ticket.alight_stop).joinedload(ScheduleStop.station),
+        )
+        .filter(Ticket.id == ticket_id)
+        .with_for_update()
+        .first()
+    )
+    if ticket is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Ticket not found")
+    if ticket.status == "used":
+        return AdminTicketOut(
+            **ticket_out(ticket).model_dump(),
+            user_id=ticket.user_id,
+            user_email=ticket.user.email,
+            created_at=ticket.created_at,
+        )
+    if ticket.status != "paid":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Only paid tickets can be checked in")
+
+    ticket.status = "used"
+    db.commit()
+    db.refresh(ticket)
+    return _admin_ticket(ticket)
+
+
+def _admin_ticket(ticket: Ticket) -> AdminTicketOut:
+    return AdminTicketOut(
+        **ticket_out(ticket).model_dump(),
+        user_id=ticket.user_id,
+        user_email=ticket.user.email,
+        created_at=ticket.created_at,
+    )
+
+
+@router.post("/tickets/scan", response_model=ScanOut)
+def scan_ticket(
+    body: ScanIn,
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+) -> ScanOut:
+    """Staff phone: the signature is checked first, then the ticket is marked used.
+
+    A code the app invented, or a genuine code with any field changed, fails
+    the signature and is never looked up. A genuine code works once.
+    """
+    booking_ref, ticket_id, train_code, service_date, seat_no = open_ticket_code(body.code)
+    ticket = (
+        db.query(Ticket)
+        .options(
+            joinedload(Ticket.user),
+            joinedload(Ticket.schedule).joinedload(Schedule.train),
+            joinedload(Ticket.board_stop).joinedload(ScheduleStop.station),
+            joinedload(Ticket.alight_stop).joinedload(ScheduleStop.station),
+        )
+        .filter(Ticket.id == ticket_id)
+        .with_for_update()
+        .first()
+    )
+    if ticket is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "No ticket matches this code")
+
+    same = (
+        ticket.booking_ref == booking_ref
+        and ticket.schedule.train.code == train_code
+        and ticket.schedule.service_date.isoformat() == service_date
+        and ticket.seat_no == seat_no
+    )
+    if not same:
+        raise HTTPException(status.HTTP_409_CONFLICT, "This code does not match the ticket on record")
+    if ticket.status == "used":
+        return ScanOut(result="already_used", ticket=_admin_ticket(ticket))
+    if ticket.status != "paid":
+        raise HTTPException(status.HTTP_409_CONFLICT, "This ticket has not been paid")
+
+    ticket.status = "used"
+    db.commit()
+    db.refresh(ticket)
+    return ScanOut(result="admitted", ticket=_admin_ticket(ticket))

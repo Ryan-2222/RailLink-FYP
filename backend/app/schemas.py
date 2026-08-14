@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class TokenOut(BaseModel):
@@ -44,6 +44,12 @@ class TrainIn(BaseModel):
     code: str = Field(min_length=1, max_length=32)
     capacity: int = Field(gt=0, le=200)
     business_rows: int = Field(ge=0, default=0)
+
+    @model_validator(mode="after")
+    def business_rows_fit_capacity(self):
+        if self.business_rows * 3 > self.capacity:
+            raise ValueError("business_rows cannot exceed the train capacity")
+        return self
 
 
 class TrainOut(BaseModel):
@@ -132,13 +138,28 @@ class BookingIn(BaseModel):
 class TicketOut(BaseModel):
     id: int
     schedule_id: int
+    train_code: str
+    service_date: date
     seat_no: str
+    seat_class: str
     passenger_name: str
     origin: str
     destination: str
+    depart_at: datetime | None
+    arrive_at: datetime | None
     fare: Decimal
     status: str
     booking_ref: str
+    # Signed boarding code. Present only once the ticket is paid or checked in.
+    ticket_code: str | None = None
+
+
+class CheckoutOut(BaseModel):
+    url: str
+
+
+class ConfirmIn(BaseModel):
+    session_id: str = Field(min_length=1, max_length=255)
 
 
 class BookingOut(BaseModel):
@@ -146,6 +167,7 @@ class BookingOut(BaseModel):
     status: str
     total_fare: Decimal
     tickets: list[TicketOut]
+    # When an unpaid booking stops holding its seats, in server time.
     hold_expires_at: datetime | None = None
 
 
@@ -153,6 +175,20 @@ class AdminTicketOut(TicketOut):
     user_id: int
     user_email: str
     created_at: datetime
+
+
+class ScanIn(BaseModel):
+    """The text stored in the passenger's QR code."""
+
+    code: str = Field(min_length=1, max_length=200)
+
+
+class ScanOut(BaseModel):
+    """`admitted` is the first successful scan. `already_used` means a staff
+    phone already checked this ticket in, so the same code must not pass again."""
+
+    result: str
+    ticket: AdminTicketOut
 
 
 class SavedPassengerIn(BaseModel):

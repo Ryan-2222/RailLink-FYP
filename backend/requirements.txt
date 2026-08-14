@@ -10,3 +10,4 @@ python-dotenv==1.0.1
 cryptography==44.0.0
 pytest==8.3.4
 httpx==0.28.1
+stripe==11.6.0

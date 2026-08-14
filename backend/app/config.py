@@ -20,6 +20,10 @@ class Settings(BaseSettings):
     hold_minutes: int = Field(default=10, gt=0, le=1440)
     # 32-byte Ed25519 seed, base64. Empty means the key is derived from jwt_secret.
     ticket_signing_key: str = ""
+    # Stripe sandbox only. A live secret key is rejected.
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    public_app_url: str = "http://localhost:5173"
 
 
 settings = Settings()

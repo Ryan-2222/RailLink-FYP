@@ -11,7 +11,7 @@ from app.db import Base, engine
 from app import models  # noqa: F401  — register tables with Base.metadata
 from app.clock import router as clock_router
 from app.hold_expiry import hold_expiry_loop
-from app.routers import admin, auth, bookings, me, schedules, stations
+from app.routers import admin, auth, bookings, me, schedules, stations, stripe_webhook
 
 
 def _wait_for_db() -> None:
@@ -61,6 +61,7 @@ app.include_router(me.router)
 app.include_router(stations.router)
 app.include_router(schedules.router)
 app.include_router(bookings.router)
+app.include_router(stripe_webhook.router)
 app.include_router(admin.router)
 
 

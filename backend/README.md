@@ -1,0 +1,40 @@
+# Backend
+
+FastAPI + MySQL. From the FYP root, see [../README.md](../README.md) for how to start the database.
+
+```bash
+cd backend
+source .venv/bin/activate
+uvicorn app.main:app --reload
+```
+
+Swagger: http://localhost:8000/docs
+
+## What the API adds for the web client
+
+| Need | Endpoint |
+|---|---|
+| A clock accurate to the millisecond, for the hold timer | `GET /time` → `{ "server_time": "2026-10-20T14:05:01.234" }` |
+| When an unpaid booking releases its seats | `hold_expires_at` on every booking, in server time, `null` once paid or cancelled |
+| The same request sent twice books once | `Idempotency-Key` header on `POST /bookings` and checkout. The retry gets the first answer back, with `Idempotent-Replayed: true` |
+| Business class seats | `business_rows` on a train. The first rows are 2+1 (A, C, F) and each seat says `seat_class` |
+| Train and times on a ticket | `train_code`, `service_date`, `depart_at`, `arrive_at` on every ticket |
+| Saved passengers, favourites, search history, home stations | `/me/passengers`, `/me/favourites`, `/me/search-history`, `/me/preferences` |
+| Admin ticket check-in | `POST /admin/tickets/{ticket_id}/check-in` changes a paid ticket to `used`; retries are safe |
+
+Seat layout uses every seat. Second class is 2+3 when the number of seats divides by 5, and 2+2 otherwise, so a train never advertises a seat that cannot be booked.
+
+Unpaid reservations expire after `HOLD_MINUTES` (10 by default). The API runs an expiry pass every 30 seconds and also checks before booking, search, seat-map, order-list, and payment requests. The pass uses MySQL's clock, so the web timer and seat release use the same time source.
+
+Payment uses Stripe Checkout in test mode. Set `STRIPE_SECRET_KEY` to an `sk_test_` key. `POST /bookings/{ref}/checkout` returns the Stripe page URL. The browser returns to `/checkout/{ref}?session_id=...`, and `POST /bookings/{ref}/confirm` marks the booking paid. `POST /stripe/webhook` does the same when Stripe delivers `checkout.session.completed` (use `stripe listen --forward-to localhost:8000/stripe/webhook`). A live key is rejected. If the seat hold expires while the passenger is on Stripe's page, the test charge is refunded and the ticket stays cancelled. `POST /bookings/{ref}/pay-mock` remains for the automated seat tests only. The website does not call it.
+
+A paid ticket carries `ticket_code`, an Ed25519 signature over its booking reference, id, train, date and seat. The private key is `TICKET_SIGNING_KEY`, or a key derived from `JWT_SECRET` when that is empty. `POST /admin/tickets/scan` checks the signature before it looks the ticket up. A made-up or edited code is rejected. A genuine code marks the ticket `used` once; a second scan returns `already_used`, and the seat stays taken.
+
+## Tests
+
+```bash
+cd backend
+.venv/bin/python -m pytest
+```
+
+The tests need the Docker MySQL running. They create their own train, run and users, and delete them afterwards.

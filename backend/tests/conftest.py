@@ -35,8 +35,14 @@ class Run:
     headers: dict[str, str]
     schedule_id: int
     user_id: int
+    train_id: int
     station: dict[str, int]
+    station_code: dict[str, str]
+    station_name: dict[str, str]
     stop: dict[str, int]
+    extra_user_ids: list[int]
+    extra_train_ids: list[int]
+    extra_schedule_ids: list[int]
 
 
 @pytest.fixture(scope="module")
@@ -80,22 +86,33 @@ def run():
         login = client.post("/auth/login", json={"email": email, "password": "racepass1"})
         assert login.status_code == 200, login.text
         headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
-        yield Run(
+        run = Run(
             client=client,
             headers=headers,
             schedule_id=ids["schedule_id"],
             user_id=ids["user_id"],
+            train_id=ids["train_id"],
             station=ids["station"],
+            station_code={s.code[0]: s.code for s in stations},
+            station_name={s.code[0]: s.name for s in stations},
             stop=ids["stop"],
+            extra_user_ids=[],
+            extra_train_ids=[],
+            extra_schedule_ids=[],
         )
+        yield run
+        ids["extra_user_ids"] = run.extra_user_ids
+        ids["extra_train_ids"] = run.extra_train_ids
+        ids["extra_schedule_ids"] = run.extra_schedule_ids
 
     db = SessionLocal()
-    db.query(Ticket).filter(Ticket.schedule_id == ids["schedule_id"]).delete()
-    db.query(ScheduleStop).filter(ScheduleStop.schedule_id == ids["schedule_id"]).delete()
-    db.query(Schedule).filter(Schedule.id == ids["schedule_id"]).delete()
-    db.query(Train).filter(Train.id == ids["train_id"]).delete()
+    schedule_ids = [ids["schedule_id"], *ids["extra_schedule_ids"]]
+    db.query(Ticket).filter(Ticket.schedule_id.in_(schedule_ids)).delete()
+    db.query(ScheduleStop).filter(ScheduleStop.schedule_id.in_(schedule_ids)).delete()
+    db.query(Schedule).filter(Schedule.id.in_(schedule_ids)).delete()
+    db.query(Train).filter(Train.id.in_([ids["train_id"], *ids["extra_train_ids"]])).delete()
     db.query(Station).filter(Station.id.in_(ids["station_ids"])).delete()
-    db.query(User).filter(User.id == ids["user_id"]).delete()
+    db.query(User).filter(User.id.in_([ids["user_id"], *ids["extra_user_ids"]])).delete()
     db.commit()
     db.close()
 
@@ -103,7 +120,15 @@ def run():
 @pytest.fixture(autouse=True)
 def clear_tickets(run):
     yield
+    from app.models import Favourite, IdempotencyRecord, SavedPassenger, SearchHistory, UserPreference
+
     db = SessionLocal()
+    user_ids = [run.user_id, *run.extra_user_ids]
     db.query(Ticket).filter(Ticket.schedule_id == run.schedule_id).delete()
+    db.query(IdempotencyRecord).filter(IdempotencyRecord.user_id.in_(user_ids)).delete()
+    db.query(SavedPassenger).filter(SavedPassenger.user_id.in_(user_ids)).delete()
+    db.query(Favourite).filter(Favourite.user_id.in_(user_ids)).delete()
+    db.query(SearchHistory).filter(SearchHistory.user_id.in_(user_ids)).delete()
+    db.query(UserPreference).filter(UserPreference.user_id.in_(user_ids)).delete()
     db.commit()
     db.close()

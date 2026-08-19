@@ -1,0 +1,65 @@
+@import 'tailwindcss';
+
+/*
+ * Colour pairs are chosen for WCAG 2.1 AA:
+ *   text on surface >= 4.5:1, UI borders and icons >= 3:1.
+ */
+@theme {
+  --color-brand-50: #f0fdfa;
+  --color-brand-100: #ccfbf1;
+  --color-brand-600: #0d9488;
+  --color-brand-700: #0f766e;
+  --color-brand-800: #115e59;
+  --color-brand-900: #134e4a;
+
+  --color-seat-available: #ffffff;
+  --color-seat-available-edge: #64748b;
+  --color-seat-sold: #cbd5e1;
+  --color-seat-sold-mark: #475569;
+  --color-seat-selected: #15803d;
+  --color-seat-selected-edge: #14532d;
+  --color-seat-business: #fcd34d;
+  --color-seat-business-edge: #92400e;
+
+  --font-sans: system-ui, -apple-system, 'Segoe UI', Roboto, 'Noto Sans TC', 'PingFang HK', sans-serif;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--color-brand-700);
+    outline-offset: 2px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+
+  dialog::backdrop {
+    background: rgb(15 23 42 / 0.6);
+  }
+}
+
+@utility pb-safe {
+  padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
+}
+
+@utility tap {
+  min-height: 44px;
+  min-width: 44px;
+}

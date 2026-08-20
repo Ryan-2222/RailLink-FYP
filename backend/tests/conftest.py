@@ -1,3 +1,4 @@
+import os
 import secrets
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
@@ -17,16 +18,36 @@ from app.security import hash_password
 
 def pytest_collection_modifyitems(config, items):
     if not settings.database_url.startswith("mysql"):
-        reason = "booking lock tests need MySQL; SQLite ignores SELECT ... FOR UPDATE"
-    else:
-        try:
-            with engine.connect() as conn:
-                conn.execute(text("SELECT 1"))
-            return
-        except OperationalError:
-            reason = "MySQL is not reachable. Start it with: docker compose up -d"
+        _skip_or_stop(items, "booking lock tests need MySQL; SQLite ignores SELECT ... FOR UPDATE")
+        return
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except OperationalError:
+        _skip_or_stop(items, "MySQL is not reachable. Start it with: docker compose up -d")
+        return
+    _skip_live_stripe_tests(items)
+
+
+def _skip_or_stop(items, reason: str) -> None:
+    # Locally a missing database skips the suite. CI sets PYTEST_REQUIRE_MYSQL
+    # so a SQLite URL or a downed server fails the job instead of looking green.
+    if os.environ.get("PYTEST_REQUIRE_MYSQL") == "1":
+        pytest.exit(reason, returncode=1)
     for item in items:
         item.add_marker(pytest.mark.skip(reason=reason))
+
+
+def _skip_live_stripe_tests(items) -> None:
+    """Sandbox tests in this suite do not call Stripe. A test that does must
+    be marked stripe_live so CI can run without a secret."""
+    key = settings.stripe_secret_key.strip()
+    if key.startswith("sk_test_"):
+        return
+    reason = "STRIPE_SECRET_KEY is not an sk_test_ key, so live Stripe calls are skipped"
+    for item in items:
+        if item.get_closest_marker("stripe_live") is not None:
+            item.add_marker(pytest.mark.skip(reason=reason))
 
 
 @dataclass

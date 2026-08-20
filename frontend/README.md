@@ -1,19 +1,25 @@
 # RailLink web client
 
 React 19 + TypeScript + Vite + Tailwind CSS v4. Phone-first, installable (PWA),
-and usable offline for paid tickets. Talks to the FastAPI backend through the
-Vite proxy at `/api`.
-
-The previous client is kept in `../frontend-legacy` for reference.
+and usable offline for paid tickets. The client calls `/api` on its own origin.
+The Vite dev server proxies that to the API. The Docker image does the same
+with nginx.
 
 ## Run
 
-```bash
-# database and API (see ../README.md)
-docker compose up -d
-cd backend && .venv/bin/uvicorn app.main:app --reload
+The repository root starts the database, the API, and this UI together:
 
-# this app
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+The site is http://localhost:5173. See [../README.md](../README.md).
+
+For hot reload, leave the Compose frontend stopped so port 5173 is free:
+
+```bash
+docker compose up -d db api
 cd frontend
 npm install
 npm run dev            # http://localhost:5173
@@ -26,6 +32,7 @@ runs for the current week without touching existing data, re-run the
 idempotent seed:
 
 ```bash
+# from the repository root
 docker exec -i fyp-mysql mysql -urailway -prailway railway < database/02_seed.sql
 ```
 

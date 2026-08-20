@@ -1,36 +1,85 @@
-# Railway ticket booking backend
+# RailLink
 
-FastAPI + MySQL. Segment-aware seat inventory is protected by a database row lock and transaction. Stripe is not connected yet; the current payment endpoint is a mock.
+HKBU final-year project: a railway ticket booking system. A passenger searches a train, holds seats on one segment of the run, pays with Stripe in test mode, and shows a signed ticket at the gate. Staff check that ticket in from the admin gate.
 
-## Run
+| Part | Technology |
+|------|------------|
+| API | FastAPI (Python 3.12) |
+| Database | MySQL 8.4 |
+| Web | React, TypeScript, Vite |
+
+Seat inventory is protected by a database row lock and a transaction. Checkout uses Stripe's sandbox (`sk_test_` keys only). `POST /bookings/{ref}/pay-mock` remains for the automated seat tests. The website does not call it.
+
+A fresh clone needs Docker and a copy of the environment file. It does not need a machine-specific path.
 
 ```bash
-cd /Users/ryan_2222/Program/FYP
-cp -n .env.example .env
-docker compose up -d
-# First start: MySQL runs database/01_schema.sql then 02_seed.sql
-# Already had a volume? Recreate empty DB with:
-#   docker compose down -v && docker compose up -d
-
-cd backend
-python3.12 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-
-# Optional if you skipped Docker init: python -m app.seed
-uvicorn app.main:app --reload
+cp .env.example .env
+docker compose up --build
 ```
 
-API: http://localhost:8000  
-Swagger: http://localhost:8000/docs  
-Health: `curl http://localhost:8000/health`
+On Windows PowerShell, copy the file with `Copy-Item .env.example .env`.
+
+| | |
+|---|---|
+| Web | http://localhost:5173 |
+| API | http://localhost:8000 |
+| Swagger | http://localhost:8000/docs |
+| Health | `curl http://localhost:8000/health` |
+
+The UI calls `/api` on port 5173. The frontend container forwards that to the API. `CORS_ORIGINS` and `PUBLIC_APP_URL` both stay `http://localhost:5173`, so a direct call to port 8000 and Stripe's return URL use the same origin as the page.
+
+Stop the stack with `docker compose down`. Add `-v` to delete the database volume as well.
+
+## Configuration
+
+Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `mysql+pymysql://railway:railway@db:3306/railway`, because `db` is the database service and `127.0.0.1` is only for tools on the host. Holds stay at 10 minutes (`HOLD_MINUTES`). MySQL is the clock: the container runs in UTC, and the API reads `NOW()` from it.
+
+| Variable | Value |
+|----------|--------|
+| `STRIPE_SECRET_KEY` | Secret key from the Stripe Dashboard (Developers → API keys). It must start with `sk_test_`. An `sk_live_` key is rejected. Leave it empty and checkout returns 503 instead of pretending to take payment. |
+| `STRIPE_WEBHOOK_SECRET` | The `whsec_...` signing secret printed by `stripe listen --forward-to localhost:8000/stripe/webhook`. The API refuses `POST /stripe/webhook` when this is empty. |
+| `PUBLIC_APP_URL` | Where the passenger's browser loads the site. With Compose that is `http://localhost:5173`. Stripe's success and cancel URLs are built from it. Keep it the same as `CORS_ORIGINS`. |
+| `TICKET_SIGNING_KEY` | Optional. A 32-byte Ed25519 seed, base64. Empty derives the boarding-pass key from `JWT_SECRET`, which is enough to develop and to run the tests. Set it when you want the key to stay put even if `JWT_SECRET` changes. Changing the key invalidates codes already saved on phones. |
+
+After editing `.env`, recreate the API container: `docker compose up -d --force-recreate api`. `HOLD_MINUTES` is also baked into the web build, so a change there needs `docker compose up -d --build`.
+
+## Database init
+
+On the first start, with an empty volume, MySQL runs the scripts in `database/` in order: `01_schema.sql`, `02_seed.sql`, `03_user_data.sql`. The API waits until that MySQL service is healthy before it starts.
+
+The scripts do not run again while the volume exists. After you already have a volume and want an empty database:
+
+```bash
+docker compose down -v
+docker compose up --build
+```
+
+The seed covers seven days from the day the volume was created. To add runs for the current week without deleting bookings:
+
+```bash
+docker exec -i fyp-mysql mysql -urailway -prailway railway < database/02_seed.sql
+```
+
+## Stripe test mode
+
+Set `STRIPE_SECRET_KEY` and, for webhooks, `STRIPE_WEBHOOK_SECRET`, as in the table above. Checkout sends the passenger to Stripe's hosted page. Use the test card `4242 4242 4242 4242`, any future expiry, and any CVC.
+
+The browser returns to `PUBLIC_APP_URL`, which confirms the session. Stripe can also mark the booking paid by webhook. Install the [Stripe CLI](https://docs.stripe.com/stripe-cli), then on the host:
+
+```bash
+stripe listen --forward-to localhost:8000/stripe/webhook
+```
+
+The CLI talks to the published API port. It does not go through the website. Put the printed `whsec_...` value in `STRIPE_WEBHOOK_SECRET` and recreate the API container.
 
 ## Demo accounts
 
-- `admin@example.com` / `admin123`
-- `user@example.com` / `user12345`
+| Email | Password | Role |
+|-------|----------|------|
+| `admin@example.com` | `admin123` | Admin, including the gate |
+| `user@example.com` | `user12345` | Passenger |
 
-Search by station name or code. Seeded runs and their stops:
+Search by station name or code. Seeded runs:
 
 | Train | Path |
 |-------|------|
@@ -39,73 +88,111 @@ Search by station name or code. Seeded runs and their stops:
 | `G6581` | Hong Kong West Kowloon → Shenzhen North |
 | `G6551` | Hong Kong West Kowloon → Humen (no stops in between) |
 
-Any earlier stop to any later stop on the same run is bookable, so
-`FTN` → `Humen` finds G6531 and charges the fare for that segment only.
-Use today's date (seed covers 7 days).
+Any earlier stop to any later stop on the same run is bookable, so `FTN` → `Humen` finds G6531 and charges the fare for that segment only. Use today's date. The seed covers seven days.
 
 In Swagger: login → Authorize → `Bearer <access_token>`.
 
 ## Try the booking path
 
-1. `POST /auth/login` as the user.
-2. `GET /stations` — note the `id` of the two stations you want.
+1. `POST /auth/login` as the passenger.
+2. `GET /stations` and note the two station ids.
 3. `GET /schedules/search?origin=Futian&destination=Humen&date=YYYY-MM-DD`
 4. `GET /schedules/{id}/seats`
-5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`,
-   `seat_nos`, `passenger_names`
-6. `POST /bookings/{booking_ref}/checkout` — Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. `pay-mock` remains for tests only.
-7. `POST /bookings/{booking_ref}/cancel` — only while still `reserved`
+5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`.
+6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`.
+7. `POST /bookings/{booking_ref}/cancel` only while the booking is still `reserved`.
 
-Admin: login as admin, then `/admin/stations|trains|schedules|tickets`. A normal user gets 403.
+An admin uses `/admin/stations`, `/admin/trains`, `/admin/schedules`, and `/admin/tickets`. A normal user receives 403. Check-in is `POST /admin/tickets/{ticket_id}/check-in`.
+
+## Tests
+
+Backend tests need MySQL. With Compose running, port 3306 is published and `.env` points at it.
+
+```bash
+cd backend
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python -m pytest
+```
+
+On Windows, activate with `.venv\Scripts\activate`.
+
+The tests create their own stations, train, run, and users, then delete them. The booking race tests need MySQL. SQLite ignores `SELECT ... FOR UPDATE`, so a run against SQLite skips those tests instead of pretending the lock works. On your machine that skip is a warning. In GitHub Actions `PYTEST_REQUIRE_MYSQL=1`, and a skip fails the job.
+
+The Stripe tests in the suite do not call Stripe. A test marked `stripe_live` is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`.
+
+Frontend, from `frontend/`:
+
+```bash
+npm ci
+npm run typecheck
+npm run build
+```
+
+Node 22.12 or newer is required for Vite 8. `npm run dev` serves http://localhost:5173 and proxies `/api` to http://localhost:8000. Stop the Compose frontend first if port 5173 is already taken, or run only the database and API (`docker compose up -d db api`).
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push and pull request.
+
+- **Backend.** Python 3.12 and pytest against a `mysql:8.4` service, including `tests/test_booking_race.py`. The job fails if that MySQL is missing, rather than skipping the race tests. `STRIPE_SECRET_KEY` is passed from the repository secret of the same name when it exists. Live Stripe tests are skipped when that secret is missing or is not an `sk_test_` key. `STRIPE_WEBHOOK_SECRET` is optional and only needed by a live webhook test.
+- **Frontend.** `npm ci`, `npm run typecheck`, and `npm run build`.
+
+No secret is required for the current suite to pass. Add `STRIPE_SECRET_KEY` only when you introduce a test that calls Stripe.
+
+## Develop on the host
+
+Compose can run MySQL alone, or MySQL and the API, while you use reload locally.
+
+```bash
+docker compose up -d db
+
+cd backend
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+The service worker is registered in the production build (`npm run build && npm run preview`, port 4173). To open the dev server on a phone on the same Wi-Fi: `npm run dev -- --host`.
+
+More detail: [backend/README.md](backend/README.md) and [frontend/README.md](frontend/README.md).
+
+## How a booking stays correct
+
+Fares are `fare_from_origin` on each stop, so a segment fare is one subtraction. The same seat can be sold again on a part of the run nobody is riding. Overlapping journeys get 409.
+
+Booking locks the run's `schedules` row (`SELECT ... FOR UPDATE`), rechecks the overlap, and inserts in one transaction. Two people asking for the same seat on overlapping journeys at the same moment get one 201 and one 409. Connections use READ COMMITTED. Under MySQL's default REPEATABLE READ the waiting request would recheck against an old snapshot and sell the seat twice.
+
+An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelled by a background pass every 30 seconds, and again before inventory or booking requests. Paid and checked-in (`used`) tickets keep the seat.
+
+- `GET /time` returns the database clock to the millisecond. The hold timer syncs to it.
+- A booking reports `hold_expires_at` in that clock, or null once paid or cancelled.
+- `POST /bookings` honours an `Idempotency-Key` header, so a retry after a dropped connection books once.
+- Idempotency claims commit with the booking in one transaction.
+- `business_rows` on a train marks the front rows as business class (2+1). Each seat reports `seat_class`. Second class is 2+3 when that uses every seat, and 2+2 otherwise.
+- A ticket includes its train code, date, departure, and arrival.
+- `/me/passengers`, `/me/favourites`, `/me/search-history`, and `/me/preferences` store the signed-in user's saved data.
+- A paid ticket carries `ticket_code`, an Ed25519 signature. `POST /admin/tickets/scan` checks the signature before it looks the ticket up.
 
 ## Layout
 
 | File | Role |
 |------|------|
-| `app/main.py` | App, CORS, `/health`, create tables on boot |
-| `app/models.py` | Tables. A run has `schedule_stops`; a ticket stores its boarding and alighting stop |
-| `app/serializers.py` | Shared response builders |
-| `app/inventory.py` | Which seats are free on a segment |
-| `app/routers/auth.py` | Register / login / JWT |
-| `app/routers/stations.py` | Station list for search forms |
-| `app/routers/schedules.py` | Segment search + schedule detail + seat map |
-| `app/routers/bookings.py` | Naive insert (check then insert, **no lock**) |
-| `app/routers/admin.py` | Stations / trains / schedules CRUD + ticket list |
-| `backup/seed.py` | Demo stations, trains and stopping patterns |
-
-Fares are stored as `fare_from_origin` on each stop, so a segment fare is one
-subtraction. Seats are sold per segment: the same seat can be booked again on a
-part of the run nobody is riding, and overlapping journeys get a 409. Pass
-`board_station_id` and `alight_station_id` to the seat map to see availability
-for one journey instead of the whole run.
-
-Booking locks the run's `schedules` row (`SELECT ... FOR UPDATE`), rechecks the
-overlap, and inserts in one transaction, so two people asking for the same seat
-on overlapping journeys at the same moment get one 201 and one 409. Connections
-use READ COMMITTED; under MySQL's default REPEATABLE READ the waiting request
-would recheck against an old snapshot and sell the seat twice.
-
-An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is
-cancelled by a background pass every 30 seconds and before inventory or booking
-requests. Paid and checked-in (`used`) tickets continue to occupy their seat.
-
-## Support for the web client
-
-- `GET /time` returns the database clock to the millisecond, which the hold timer syncs to.
-- A booking reports `hold_expires_at`, the server time when an unpaid hold ends.
-- `POST /bookings` honours an `Idempotency-Key` header, so a retry after a dropped connection books once. Payment is Stripe Checkout in test mode (`sk_test_` only).
-- Idempotency claims and their responses commit with the booking/payment in one transaction, so a process crash cannot leave a completed booking with a permanently pending key.
-- A train has `business_rows`. Those front rows are business class (2+1) and each seat reports its `seat_class`. Second class is 2+3 when that uses every seat, 2+2 otherwise.
-- A ticket includes its train code, date, departure and arrival, so the client does not look the schedule up again.
-- `/me/passengers`, `/me/favourites`, `/me/search-history` and `/me/preferences` store the signed-in user's saved data.
-- Admins can check in a paid ticket with `POST /admin/tickets/{ticket_id}/check-in`. Repeating check-in returns the already-used ticket.
-
-## Tests
-
-Needs the Docker MySQL running. Tests create their own stations, train, run and
-user, and delete them afterwards.
-
-```bash
-cd backend
-.venv/bin/python -m pytest
-```
+| `docker-compose.yml` | MySQL, API, and web UI. The API waits for a healthy database |
+| `database/*.sql` | Schema, demo seed, and per-user tables. Run once on an empty volume |
+| `backend/app/main.py` | App, CORS, `/health`, create tables on boot |
+| `backend/app/models.py` | Tables. A run has stops. A ticket stores the boarding and alighting stop |
+| `backend/app/inventory.py` | Which seats are free on a segment, and hold expiry |
+| `backend/app/routers/bookings.py` | Lock the schedule row, recheck the overlap, insert in one transaction. Checkout calls Stripe |
+| `backend/app/payments.py` | Stripe Checkout in test mode, refund if the hold has already lapsed |
+| `backend/app/routers/admin.py` | Stations, trains, schedules, ticket list, and check-in |
+| `frontend/` | React client. Production image proxies `/api` to the API |
+| `.github/workflows/ci.yml` | pytest on MySQL 8.4, and the frontend type-check and build |

@@ -182,20 +182,24 @@ export function useToggleFavourite() {
 }
 
 export function useSaveStationPrefs() {
-  const user = useSession()?.userId ?? 0
+  const session = useSession()
+  const user = session?.userId ?? 0
   return useOptimistic<StationPrefs, StationPrefs | null>(
     keys.prefs(user),
-    (prefs) => userData.savePrefs(prefs),
+    // A guest has no /me record. Keep the pick on the form and skip the request,
+    // or the 401 rolls the stations back and shows an error toast.
+    (prefs) => (session ? userData.savePrefs(prefs) : Promise.resolve(prefs)),
     (_current, prefs) => prefs,
     'Saving your stations',
   )
 }
 
 export function useAddRecentSearch() {
-  const user = useSession()?.userId ?? 0
+  const session = useSession()
+  const user = session?.userId ?? 0
   return useOptimistic<RecentSearch, RecentSearch[]>(
     keys.history(user),
-    (entry) => userData.addHistory(entry),
+    (entry) => (session ? userData.addHistory(entry) : Promise.resolve([entry])),
     (current = [], entry) =>
       [entry, ...current.filter((i) => !(i.origin === entry.origin && i.destination === entry.destination))].slice(0, 6),
     'Saving search history',

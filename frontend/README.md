@@ -27,6 +27,8 @@ npm run dev            # http://localhost:5173
 
 Demo login: `user@example.com` / `user12345`, admin `admin@example.com` / `admin123`.
 
+With Compose on port 5173, `npx playwright install chromium` once, then `npm run e2e`. That test clicks through search and sign-in.
+
 The seed only covers seven days from when the database was created. To add
 runs for the current week without touching existing data, re-run the
 idempotent seed:

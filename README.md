@@ -132,12 +132,21 @@ npm run build
 
 Node 22.12 or newer is required for Vite 8. `npm run dev` serves http://localhost:5173 and proxies `/api` to http://localhost:8000. Stop the Compose frontend first if port 5173 is already taken, or run only the database and API (`docker compose up -d db api`).
 
+With Compose already serving http://localhost:5173, one browser test searches Futian to Humen and signs in as the demo passenger. The seed has to include today.
+
+```bash
+cd frontend
+npx playwright install --with-deps chromium
+npm run e2e
+```
+
 ## Continuous integration
 
 `.github/workflows/ci.yml` runs on every push and pull request.
 
 - **Backend.** Python 3.12 and pytest against a `mysql:8.4` service, including `tests/test_booking_race.py`. The job fails if that MySQL is missing, rather than skipping the race tests. `STRIPE_SECRET_KEY` is passed from the repository secret of the same name when it exists. Live Stripe tests are skipped when that secret is missing or is not an `sk_test_` key. `STRIPE_WEBHOOK_SECRET` is optional and only needed by a live webhook test.
 - **Frontend.** `npm ci`, `npm run typecheck`, and `npm run build`.
+- **Browser.** Compose starts the three containers, then Playwright searches Futian to Humen and signs in.
 
 No secret is required for the current suite to pass. Add `STRIPE_SECRET_KEY` only when you introduce a test that calls Stripe.
 

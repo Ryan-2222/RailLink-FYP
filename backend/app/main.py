@@ -41,8 +41,11 @@ async def lifespan(_app: FastAPI):
 
 
 app = FastAPI(
-    title="Railway Ticket Booking API",
-    description="Phase 1: one-user booking.",
+    title="RailLink API",
+    description=(
+        "Segment-aware railway ticket booking. Seat inventory uses a row lock "
+        "and a transaction. Checkout uses Stripe in test mode. Admins check tickets in at the gate."
+    ),
     lifespan=lifespan,
 )
 

@@ -1,3 +1,13 @@
+# RailLink: MySQL, the API, and the web UI.
+#
+#   cp .env.example .env
+#   docker compose up --build
+#
+# The API container always talks to the database service `db`. The
+# DATABASE_URL in .env is for tools on the host (pytest, a local uvicorn)
+# and is overridden below. CORS_ORIGINS and PUBLIC_APP_URL stay on
+# http://localhost:5173, which is where this file publishes the UI.
+
 services:
   db:
     image: mysql:8.4
@@ -7,16 +17,68 @@ services:
       MYSQL_USER: railway
       MYSQL_PASSWORD: railway
       MYSQL_ROOT_PASSWORD: railwayroot
+      # Holds use MySQL NOW(). TZ makes the image's SYSTEM zone UTC.
+      # The entrypoint's temporary init server appends --default-time-zone=SYSTEM,
+      # which wins over an earlier flag. Leave the server on SYSTEM so init
+      # (CURDATE() in the seed) and the running server share one clock.
+      TZ: UTC
     ports:
       - "3306:3306"
     volumes:
       - mysql_data:/var/lib/mysql
       - ./database:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-urailway", "-prailway"]
+      # 127.0.0.1 is TCP. The image initialises on a socket with networking
+      # off, so this stays failed until database/*.sql has finished.
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-urailway", "-prailway", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 40s
+
+  api:
+    build:
+      context: ./backend
+    container_name: fyp-api
+    init: true
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: mysql+pymysql://railway:railway@db:3306/railway
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
+      PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:5173}
+    ports:
+      - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 5s
       timeout: 5s
       retries: 20
+      start_period: 15s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE: /api
+        VITE_HOLD_MINUTES: ${HOLD_MINUTES:-10}
+    container_name: fyp-web
+    ports:
+      - "5173:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
 
 volumes:
   mysql_data:

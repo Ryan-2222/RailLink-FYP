@@ -3,3 +3,6 @@ dist
 dev-dist
 *.local
 .env
+test-results
+playwright-report
+blob-report

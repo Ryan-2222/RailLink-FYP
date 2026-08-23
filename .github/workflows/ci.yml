@@ -1,0 +1,137 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: Backend tests
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          MYSQL_DATABASE: railway
+          MYSQL_USER: railway
+          MYSQL_PASSWORD: railway
+          MYSQL_ROOT_PASSWORD: railwayroot
+          TZ: UTC
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -urailway -prailway --silent"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=30
+          --health-start-period=40s
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: backend/requirements.txt
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Wait for MySQL
+        run: |
+          python - <<'PY'
+          import time
+          import pymysql
+
+          last_error = None
+          for _ in range(30):
+              try:
+                  pymysql.connect(
+                      host="127.0.0.1",
+                      user="railway",
+                      password="railway",
+                      database="railway",
+                  ).close()
+              except Exception as error:
+                  last_error = error
+                  time.sleep(2)
+              else:
+                  raise SystemExit(0)
+          raise SystemExit(f"MySQL did not become ready: {last_error}")
+          PY
+
+      - name: Run pytest on MySQL
+        env:
+          DATABASE_URL: mysql+pymysql://railway:railway@127.0.0.1:3306/railway
+          JWT_SECRET: ci-test-secret
+          # Fail the job if the race tests would be skipped (no MySQL, or SQLite).
+          PYTEST_REQUIRE_MYSQL: "1"
+          # Optional. Empty unless the repository secret is set. Tests marked
+          # stripe_live are skipped unless this starts with sk_test_.
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+          STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
+        run: python -m pytest tests/test_booking_race.py tests/test_api_features.py tests/test_stripe_sandbox.py
+
+  frontend:
+    name: Frontend type-check and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build
+
+  browser:
+    name: Browser
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Start the app
+        run: |
+          cp .env.example .env
+          docker compose up --build -d
+          for _ in $(seq 1 60); do
+            curl -sf http://localhost:5173/api/health && exit 0
+            sleep 5
+          done
+          docker compose logs
+          exit 1
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Click through search and sign-in
+        working-directory: frontend
+        run: |
+          npm ci
+          npx playwright install --with-deps chromium
+          npm run e2e

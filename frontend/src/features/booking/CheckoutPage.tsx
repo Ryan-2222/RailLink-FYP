@@ -182,6 +182,11 @@ function Checkout({ booking }: { booking: Booking }) {
             <span>{formatMoney(booking.total_fare)}</span>
           </div>
           <p className="mt-1 text-sm text-slate-600">Booking reference {booking.booking_ref}</p>
+          {(booking.contact_email || booking.contact_phone) && (
+            <p className="mt-1 text-sm text-slate-600">
+              {[booking.contact_email, booking.contact_phone].filter(Boolean).join(' · ')}
+            </p>
+          )}
         </Card>
 
         {context.error && value !== 'expired' && <Alert kind="error">{context.error}</Alert>}

@@ -109,15 +109,42 @@ def retrieve_payment(session_id: str) -> CheckoutPayment:
     )
 
 
-def refund_payment(payment_intent: str) -> None:
+def refund_payment(
+    payment_intent: str,
+    *,
+    amount_cents: int | None = None,
+    idempotency_key: str | None = None,
+) -> str | None:
+    """Refund a test-mode charge. Omit the amount to refund whatever is left.
+
+    The same helper covers a hold that expired on Stripe's page (full refund)
+    and a passenger cancelling before departure (a smaller amount). An
+    idempotency key makes a retry return the refund Stripe already created.
+    Returns the refund id, or None when Stripe says the charge was already
+    refunded and no id could be read back.
+    """
     import stripe
 
     stripe.api_key = require_test_key()
+    params: dict = {"payment_intent": payment_intent}
+    if amount_cents is not None:
+        params["amount"] = amount_cents
+    if idempotency_key is not None:
+        params["idempotency_key"] = idempotency_key
     try:
-        stripe.Refund.create(payment_intent=payment_intent)
+        refund = stripe.Refund.create(**params)
     except stripe.error.InvalidRequestError as error:
         if "refund" not in str(error).lower():
             raise
+        try:
+            existing = stripe.Refund.list(payment_intent=payment_intent, limit=1)
+            rows = list(getattr(existing, "data", None) or [])
+            if rows:
+                return rows[0].id
+        except Exception:
+            return None
+        return None
+    return getattr(refund, "id", None)
 
 
 def read_webhook(payload: bytes, signature: str | None):

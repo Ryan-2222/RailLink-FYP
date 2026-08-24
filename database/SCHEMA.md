@@ -38,6 +38,7 @@ trains
 schedules          train_id + service_date, unique together
 schedule_stops     seq, arrive_at, depart_at, fare_from_origin
 tickets            board_stop_id, alight_stop_id, seat_no, fare, status
+bookings           contact email and phone, Stripe payment, refund, email claims
 idempotency_records
 saved_passengers
 favourites

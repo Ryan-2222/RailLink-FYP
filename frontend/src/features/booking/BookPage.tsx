@@ -19,6 +19,22 @@ function conflictSeats(message: string): string[] {
   return [...message.matchAll(/'(\d+[A-Z])'/g)].map((m) => m[1])
 }
 
+function contactProblems(email: string, phone: string): { email?: string; phone?: string } {
+  const problems: { email?: string; phone?: string } = {}
+  const trimmedEmail = email.trim()
+  if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
+    problems.email = 'Enter a valid email, or leave it blank'
+  }
+  const trimmedPhone = phone.trim()
+  if (trimmedPhone) {
+    const digits = trimmedPhone.replace(/\D/g, '')
+    if (!/^[0-9+().\-\s]+$/.test(trimmedPhone) || digits.length < 6 || trimmedPhone.length > 32) {
+      problems.phone = 'Enter a valid phone number, or leave it blank'
+    }
+  }
+  return problems
+}
+
 export function BookPage() {
   const { scheduleId } = useParams()
   const [params] = useSearchParams()
@@ -59,6 +75,8 @@ function Booking({ journey, fare }: { journey: NonNullable<ReturnType<typeof jou
   const saved = useSavedPassengers()
   const addSaved = useAddPassenger()
   const [rememberNames, setRememberNames] = useState(true)
+  const [contactEmail, setContactEmail] = useState('')
+  const [contactPhone, setContactPhone] = useState('')
   const nameRefs = useRef<(HTMLInputElement | null)[]>([])
   const [showErrors, setShowErrors] = useState(false)
 
@@ -72,6 +90,8 @@ function Booking({ journey, fare }: { journey: NonNullable<ReturnType<typeof jou
             alight_station_id: journey.alightStationId,
             seat_nos: ctx.seats,
             passenger_names: ctx.passengers,
+            contact_email: contactEmail.trim() || null,
+            contact_phone: contactPhone.trim() || null,
           },
           ctx.idempotencyKey,
         )
@@ -135,10 +155,12 @@ function Booking({ journey, fare }: { journey: NonNullable<ReturnType<typeof jou
   }, [context.passengers.length])
 
   const problems = passengerProblems(context.passengers)
+  const contact = contactProblems(contactEmail, contactPhone)
   const step = value === 'passengers' ? 1 : 2
 
   const next = () => {
     setShowErrors(true)
+    if (contact.email || contact.phone) return
     if (!send({ type: 'NEXT' }) || problems.some(Boolean)) {
       nameRefs.current[problems.findIndex(Boolean)]?.focus()
     }
@@ -256,6 +278,35 @@ function Booking({ journey, fare }: { journey: NonNullable<ReturnType<typeof jou
               />
               Save these passengers for next time
             </label>
+          </Card>
+
+          <Card>
+            <SectionTitle>Contact details</SectionTitle>
+            <p className="mb-3 text-sm text-slate-600">
+              Optional. The confirmation email goes to this address. Leave it blank and we use your account email.
+            </p>
+            <div className="space-y-3">
+              <Field
+                label="Contact email"
+                type="email"
+                autoComplete="email"
+                inputMode="email"
+                value={contactEmail}
+                maxLength={255}
+                onChange={(event) => setContactEmail(event.target.value)}
+                error={showErrors ? contact.email : undefined}
+              />
+              <Field
+                label="Contact phone"
+                type="tel"
+                autoComplete="tel"
+                inputMode="tel"
+                value={contactPhone}
+                maxLength={32}
+                onChange={(event) => setContactPhone(event.target.value)}
+                error={showErrors ? contact.phone : undefined}
+              />
+            </div>
           </Card>
 
           <div className="sticky bottom-20 z-10 md:bottom-4">

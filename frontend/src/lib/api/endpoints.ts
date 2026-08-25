@@ -36,8 +36,11 @@ export const api = {
 
   stations: () => request<Station[]>('/stations', { auth: false }),
 
-  search: (origin: string, destination: string, date: string, signal?: AbortSignal) =>
-    request<Segment[]>(`/schedules/search${qs({ origin, destination, date })}`, { auth: false, signal }),
+  search: (origin: string, destination: string, date: string, passengers?: number, signal?: AbortSignal) =>
+    request<Segment[]>(`/schedules/search${qs({ origin, destination, date, passengers })}`, {
+      auth: false,
+      signal,
+    }),
 
   schedule: (id: number, signal?: AbortSignal) => request<Schedule>(`/schedules/${id}`, { signal }),
 

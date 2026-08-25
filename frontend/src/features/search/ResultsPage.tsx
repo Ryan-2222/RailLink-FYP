@@ -25,9 +25,11 @@ export function ResultsPage() {
   const to = params.get('to') ?? ''
   const date = params.get('date') ?? todayIso()
   const highlight = params.get('train')
+  const requested = Number(params.get('passengers'))
+  const passengers = requested >= 1 && requested <= 5 ? requested : undefined
   const stations = useStations()
   const online = useOnline()
-  const results = useSearch(from, to, date)
+  const results = useSearch(from, to, date, passengers)
 
   const name = (code: string) => stations.data?.find((s) => s.code === code)?.name ?? code
   usePageTitle(`${name(from)} to ${name(to)}, ${formatDate(date)}`)
@@ -45,7 +47,7 @@ export function ResultsPage() {
       <PageHeader
         back="/"
         title={`${name(from)} → ${name(to)}`}
-        subtitle={formatLongDate(date)}
+        subtitle={passengers ? `${formatLongDate(date)} · ${passengers} passenger${passengers === 1 ? '' : 's'}` : formatLongDate(date)}
       />
 
       <nav aria-label="Change date" className="mb-4 flex items-center justify-between gap-2 rounded-xl bg-white p-1 ring-1 ring-slate-200">
@@ -82,7 +84,13 @@ export function ResultsPage() {
           {errorMessage(results.error)}
         </Alert>
       ) : results.data.length === 0 ? (
-        <Empty title="No trains on this date">Try another day, or check that the train calls at both stations.</Empty>
+        <Empty
+          title={passengers && passengers > 1 ? `No trains with ${passengers} free seats` : 'No trains on this date'}
+        >
+          {passengers
+            ? 'Try fewer passengers, another day, or check that the train calls at both stations.'
+            : 'Try another day, or check that the train calls at both stations.'}
+        </Empty>
       ) : (
         <ul className="space-y-3">
           {results.data.map((segment) => (

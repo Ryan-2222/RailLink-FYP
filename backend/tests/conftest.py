@@ -12,7 +12,7 @@ from sqlalchemy.exc import OperationalError
 from app.config import settings
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import Schedule, ScheduleStop, Station, Ticket, Train, User
+from app.models import Booking, Schedule, ScheduleStop, Station, Ticket, Train, User
 from app.security import hash_password
 
 
@@ -132,6 +132,7 @@ def run():
     db = SessionLocal()
     schedule_ids = [ids["schedule_id"], *ids["extra_schedule_ids"]]
     db.query(Ticket).filter(Ticket.schedule_id.in_(schedule_ids)).delete()
+    db.query(Booking).filter(Booking.user_id.in_([ids["user_id"], *ids["extra_user_ids"]])).delete()
     db.query(ScheduleStop).filter(ScheduleStop.schedule_id.in_(schedule_ids)).delete()
     db.query(Schedule).filter(Schedule.id.in_(schedule_ids)).delete()
     db.query(Train).filter(Train.id.in_([ids["train_id"], *ids["extra_train_ids"]])).delete()
@@ -141,14 +142,35 @@ def run():
     db.close()
 
 
+class Mailbox:
+    """Stands in for SMTP. Tests read `messages` and can set `fail`."""
+
+    def __init__(self) -> None:
+        self.messages: list[dict[str, str]] = []
+        self.fail = False
+
+    def send(self, to: str, subject: str, body: str) -> None:
+        if self.fail:
+            raise OSError("mailbox is down")
+        self.messages.append({"to": to, "subject": subject, "body": body})
+
+
+@pytest.fixture(autouse=True)
+def mailbox(monkeypatch):
+    box = Mailbox()
+    monkeypatch.setattr("app.notify.send_email", box.send)
+    yield box
+
+
 @pytest.fixture(autouse=True)
 def clear_tickets(run):
     yield
-    from app.models import Favourite, IdempotencyRecord, SavedPassenger, SearchHistory, UserPreference
+    from app.models import Booking, Favourite, IdempotencyRecord, SavedPassenger, SearchHistory, UserPreference
 
     db = SessionLocal()
     user_ids = [run.user_id, *run.extra_user_ids]
     db.query(Ticket).filter(Ticket.schedule_id == run.schedule_id).delete()
+    db.query(Booking).filter(Booking.user_id.in_(user_ids)).delete()
     db.query(IdempotencyRecord).filter(IdempotencyRecord.user_id.in_(user_ids)).delete()
     db.query(SavedPassenger).filter(SavedPassenger.user_id.in_(user_ids)).delete()
     db.query(Favourite).filter(Favourite.user_id.in_(user_ids)).delete()

@@ -132,6 +132,30 @@ class Ticket(Base):
     alight_stop: Mapped[ScheduleStop] = relationship(foreign_keys=[alight_stop_id])
 
 
+class Booking(Base):
+    """One checkout, shared by every ticket with the same booking_ref.
+
+    Contact details, the Stripe payment, and the refund live here rather than
+    copied onto each seat. The email timestamps are the once-only claims.
+    """
+
+    __tablename__ = "bookings"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    booking_ref: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    contact_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    payment_intent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    refund_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    refund_amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
+    reserved_email_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    paid_email_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+    user: Mapped[User] = relationship()
+
+
 def segment_fare(board: ScheduleStop, alight: ScheduleStop) -> Decimal:
     return Decimal(alight.fare_from_origin) - Decimal(board.fare_from_origin)
 

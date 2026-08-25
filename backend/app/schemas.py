@@ -1,7 +1,18 @@
+import re
 from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field, model_validator
+
+_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+_PHONE = re.compile(r"^[0-9+().\-\s]+$")
+
+
+def _optional_text(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.strip()
+    return text or None
 
 
 class TokenOut(BaseModel):
@@ -133,6 +144,20 @@ class BookingIn(BaseModel):
     alight_station_id: int
     seat_nos: list[str] = Field(min_length=1)
     passenger_names: list[str] = Field(min_length=1)
+    contact_email: str | None = Field(default=None, max_length=255)
+    contact_phone: str | None = Field(default=None, max_length=32)
+
+    @model_validator(mode="after")
+    def clean_contact(self):
+        self.contact_email = _optional_text(self.contact_email)
+        self.contact_phone = _optional_text(self.contact_phone)
+        if self.contact_email and _EMAIL.fullmatch(self.contact_email) is None:
+            raise ValueError("contact_email is not a valid email address")
+        if self.contact_phone:
+            digits = re.sub(r"\D", "", self.contact_phone)
+            if _PHONE.fullmatch(self.contact_phone) is None or len(digits) < 6:
+                raise ValueError("contact_phone is not a valid phone number")
+        return self
 
 
 class TicketOut(BaseModel):
@@ -169,6 +194,15 @@ class BookingOut(BaseModel):
     tickets: list[TicketOut]
     # When an unpaid booking stops holding its seats, in server time.
     hold_expires_at: datetime | None = None
+    contact_email: str | None = None
+    contact_phone: str | None = None
+    # Set once a refund has been issued.
+    refund_amount: Decimal | None = None
+    refund_id: str | None = None
+    # What cancelling would refund right now. Null when this booking is not refundable.
+    refund_available: Decimal | None = None
+    refund_percent: int | None = None
+    refund_unavailable_reason: str | None = None
 
 
 class AdminTicketOut(TicketOut):

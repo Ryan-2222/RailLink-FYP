@@ -10,7 +10,8 @@ const persist = { persist: true } as const
 
 export const keys = {
   stations: ['stations'] as const,
-  search: (o: string, d: string, date: string) => ['search', o, d, date] as const,
+  search: (o: string, d: string, date: string, passengers?: number) =>
+    ['search', o, d, date, passengers ?? 0] as const,
   schedule: (id: number) => ['schedule', id] as const,
   seats: (id: number, board: number, alight: number) => ['seats', id, board, alight] as const,
   bookings: (user: number) => ['bookings', user] as const,
@@ -32,10 +33,10 @@ export function useStations() {
   })
 }
 
-export function useSearch(origin: string, destination: string, date: string) {
+export function useSearch(origin: string, destination: string, date: string, passengers?: number) {
   return useQuery({
-    queryKey: keys.search(origin, destination, date),
-    queryFn: ({ signal }) => api.search(origin, destination, date, signal),
+    queryKey: keys.search(origin, destination, date, passengers),
+    queryFn: ({ signal }) => api.search(origin, destination, date, passengers, signal),
     enabled: Boolean(origin && destination && date),
     meta: persist,
   })

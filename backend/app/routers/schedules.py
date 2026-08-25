@@ -20,6 +20,9 @@ from app.serializers import schedule_out, schedule_path
 
 router = APIRouter(prefix="/schedules", tags=["schedules"])
 
+# The booking form stops at five passengers, so search does too.
+MAX_PARTY = 5
+
 
 def _load_schedule(db: Session, schedule_id: int) -> Schedule:
     schedule = (
@@ -41,6 +44,7 @@ def search(
     origin: str = Query(min_length=1),
     destination: str = Query(min_length=1),
     date: date_type = Query(),
+    passengers: int | None = Query(default=None, ge=1, le=MAX_PARTY),
     db: Session = Depends(get_db),
 ) -> list[SegmentOut]:
     expire_reserved(db)
@@ -79,6 +83,10 @@ def search(
     for schedule, board, alight in rows:
         sold = seats_sold_on_segment(db, schedule.id, board.seq, alight.seq)
         remaining = max(schedule.train.capacity - sold, 0)
+        # Hide a run that cannot seat the party on this segment. Omit the
+        # parameter and sold-out trains stay in the list, as before.
+        if passengers is not None and remaining < passengers:
+            continue
         out.append(
             SegmentOut(
                 schedule_id=schedule.id,

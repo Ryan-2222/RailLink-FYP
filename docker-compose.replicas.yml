@@ -1,0 +1,60 @@
+# Second file, not started by a plain `docker compose up`.
+# From the repo root:
+#   docker compose -f docker-compose.yml -f docker-compose.replicas.yml --profile replicas up --build
+# The gateway is http://localhost:8000 . /health includes the replica name.
+
+services:
+  api-a:
+    profiles: ["replicas"]
+    build:
+      context: .
+      dockerfile: deploy/replicas/Dockerfile
+    environment: &api_env
+      DATABASE_URL: mysql+pymysql://railway:railway@db:3306/railway
+      JWT_SECRET: dev-secret-change-me
+      JWT_EXPIRE_MINUTES: "1440"
+      CORS_ORIGINS: http://localhost:5173
+      HOLD_MINUTES: "10"
+      DB_POOL_SIZE: "4"
+      DB_MAX_OVERFLOW: "4"
+      INSTANCE_NAME: api-a
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  api-b:
+    profiles: ["replicas"]
+    build:
+      context: .
+      dockerfile: deploy/replicas/Dockerfile
+    environment:
+      <<: *api_env
+      INSTANCE_NAME: api-b
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+    restart: unless-stopped
+
+  gateway:
+    profiles: ["replicas"]
+    image: nginx:1.27-alpine
+    ports:
+      - "8000:80"
+    volumes:
+      - ./deploy/replicas/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      api-a:
+        condition: service_healthy
+      api-b:
+        condition: service_healthy

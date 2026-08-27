@@ -1,4 +1,5 @@
 import asyncio
+import socket
 import time
 from contextlib import asynccontextmanager
 
@@ -68,6 +69,18 @@ app.include_router(stripe_webhook.router)
 app.include_router(admin.router)
 
 
+def _instance_name() -> str:
+    return settings.instance_name or socket.gethostname()
+
+
+@app.middleware("http")
+async def add_instance_header(request, call_next):
+    """Name the process that answered, so a load balancer is visible in curl."""
+    response = await call_next(request)
+    response.headers["X-RailLink-Instance"] = _instance_name()
+    return response
+
+
 @app.get("/health")
 def health() -> dict:
-    return {"ok": True}
+    return {"ok": True, "instance": _instance_name()}

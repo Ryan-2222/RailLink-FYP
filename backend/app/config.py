@@ -16,6 +16,10 @@ class Settings(BaseSettings):
     )
 
     database_url: str = "mysql+pymysql://railway:railway@127.0.0.1:3306/railway"
+    # Each API process has its own pool. Two replicas means two pools, and
+    # MySQL's max_connections has to cover both, plus a shell and the tests.
+    db_pool_size: int = 5
+    db_max_overflow: int = 10
     jwt_secret: str = "dev-secret-change-me"
     jwt_expire_minutes: int = 60 * 24
     cors_origins: str = "http://localhost:5173"
@@ -36,6 +40,9 @@ class Settings(BaseSettings):
     smtp_use_ssl: bool = False
     # Hours before departure, then the percent refunded. First match wins.
     refund_tiers: str = "48:100,24:80,2:50,0:20"
+    # Empty uses the machine's hostname. Set this when several replicas sit
+    # behind one address, so /health shows which process answered.
+    instance_name: str = ""
 
     @field_validator("refund_tiers")
     @classmethod

@@ -37,13 +37,31 @@ def overlaps_segment(board_seq: int, alight_seq: int):
     )
 
 
-def expire_reserved(db: Session) -> int:
-    """Cancel unpaid tickets older than the hold limit, freeing their segments."""
+def expire_reserved(db: Session, *, skip_locked: bool = False) -> int:
+    """Cancel unpaid tickets older than the hold limit, freeing their segments.
+
+    The status filter is what keeps a paid or used ticket. Rows are locked in
+    id order so two replicas running this together, one of them the background
+    sweeper, don't deadlock. The sweeper passes skip_locked so it leaves a row
+    a payment is already holding; a booking request waits, then sees whatever
+    that payment committed.
+    """
     # created_at is set by MySQL, whose clock can be in a different time zone.
     cutoff = db.scalar(select(func.now())) - timedelta(minutes=settings.hold_minutes)
+    ids = list(
+        db.scalars(
+            select(Ticket.id)
+            .where(Ticket.status == "reserved", Ticket.created_at < cutoff)
+            .order_by(Ticket.id)
+            .with_for_update(skip_locked=skip_locked)
+        )
+    )
+    if not ids:
+        db.commit()
+        return 0
     expired = (
         db.query(Ticket)
-        .filter(Ticket.status == "reserved", Ticket.created_at < cutoff)
+        .filter(Ticket.id.in_(ids), Ticket.status == "reserved")
         .update({Ticket.status: "cancelled"}, synchronize_session=False)
     )
     db.commit()

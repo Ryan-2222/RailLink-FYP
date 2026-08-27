@@ -185,11 +185,11 @@ def test_staff_scan_admits_a_paid_ticket_once_and_keeps_the_seat(run):
 
     first = staff.post("/admin/tickets/scan", json={"code": code})
     second = staff.post("/admin/tickets/scan", json={"code": code})
-    # The last base64 character can be unused padding bits, so flipping it
-    # can still decode to the same signature. Flip the first character instead.
-    body, signature = code.rsplit(":", 1)
-    signature = ("B" if signature.startswith("A") else "A") + signature[1:]
-    forged = staff.post("/admin/tickets/scan", json={"code": f"{body}:{signature}"})
+    # A 64-byte signature's last base64 character has unused bits, so changing
+    # only that character can still verify. Flip one in the middle instead.
+    sig_at = code.rfind(":") + 8
+    forged_code = code[:sig_at] + ("A" if code[sig_at] != "A" else "B") + code[sig_at + 1 :]
+    forged = staff.post("/admin/tickets/scan", json={"code": forged_code})
     passenger = run.client.post("/admin/tickets/scan", json={"code": code}, headers=run.headers)
     taken = run.client.post("/bookings", json=_body(run, seat="01A"), headers=run.headers)
 

@@ -1,12 +1,14 @@
 from datetime import date as date_type
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import or_
 from sqlalchemy.orm import Session, aliased, joinedload
 
 from app.db import get_db
 from app.deps import get_current_user
 from app.inventory import expire_reserved, seats_sold_on_segment, taken_seats
+from app import search_cache
 from app.models import (
     Schedule,
     ScheduleStop,
@@ -39,24 +41,12 @@ def _load_schedule(db: Session, schedule_id: int) -> Schedule:
     return schedule
 
 
-@router.get("/search", response_model=list[SegmentOut])
-def search(
-    origin: str = Query(min_length=1),
-    destination: str = Query(min_length=1),
-    date: date_type = Query(),
-    passengers: int | None = Query(default=None, ge=1, le=MAX_PARTY),
-    db: Session = Depends(get_db),
-) -> list[SegmentOut]:
-    expire_reserved(db)
+def _matching_runs(db: Session, origin_text: str, destination_text: str, day: date_type):
     board_stop = aliased(ScheduleStop)
     alight_stop = aliased(ScheduleStop)
     board_station = aliased(Station)
     alight_station = aliased(Station)
-
-    origin_text = origin.strip()
-    destination_text = destination.strip()
-
-    rows = (
+    return (
         db.query(Schedule, board_stop, alight_stop)
         .join(board_stop, board_stop.schedule_id == Schedule.id)
         .join(alight_stop, alight_stop.schedule_id == Schedule.id)
@@ -67,7 +57,7 @@ def search(
             joinedload(Schedule.stops).joinedload(ScheduleStop.station),
         )
         .filter(
-            Schedule.service_date == date,
+            Schedule.service_date == day,
             board_stop.seq < alight_stop.seq,
             or_(board_station.name == origin_text, board_station.code == origin_text),
             or_(
@@ -79,6 +69,29 @@ def search(
         .all()
     )
 
+
+@router.get("/search", response_model=list[SegmentOut])
+def search(
+    origin: str = Query(min_length=1),
+    destination: str = Query(min_length=1),
+    date: date_type = Query(),
+    passengers: int | None = Query(default=None, ge=1, le=MAX_PARTY),
+    db: Session = Depends(get_db),
+):
+    expire_reserved(db)
+    origin_text = origin.strip()
+    destination_text = destination.strip()
+    day = date.isoformat()
+    # Party size changes which runs are shown, so it is part of the cache key.
+    cache_origin = origin_text if passengers is None else f"{origin_text}\n{passengers}"
+    state, cached = search_cache.read(cache_origin, destination_text, day)
+    if state == "hit":
+        return JSONResponse(cached, headers={"X-Search-Cache": "hit"})
+
+    rows = _matching_runs(db, origin_text, destination_text, date)
+    # Read the seat versions before counting, then refuse to cache the page
+    # if a booking changes one of them while we count.
+    versions = search_cache.read_versions([schedule.id for schedule, _, _ in rows])
     out: list[SegmentOut] = []
     for schedule, board, alight in rows:
         sold = seats_sold_on_segment(db, schedule.id, board.seq, alight.seq)
@@ -103,7 +116,9 @@ def search(
                 remaining_seats=remaining,
             )
         )
-    return out
+    payload = [segment.model_dump(mode="json") for segment in out]
+    header = search_cache.store(cache_origin, destination_text, day, payload, versions)
+    return JSONResponse(payload, headers={"X-Search-Cache": header})
 
 
 @router.get("/{schedule_id}", response_model=ScheduleOut)

@@ -116,6 +116,40 @@ export interface BookingIn {
   contact_phone?: string | null
 }
 
+export interface Traffic {
+  search_cache: boolean
+  async_booking: boolean
+  waiting_room: boolean
+  waiting_room_max_active: number
+  waiting_room_fail_open: boolean
+  redis_ok: boolean
+}
+
+export interface WaitingRoomStatus {
+  admitted: boolean
+  position: number | null
+  ahead: number | null
+  token: string | null
+  expires_at: string | null
+  bypass: boolean
+}
+
+export interface QueuedBooking {
+  mode: 'queued' | 'sync'
+  job_id: string | null
+  status: string
+  booking: Booking | null
+  detail: string | null
+}
+
+export interface BookingJob {
+  job_id: string
+  status: string
+  booking: Booking | null
+  detail: string | null
+  http_status: number | null
+}
+
 export interface Train {
   id: number
   code: string

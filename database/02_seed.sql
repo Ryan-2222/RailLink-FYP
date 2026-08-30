@@ -3,10 +3,10 @@
 -- Schedules: today + next 6 days, one run per train per day.
 --
 -- Stopping patterns (fare_from_origin is cumulative from the first stop):
---   G6531  Hong Kong West Kowloon - Futian - Shenzhen North - Humen - Guangzhou South
---   G6532  Guangzhou South - Humen - Shenzhen North - Futian - Hong Kong West Kowloon
---   G6581  Hong Kong West Kowloon - Shenzhen North  (short run, skips Futian)
---   G6551  Hong Kong West Kowloon - Humen  (direct, no middle stations)
+--   G6531  XiJiuLong - Futian - ShenZhenbei - Humen - GuangZhouNan
+--   G6532  GuangZhouNan - Humen - ShenZhenbei - Futian - XiJiuLong
+--   G6581  XiJiuLong - ShenZhenbei  (short run, skips Futian)
+--   G6551  XiJiuLong - Humen  (direct, no middle stations)
 
 USE railway;
 
@@ -24,12 +24,14 @@ INSERT IGNORE INTO users (email, password_hash, is_admin) VALUES
     0
 );
 
-INSERT IGNORE INTO stations (code, name) VALUES
-    ('HKW', 'Hong Kong West Kowloon'),
+INSERT INTO stations (code, name) VALUES
+    ('HKW', 'XiJiuLong'),
     ('FTN', 'Futian'),
-    ('SZN', 'Shenzhen North'),
+    ('SZN', 'ShenZhenbei'),
     ('HMN', 'Humen'),
-    ('GZS', 'Guangzhou South');
+    ('GZS', 'GuangZhouNan')
+AS new
+ON DUPLICATE KEY UPDATE name = new.name;
 
 INSERT IGNORE INTO trains (code, capacity) VALUES
     ('G6531', 16),

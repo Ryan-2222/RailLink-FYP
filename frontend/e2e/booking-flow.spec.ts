@@ -97,7 +97,7 @@ async function search(page: Page, day: string, passengers: string) {
   await page.locator('input[type="date"]').fill(day)
   await page.getByLabel('Passengers', { exact: true }).selectOption(passengers)
   await page.getByRole('button', { name: 'Search trains' }).click()
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('Hong Kong West Kowloon')
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('XiJiuLong')
 }
 
 async function tinyTrain(request: APIRequestContext, day: string) {

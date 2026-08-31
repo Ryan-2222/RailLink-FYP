@@ -1,18 +1,30 @@
 import { request, requestTimed } from './client'
 import { parseServerInstant } from '../holds'
 import { serverClock } from '../serverClock'
+import { admission } from '../admission'
 import type {
   AdminTicket,
   Booking,
   BookingIn,
+  BookingJob,
+  QueuedBooking,
   Schedule,
   ScheduleIn,
   SeatMap,
   Segment,
   Station,
+  Traffic,
   Train,
   User,
+  WaitingRoomStatus,
 } from './types'
+
+function bookingHeaders(idempotencyKey: string): Record<string, string> {
+  const headers: Record<string, string> = { 'Idempotency-Key': idempotencyKey }
+  const token = admission.get()
+  if (token) headers['X-Admission-Token'] = token
+  return headers
+}
 
 const qs = (params: Record<string, string | number | undefined>) => {
   const search = new URLSearchParams()
@@ -36,6 +48,11 @@ export const api = {
 
   stations: () => request<Station[]>('/stations', { auth: false }),
 
+  traffic: () => request<Traffic>('/traffic', { auth: false }),
+
+  joinWaitingRoom: () => request<WaitingRoomStatus>('/waiting-room/join', { method: 'POST' }),
+  waitingRoom: () => request<WaitingRoomStatus>('/waiting-room'),
+
   search: (origin: string, destination: string, date: string, passengers?: number, signal?: AbortSignal) =>
     request<Segment[]>(`/schedules/search${qs({ origin, destination, date, passengers })}`, {
       auth: false,
@@ -58,8 +75,15 @@ export const api = {
     requestTimed<Booking>('/bookings', {
       method: 'POST',
       body,
-      headers: { 'Idempotency-Key': idempotencyKey },
+      headers: bookingHeaders(idempotencyKey),
     }),
+  queueBooking: (body: BookingIn, idempotencyKey: string) =>
+    requestTimed<QueuedBooking>('/bookings/queue', {
+      method: 'POST',
+      body,
+      headers: bookingHeaders(idempotencyKey),
+    }),
+  bookingJob: (jobId: string) => request<BookingJob>(`/bookings/jobs/${encodeURIComponent(jobId)}`),
   bookings: (signal?: AbortSignal) => request<Booking[]>('/bookings', { signal }),
   startCheckout: (ref: string, idempotencyKey: string) =>
     request<{ url: string }>(`/bookings/${encodeURIComponent(ref)}/checkout`, {

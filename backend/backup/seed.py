@@ -8,11 +8,11 @@ from app.models import Schedule, ScheduleStop, Station, Train, User
 from app.security import hash_password
 
 STATIONS = [
-    ("HKW", "Hong Kong West Kowloon"),
+    ("HKW", "XiJiuLong"),
     ("FTN", "Futian"),
-    ("SZN", "Shenzhen North"),
+    ("SZN", "ShenZhenbei"),
     ("HMN", "Humen"),
-    ("GZS", "Guangzhou South"),
+    ("GZS", "GuangZhouNan"),
 ]
 
 # (station_code, arrive_min, depart_min, fare_from_origin) — minutes after midnight.
@@ -63,6 +63,7 @@ def _user(db: Session, email: str, password: str, is_admin: bool) -> None:
 def _station(db: Session, code: str, name: str) -> Station:
     station = db.query(Station).filter(Station.code == code).first()
     if station:
+        station.name = name
         return station
     station = Station(code=code, name=name)
     db.add(station)

@@ -24,6 +24,14 @@ export const keys = {
 
 /* Server data ------------------------------------------------------- */
 
+export function useTraffic() {
+  return useQuery({
+    queryKey: ['traffic'],
+    queryFn: api.traffic,
+    staleTime: 15_000,
+  })
+}
+
 export function useStations() {
   return useQuery({
     queryKey: keys.stations,

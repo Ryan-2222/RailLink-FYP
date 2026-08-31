@@ -41,7 +41,8 @@ Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `
 | `STRIPE_WEBHOOK_SECRET` | The `whsec_...` signing secret printed by `stripe listen --forward-to localhost:8000/stripe/webhook`. The API refuses `POST /stripe/webhook` when this is empty. |
 | `PUBLIC_APP_URL` | Where the passenger's browser loads the site. With Compose that is `http://localhost:5173`. Stripe's success and cancel URLs are built from it. Keep it the same as `CORS_ORIGINS`. |
 | `TICKET_SIGNING_KEY` | Optional. A 32-byte Ed25519 seed, base64. Empty derives the boarding-pass key from `JWT_SECRET`, which is enough to develop and to run the tests. Set it when you want the key to stay put even if `JWT_SECRET` changes. Changing the key invalidates codes already saved on phones. |
-| `SMTP_HOST` / `SMTP_PORT` | Where hold and paid emails are sent. Compose points these at Mailpit (`127.0.0.1:1025` from the host, inbox at http://localhost:8025). Nothing is delivered for real. |
+| `SMTP_HOST` / `SMTP_PORT` | Where hold and paid emails are sent. Host tools use `127.0.0.1:1025`. Compose sets `SMTP_HOST=mailpit`. The inbox is http://localhost:8025. Nothing is delivered for real. |
+| `REDIS_URL` | Search cache, waiting room, and the flash-sale queue. Host tools use `127.0.0.1`. Compose sets `redis://redis:6379/0`. |
 | `REFUND_TIERS` | Hours before departure, then the percent refunded. The first threshold still met wins. `48:100,24:80,2:50,0:20` is a full refund at 48 hours, then 80%, 50%, and 20% up to departure. |
 
 After editing `.env`, recreate the API container: `docker compose up -d --force-recreate api`. `HOLD_MINUTES` is also baked into the web build, so a change there needs `docker compose up -d --build`.
@@ -86,10 +87,10 @@ Search by station name or code. Seeded runs:
 
 | Train | Path |
 |-------|------|
-| `G6531` | Hong Kong West Kowloon → Futian → Shenzhen North → Humen → Guangzhou South |
-| `G6532` | Guangzhou South → Humen → Shenzhen North → Futian → Hong Kong West Kowloon |
-| `G6581` | Hong Kong West Kowloon → Shenzhen North |
-| `G6551` | Hong Kong West Kowloon → Humen (no stops in between) |
+| `G6531` | XiJiuLong → Futian → ShenZhenbei → Humen → GuangZhouNan |
+| `G6532` | GuangZhouNan → Humen → ShenZhenbei → Futian → XiJiuLong |
+| `G6581` | XiJiuLong → ShenZhenbei |
+| `G6551` | XiJiuLong → Humen (no stops in between) |
 
 Any earlier stop to any later stop on the same run is bookable, so `FTN` → `Humen` finds G6531 and charges the fare for that segment only. Use today's date. The seed covers seven days.
 
@@ -199,7 +200,7 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 
 | File | Role |
 |------|------|
-| `docker-compose.yml` | MySQL, API, web UI, and Mailpit. The API waits for a healthy database |
+| `docker-compose.yml` | MySQL, Redis, API, web UI, and Mailpit. The API waits for a healthy database |
 | `database/*.sql` | Schema, demo seed, booking-flow columns, and per-user tables. Run once on an empty volume |
 | `backend/app/main.py` | App, CORS, `/health`, create tables on boot |
 | `backend/app/models.py` | Tables. A run has stops. A ticket stores the boarding and alighting stop. A booking stores contact details |

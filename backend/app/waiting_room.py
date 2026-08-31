@@ -180,10 +180,13 @@ def require_admission(user_id: int, token: str | None) -> None:
 
 
 def _holds_pass(user_id: int, token: str | None) -> bool:
-    if not token or _token_user(token) != user_id:
-        return False
+    """True when this token is a live pass. Touches Redis even if the token is missing,
+    so a dead Redis is reported instead of looking like a refused pass."""
 
     def op(client) -> bool:
+        client.ping()
+        if not token or _token_user(token) != user_id:
+            return False
         now = int(time.time())
         client.zremrangebyscore(ACTIVE, "-inf", now)
         score = client.zscore(ACTIVE, str(user_id))

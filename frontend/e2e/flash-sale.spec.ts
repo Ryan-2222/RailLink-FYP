@@ -7,9 +7,10 @@ test('a passenger joins the queue, is admitted, and sees the held ticket', async
   await page.getByRole('button', { name: 'Sign in' }).click()
 
   await expect(page.getByRole('form', { name: 'Search trains' })).toBeVisible()
-  await page.getByLabel('From').selectOption('HKW')
-  await page.getByLabel('To').selectOption('FTN')
-  await page.getByRole('radio', { name: /Tomorrow/ }).check()
+  await page.getByLabel('From', { exact: true }).selectOption('HKW')
+  await page.getByLabel('To', { exact: true }).selectOption('FTN')
+  // The date control is a radio clipped off screen. A person taps the word Tomorrow.
+  await page.getByText('Tomorrow', { exact: true }).click()
   await page.getByRole('button', { name: 'Search trains' }).click()
 
   await page.getByRole('link', { name: 'Select' }).first().click()

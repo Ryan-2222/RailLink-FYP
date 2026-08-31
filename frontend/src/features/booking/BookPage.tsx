@@ -2,18 +2,20 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError, errorMessage, isOfflineError } from '@/lib/api/client'
-import { api } from '@/lib/api/endpoints'
+import { admission } from '@/lib/admission'
+import { holdSeats } from '@/lib/booking'
 import { useSession } from '@/lib/auth'
 import { formatMoney } from '@/lib/format'
 import { useMachine } from '@/lib/fsm'
 import { holdDeadline, holdStore, HOLD_MINUTES } from '@/lib/holds'
 import { useOnline, usePageTitle } from '@/lib/hooks'
-import { keys, useAddPassenger, useSavedPassengers, useSchedule, useSeatMap } from '@/lib/queries'
+import { keys, useAddPassenger, useSavedPassengers, useSchedule, useSeatMap, useTraffic } from '@/lib/queries'
 import { PlusIcon, TrashIcon } from '@/components/icons'
 import { Alert, Button, Card, Field, LoadingList, PageHeader, SectionTitle, Skeleton } from '@/components/ui'
 import { JourneySummary, journeyFrom, segmentFare, Steps } from './JourneySummary'
 import { initialSelect, MAX_PASSENGERS, passengerProblems, selectMachine } from './machines'
 import { SeatLegend, SeatMap } from './SeatMap'
+import { WaitingRoom } from './WaitingRoom'
 
 function conflictSeats(message: string): string[] {
   return [...message.matchAll(/'(\d+[A-Z])'/g)].map((m) => m[1])
@@ -42,10 +44,12 @@ export function BookPage() {
   const board = Number(params.get('board'))
   const alight = Number(params.get('alight'))
   const schedule = useSchedule(id)
+  const traffic = useTraffic()
+  const [throughGate, setThroughGate] = useState(() => Boolean(admission.get()))
 
   usePageTitle('Choose passengers and seats')
 
-  if (schedule.isPending) {
+  if (schedule.isPending || traffic.isPending) {
     return (
       <>
         <PageHeader title="Book" back />
@@ -64,10 +68,34 @@ export function BookPage() {
       </>
     )
   }
-  return <Booking journey={journey} fare={segmentFare(schedule.data, board, alight)} />
+  const fare = segmentFare(schedule.data, board, alight)
+  if (traffic.data?.waiting_room && !throughGate) {
+    return <WaitingRoom journey={journey} onAdmitted={() => setThroughGate(true)} />
+  }
+  return (
+    <Booking
+      journey={journey}
+      fare={fare}
+      queueMode={Boolean(traffic.data?.async_booking)}
+      onAdmissionLost={() => {
+        admission.clear()
+        setThroughGate(false)
+      }}
+    />
+  )
 }
 
-function Booking({ journey, fare }: { journey: NonNullable<ReturnType<typeof journeyFrom>>; fare: number }) {
+function Booking({
+  journey,
+  fare,
+  queueMode,
+  onAdmissionLost,
+}: {
+  journey: NonNullable<ReturnType<typeof journeyFrom>>
+  fare: number
+  queueMode: boolean
+  onAdmissionLost: () => void
+}) {
   const session = useSession()!
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -82,21 +110,25 @@ function Booking({ journey, fare }: { journey: NonNullable<ReturnType<typeof jou
 
   const [state, send] = useMachine(selectMachine, () => initialSelect(), {
     holding: (ctx, send) => {
-      api
-        .createBooking(
-          {
-            schedule_id: journey.scheduleId,
-            board_station_id: journey.boardStationId,
-            alight_station_id: journey.alightStationId,
-            seat_nos: ctx.seats,
-            passenger_names: ctx.passengers,
-            contact_email: contactEmail.trim() || null,
-            contact_phone: contactPhone.trim() || null,
-          },
-          ctx.idempotencyKey,
-        )
+      holdSeats(
+        {
+          schedule_id: journey.scheduleId,
+          board_station_id: journey.boardStationId,
+          alight_station_id: journey.alightStationId,
+          seat_nos: ctx.seats,
+          passenger_names: ctx.passengers,
+          contact_email: contactEmail.trim() || null,
+          contact_phone: contactPhone.trim() || null,
+        },
+        ctx.idempotencyKey,
+        queueMode,
+      )
         .then(({ data, sentAt }) => send({ type: 'HOLD_OK', booking: data, sentAt }))
         .catch((error: unknown) => {
+          if (error instanceof ApiError && error.status === 403 && /waiting room/i.test(error.message)) {
+            onAdmissionLost()
+            return
+          }
           if (error instanceof ApiError && error.status === 409) {
             send({
               type: 'HOLD_FAILED',
@@ -386,7 +418,9 @@ function Booking({ journey, fare }: { journey: NonNullable<ReturnType<typeof jou
                 onClick={() => send({ type: 'SUBMIT' })}
               >
                 {value === 'holding'
-                  ? 'Holding seats…'
+                  ? queueMode
+                    ? 'Queuing your booking…'
+                    : 'Holding seats…'
                   : `Hold ${context.passengers.length > 1 ? `${context.passengers.length} seats` : 'seat'} for ${HOLD_MINUTES} min`}
               </Button>
             </div>

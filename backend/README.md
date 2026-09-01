@@ -17,6 +17,8 @@ uvicorn app.main:app --reload
 
 | Need | Endpoint |
 |---|---|
+| This process is up | `GET /health` → `{ "ok": true }` |
+| This replica can reach MySQL, and Redis or the booking worker when those are configured | `GET /health/ready` → `{ "ok", "mysql", "redis", "worker" }`, HTTP 503 when one failed |
 | A clock accurate to the millisecond, for the hold timer | `GET /time` → `{ "server_time": "2026-10-20T14:05:01.234" }` |
 | When an unpaid booking releases its seats | `hold_expires_at` on every booking, in server time, `null` once paid or cancelled |
 | The same request sent twice books once | `Idempotency-Key` header on `POST /bookings` and checkout. The retry gets the first answer back, with `Idempotent-Replayed: true` |

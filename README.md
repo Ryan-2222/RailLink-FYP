@@ -24,12 +24,17 @@ On Windows PowerShell, copy the file with `Copy-Item .env.example .env`.
 | Web | http://localhost:5173 |
 | API | http://localhost:8000 |
 | Swagger | http://localhost:8000/docs |
-| Health | `curl http://localhost:8000/health` |
+| Health | `curl http://localhost:8000/health` — the process is up |
+| Ready | `curl -i http://localhost:8000/health/ready` — this replica can take a booking |
 | Mailpit | http://localhost:8025 |
 
 The UI calls `/api` on port 5173. The frontend container forwards that to the API. `CORS_ORIGINS` and `PUBLIC_APP_URL` both stay `http://localhost:5173`, so a direct call to port 8000 and Stripe's return URL use the same origin as the page.
 
 Stop the stack with `docker compose down`. Add `-v` to delete the database volume as well.
+
+
+`/health/ready` is what a load balancer should use. It runs `SELECT 1` against MySQL. With `REDIS_URL` set, it pings Redis. With `WORKER_HEARTBEAT_KEY` set as well, it reads that key and treats the booking worker as up when the value is a unix time within `WORKER_HEARTBEAT_MAX_AGE_SECONDS` (default 30). The JSON names `mysql`, `redis`, and `worker`, each with `ok` and `error`. The HTTP status is 503 when any of them failed. The booking worker writes the heartbeat when that key is set.
+
 
 ## Configuration
 
@@ -75,7 +80,6 @@ stripe listen --forward-to localhost:8000/stripe/webhook
 ```
 
 The CLI talks to the published API port. It does not go through the website. Put the printed `whsec_...` value in `STRIPE_WEBHOOK_SECRET` and recreate the API container.
-
 ## Demo accounts
 
 | Email | Password | Role |
@@ -123,7 +127,7 @@ python -m pytest
 
 On Windows, activate with `.venv\Scripts\activate`.
 
-The tests create their own stations, train, run, and users, then delete them. The booking race tests need MySQL. SQLite ignores `SELECT ... FOR UPDATE`, so a run against SQLite skips those tests instead of pretending the lock works. On your machine that skip is a warning. In GitHub Actions `PYTEST_REQUIRE_MYSQL=1`, and a skip fails the job.
+The tests create their own stations, train, run, and users, then delete them. The booking race tests need MySQL. SQLite ignores `SELECT ... FOR UPDATE`, so a run against SQLite skips those tests instead of pretending the lock works. On your machine that skip is a warning. In GitHub Actions `PYTEST_REQUIRE_MYSQL=1`, and a skip fails the job. `backend/tests/test_health.py` mocks MySQL and Redis, so that file runs without Docker.
 
 The Stripe tests in the suite do not call Stripe. A test marked `stripe_live` is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`.
 
@@ -202,7 +206,8 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 |------|------|
 | `docker-compose.yml` | MySQL, Redis, API, web UI, and Mailpit. The API waits for a healthy database |
 | `database/*.sql` | Schema, demo seed, booking-flow columns, and per-user tables. Run once on an empty volume |
-| `backend/app/main.py` | App, CORS, `/health`, create tables on boot |
+| `backend/app/main.py` | App, CORS, `/health`, `/health/ready`, create tables on boot |
+| `backend/app/health.py` | MySQL, Redis, and booking-worker checks for `/health/ready` |
 | `backend/app/models.py` | Tables. A run has stops. A ticket stores the boarding and alighting stop. A booking stores contact details |
 | `backend/app/inventory.py` | Which seats are free on a segment, and hold expiry |
 | `backend/app/routers/bookings.py` | Lock the schedule row, recheck the overlap, insert in one transaction. Checkout calls Stripe. Cancel refunds a paid unused booking |

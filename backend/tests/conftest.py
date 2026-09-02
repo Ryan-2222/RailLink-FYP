@@ -35,7 +35,9 @@ def _skip_or_stop(items, reason: str) -> None:
     if os.environ.get("PYTEST_REQUIRE_MYSQL") == "1":
         pytest.exit(reason, returncode=1)
     for item in items:
-        item.add_marker(pytest.mark.skip(reason=reason))
+        # test_health.py mocks MySQL and Redis, so it still runs.
+        if "run" in item.fixturenames:
+            item.add_marker(pytest.mark.skip(reason=reason))
 
 
 def _skip_live_stripe_tests(items) -> None:
@@ -163,7 +165,11 @@ def mailbox(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
-def clear_tickets(run):
+def clear_tickets(request):
+    if "run" not in request.fixturenames:
+        yield
+        return
+    run = request.getfixturevalue("run")
     yield
     from app.models import Booking, Favourite, IdempotencyRecord, SavedPassenger, SearchHistory, UserPreference
 

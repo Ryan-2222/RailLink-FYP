@@ -3,7 +3,7 @@ import socket
 import time
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import OperationalError
 
@@ -11,6 +11,7 @@ from app.config import settings
 from app.db import Base, engine
 from app import models  # noqa: F401  — register tables with Base.metadata
 from app.clock import router as clock_router
+from app.health import readiness
 from app.hold_expiry import hold_expiry_loop
 from app.routers import admin, auth, bookings, me, schedules, stations, stripe_webhook, traffic, waiting
 
@@ -86,3 +87,16 @@ async def add_instance_header(request, call_next):
 @app.get("/health")
 def health() -> dict:
     return {"ok": True, "instance": _instance_name()}
+
+
+@app.get("/health/ready")
+def health_ready(response: Response) -> dict:
+    """Say whether this replica can take a booking.
+
+    200 when MySQL is up and, when they are configured, Redis and the
+    booking worker heartbeat are fine. 503 when one of those failed.
+    The body names which.
+    """
+    body = readiness()
+    response.status_code = 200 if body["ok"] else 503
+    return body

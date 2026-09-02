@@ -26,7 +26,7 @@ from app.idempotency import run_once
 from app.inventory import expire_reserved
 from app.models import User
 from app.notify import deliver_booking_email
-from app.redis_client import RedisDown
+from app.redis_client import RedisDown, call
 from app.routers.bookings import _create
 from app.schemas import BookingIn
 from app.search_cache import invalidate_schedules
@@ -145,11 +145,23 @@ def process_batch(consumer: str, block_ms: int = 2000) -> int:
     return done
 
 
+def beat() -> None:
+    """Store the current unix time so /health/ready can see this worker."""
+    key = settings.worker_heartbeat_key.strip()
+    if not key:
+        return
+    try:
+        call(lambda client: client.set(key, str(int(time.time()))))
+    except RedisDown:
+        logger.warning("could not write the booking worker heartbeat")
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     consumer = f"{socket.gethostname()}-{os.getpid()}"
     logger.info("booking worker %s listening", consumer)
     while True:
+        beat()
         try:
             process_batch(consumer)
         except RedisDown:

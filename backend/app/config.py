@@ -58,6 +58,9 @@ class Settings(BaseSettings):
     waiting_room_fail_open: bool = True
     # A worker that dies mid-job is given this long before another claims it.
     booking_claim_idle_ms: int = Field(default=15000, gt=0, le=600000)
+    # Empty skips the booking-worker check. The worker stores a unix time here.
+    worker_heartbeat_key: str = ""
+    worker_heartbeat_max_age_seconds: int = Field(default=30, gt=0, le=86400)
 
     @field_validator("refund_tiers")
     @classmethod

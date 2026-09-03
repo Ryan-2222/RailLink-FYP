@@ -1,0 +1,47 @@
+{
+  "expo": {
+    "name": "RailLink",
+    "slug": "raillink",
+    "scheme": "raillink",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "light",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "hk.edu.hkbu.raillink",
+      "infoPlist": {
+        "NSCameraUsageDescription": "RailLink uses the camera to read ticket QR codes at the gate.",
+        "NSAppTransportSecurity": {
+          "NSAllowsArbitraryLoads": true
+        }
+      }
+    },
+    "android": {
+      "package": "hk.edu.hkbu.raillink",
+      "usesCleartextTraffic": true,
+      "adaptiveIcon": {
+        "backgroundColor": "#115e59",
+        "foregroundImage": "./assets/android-icon-foreground.png",
+        "backgroundImage": "./assets/android-icon-background.png",
+        "monochromeImage": "./assets/android-icon-monochrome.png"
+      },
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-web-browser",
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Allow RailLink to scan ticket QR codes at the gate.",
+          "recordAudioAndroid": false
+        }
+      ]
+    ]
+  }
+}

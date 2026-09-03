@@ -1,0 +1,62 @@
+# RailLink mobile
+
+Expo + React Native + TypeScript app for the same booking API as `frontend/`. Admin editing stays on the web. An admin can check tickets at the gate from the phone.
+
+## Run it against your API
+
+Start MySQL and the API so a phone on the same Wi-Fi can reach it:
+
+```bash
+docker compose up -d
+cd backend
+uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
+```
+
+Then:
+
+```bash
+cd mobile
+npm install
+cp .env.example .env
+# Put your computer's LAN address in .env, for example:
+# EXPO_PUBLIC_API_BASE=http://192.168.1.20:8000
+npx expo start
+```
+
+Open the project in Expo Go, or press `a` for an Android emulator. The API address can also be changed later under Account. Do not add `/api` — that prefix is only the web dev proxy.
+
+| Where the app runs | API address |
+| --- | --- |
+| iOS simulator or Expo web on this computer | `http://127.0.0.1:8000` |
+| Android emulator | `http://10.0.2.2:8000` |
+| A real phone | `http://<your computer's LAN IP>:8000` |
+
+The phone build allows plain `http://` so a student project can talk to a laptop. Use HTTPS once the API is deployed.
+
+Demo accounts (same as the API seed): `user@example.com` / `user12345`, admin `admin@example.com` / `admin123`.
+
+Stripe Checkout is the sandbox. Card `4242 4242 4242 4242`, any future date, any CVC. The API must have `STRIPE_SECRET_KEY=sk_test_...`. The phone sends `return_base` so Stripe can open `raillink://` (or the Expo Go `exp://` URL) instead of the website. The website does not send that parameter and still returns to `PUBLIC_APP_URL`.
+
+## Tests
+
+Shared booking rules (seat layout, hold clock, the state machine, the API client):
+
+```bash
+cd shared
+npm install
+npm test
+```
+
+End-to-end tests drive the Expo web build with Playwright. They use `e2e/mock-server.mjs`, a small stand-in for the API, so they do not need MySQL or Stripe.
+
+```bash
+cd mobile
+npx playwright install chromium
+npm run test:e2e
+```
+
+`npm run typecheck` checks the app without starting it.
+
+## What is on the phone
+
+Search, results, passengers, the SVG seat map (business 2+1, second class 2+2 or 2+3), a hold countdown synced with `GET /time`, Stripe, orders, offline tickets, and cancel. Paid tickets store the server's `ticket_code` and show it as a QR code. The Gate tab is only on an admin account: the camera reads that code and `POST /admin/tickets/scan` checks it in.

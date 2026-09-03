@@ -4,26 +4,11 @@
  */
 
 import { createStore, del, delMany, entries, get, setMany } from 'idb-keyval'
+import type { WalletTicket } from '../../../shared/src/wallet.ts'
+
+export type { WalletTicket }
 
 const store = createStore('raillink-wallet', 'tickets')
-
-export interface WalletTicket {
-  ticketId: number
-  userId: number
-  bookingRef: string
-  scheduleId: number
-  trainCode: string
-  serviceDate: string
-  origin: string
-  destination: string
-  departAt: string | null
-  arriveAt: string | null
-  seatNo: string
-  passengerName: string
-  fare: string
-  qrPayload: string
-  savedAt: number
-}
 
 let persistRequested = false
 

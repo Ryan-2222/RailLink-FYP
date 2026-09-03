@@ -467,6 +467,7 @@ def fulfill_checkout(db: Session, payment: CheckoutPayment) -> BookingOut:
 @router.post("/{booking_ref}/checkout", response_model=CheckoutOut)
 def checkout(
     booking_ref: str,
+    return_base: str | None = None,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     idempotency_key: str | None = Header(default=None, alias=KEY_HEADER),
@@ -479,7 +480,7 @@ def checkout(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This booking is already paid")
     if any(ticket.status != "reserved" for ticket in tickets):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This booking cannot be paid")
-    url = create_checkout(tickets, user, idempotency_key)
+    url = create_checkout(tickets, user, idempotency_key, return_base)
     db.rollback()
     return CheckoutOut(url=url)
 

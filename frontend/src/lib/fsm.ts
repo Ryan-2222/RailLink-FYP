@@ -8,44 +8,15 @@
  * stops a double tap: while the machine is in `paying`, a second PAY has no
  * transition, so no second request is made. Side effects run only when a
  * state is entered, outside React's render, so StrictMode cannot repeat them.
+ *
+ * The transition table lives in shared/ so the phone app uses the same one.
  */
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
+import type { Machine, Snapshot } from '../../../shared/src/fsm.ts'
 
-export interface Snapshot<S extends string, C> {
-  value: S
-  context: C
-}
-
-type EventOf<E extends { type: string }, T extends E['type']> = Extract<E, { type: T }>
-
-type Handlers<S extends string, C, E extends { type: string }> = {
-  [T in E['type']]?: (context: C, event: EventOf<E, T>) => Snapshot<S, C> | null
-}
-
-export type MachineConfig<S extends string, C, E extends { type: string }> = {
-  [K in S]: Handlers<S, C, E>
-}
-
-export interface Machine<S extends string, C, E extends { type: string }> {
-  config: MachineConfig<S, C, E>
-  transition(snapshot: Snapshot<S, C>, event: E): Snapshot<S, C>
-}
-
-export function createMachine<S extends string, C, E extends { type: string }>(
-  config: MachineConfig<S, C, E>,
-): Machine<S, C, E> {
-  return {
-    config,
-    transition(snapshot, event) {
-      const handler = config[snapshot.value][event.type as E['type']] as
-        | ((context: C, event: E) => Snapshot<S, C> | null)
-        | undefined
-      if (!handler) return snapshot
-      return handler(snapshot.context, event) ?? snapshot
-    },
-  }
-}
+export type { Machine, MachineConfig, Snapshot } from '../../../shared/src/fsm.ts'
+export { createMachine, newIdempotencyKey } from '../../../shared/src/fsm.ts'
 
 export type Effects<S extends string, C, E extends { type: string }> = Partial<
   Record<S, (context: C, send: (event: E) => boolean) => void>
@@ -87,11 +58,4 @@ export function useMachine<S extends string, C, E extends { type: string }>(
   )
 
   return [snapshot, send] as const
-}
-
-export function newIdempotencyKey() {
-  // randomUUID is missing on plain-http LAN addresses, which is how a phone
-  // reaches the dev server.
-  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 }

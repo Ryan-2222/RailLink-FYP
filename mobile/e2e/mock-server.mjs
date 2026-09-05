@@ -7,14 +7,14 @@ import { createServer } from 'node:http'
 
 const PORT = 8099
 const stations = [
-  { id: 1, code: 'HKW', name: 'Hong Kong West Kowloon' },
+  { id: 1, code: 'HKW', name: 'XiJiuLong' },
   { id: 2, code: 'FTN', name: 'Futian' },
-  { id: 3, code: 'GZS', name: 'Guangzhou South' },
+  { id: 3, code: 'GZS', name: 'GuangZhouNan' },
 ]
 const stops = [
-  { id: 11, seq: 0, station_id: 1, station_code: 'HKW', station_name: 'Hong Kong West Kowloon', arrive_at: null, depart_at: 'T23:10:00', fare_from_origin: '0.00' },
+  { id: 11, seq: 0, station_id: 1, station_code: 'HKW', station_name: 'XiJiuLong', arrive_at: null, depart_at: 'T23:10:00', fare_from_origin: '0.00' },
   { id: 12, seq: 1, station_id: 2, station_code: 'FTN', station_name: 'Futian', arrive_at: 'T23:25:00', depart_at: 'T23:28:00', fare_from_origin: '50.00' },
-  { id: 13, seq: 2, station_id: 3, station_code: 'GZS', station_name: 'Guangzhou South', arrive_at: 'T23:50:00', depart_at: null, fare_from_origin: '120.00' },
+  { id: 13, seq: 2, station_id: 3, station_code: 'GZS', station_name: 'GuangZhouNan', arrive_at: 'T23:50:00', depart_at: null, fare_from_origin: '120.00' },
 ]
 
 const seedUsers = [
@@ -65,7 +65,7 @@ function ticketJson(fields) {
     seat_class: fields.seat_class,
     passenger_name: fields.passenger_name,
     origin: fields.origin ?? 'Futian',
-    destination: fields.destination ?? 'Guangzhou South',
+    destination: fields.destination ?? 'GuangZhouNan',
     depart_at: fields.depart_at ?? `${fields.service_date}T23:28:00`,
     arrive_at: fields.arrive_at ?? `${fields.service_date}T23:50:00`,
     fare: fields.fare,
@@ -272,7 +272,7 @@ async function route(req, res, url, path) {
         depart_at: `${date}${board.depart_at ?? board.arrive_at}`,
         arrive_at: `${date}${alight.arrive_at ?? alight.depart_at}`,
         fare,
-        path: 'Hong Kong West Kowloon - Futian - Guangzhou South',
+        path: 'XiJiuLong - Futian - GuangZhouNan',
         remaining_seats: seatPlan().length - taken.size,
       },
     ])

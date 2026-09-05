@@ -93,3 +93,8 @@ WHERE NOT EXISTS (
     WHERE existing.schedule_id = s.id
       AND existing.seq = p.seq
 );
+
+-- INSERT IGNORE will not rename a station that was stored with an English label.
+UPDATE stations SET name = 'XiJiuLong' WHERE code = 'HKW';
+UPDATE stations SET name = 'ShenZhenbei' WHERE code = 'SZN';
+UPDATE stations SET name = 'GuangZhouNan' WHERE code = 'GZS';

@@ -234,7 +234,7 @@ function ticket(status: Booking['tickets'][number]['status'], code: string | nul
     seat_class: 'standard',
     passenger_name: 'Ada',
     origin: 'Futian',
-    destination: 'Guangzhou South',
+    destination: 'GuangZhouNan',
     depart_at: '2026-10-21T23:28:00',
     arrive_at: '2026-10-21T23:50:00',
     fare: '70.00',

@@ -1,0 +1,126 @@
+import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { useRouter } from 'expo-router'
+import { HoldBanner } from '@/components/HoldWatcher'
+import { Alert, Button, Loading } from '@/components/ui'
+import { errorMessage } from '@/lib/api'
+import { useSession } from '@/lib/auth'
+import { useHolds } from '@/lib/holds'
+import { useBookings } from '@/lib/queries'
+import { formatDate, formatMoney, hhmm, parseServerInstant, type Booking } from '@/lib/rail'
+import { colors, space } from '@/lib/theme'
+
+const groups = [
+  { id: 'reserved', title: 'Waiting for payment', match: (status: string) => status === 'reserved' },
+  { id: 'paid', title: 'Paid', match: (status: string) => status === 'paid' || status === 'mixed' },
+  { id: 'used', title: 'Checked in', match: (status: string) => status === 'used' },
+  { id: 'cancelled', title: 'Cancelled or expired', match: (status: string) => status === 'cancelled' },
+] as const
+
+export default function OrdersScreen() {
+  const session = useSession()
+  const bookings = useBookings()
+  const router = useRouter()
+  const list = bookings.data ?? []
+
+  if (!session) {
+    return (
+      <View style={styles.page}>
+        <Alert tone="warning" title="Sign in to see your orders">
+          Bookings are kept on your account.
+        </Alert>
+        <Button label="Sign in" onPress={() => router.push({ pathname: '/login', params: { next: '/orders' } })} />
+      </View>
+    )
+  }
+
+  return (
+    <ScrollView
+      contentContainerStyle={styles.page}
+      refreshControl={
+        <RefreshControl refreshing={bookings.isRefetching} onRefresh={() => void bookings.refetch()} />
+      }
+    >
+      <HoldBanner />
+      {bookings.isPending ? (
+        <Loading label="Loading orders" />
+      ) : bookings.isError ? (
+        <Alert title="Orders could not be loaded">{errorMessage(bookings.error)}</Alert>
+      ) : list.length === 0 ? (
+        <Alert tone="warning" title="No orders yet">
+          Search for a train to make a booking.
+        </Alert>
+      ) : (
+        groups.map((group) => {
+          const items = list.filter((booking) => group.match(booking.status))
+          if (!items.length) return null
+          return (
+            <View key={group.id} style={styles.group}>
+              <Text accessibilityRole="header" style={styles.heading}>
+                {group.title}
+              </Text>
+              {items.map((booking) => (
+                <OrderCard key={booking.booking_ref} booking={booking} />
+              ))}
+            </View>
+          )
+        })
+      )}
+    </ScrollView>
+  )
+}
+
+function OrderCard({ booking }: { booking: Booking }) {
+  const first = booking.tickets[0]
+  const holds = useHolds()
+  const hold = holds.find((item) => item.ref === booking.booking_ref)
+  const router = useRouter()
+  if (!first) return null
+  const expires = hold?.expiresAt ?? (booking.hold_expires_at ? parseServerInstant(booking.hold_expires_at) : null)
+  return (
+    <View style={styles.card}>
+      <Text style={styles.title}>
+        {first.origin} to {first.destination}
+      </Text>
+      <Text style={styles.meta}>
+        {first.train_code} · {formatDate(first.service_date)} · {hhmm(first.depart_at)}
+      </Text>
+      {booking.tickets.map((ticket) => (
+        <Text key={ticket.id} style={styles.meta}>
+          {ticket.passenger_name} · seat {ticket.seat_no}
+          {ticket.seat_class === 'business' ? ' · business' : ''}
+        </Text>
+      ))}
+      <Text style={styles.fare}>{formatMoney(booking.total_fare)}</Text>
+      <Text style={styles.ref}>{booking.booking_ref}</Text>
+      {booking.status === 'reserved' && (
+        <View style={styles.actions}>
+          {expires && hold?.state !== 'expired' ? <Text style={styles.meta}>Hold still open</Text> : null}
+          <Button label="Pay or cancel" onPress={() => router.push(`/checkout/${booking.booking_ref}`)} />
+        </View>
+      )}
+      {booking.status === 'paid' && (
+        <Pressable
+          accessibilityRole="button"
+          onPress={() => router.push(booking.tickets.length > 1 ? '/tickets' : `/ticket/${first.id}`)}
+          style={styles.linkHit}
+        >
+          <Text style={styles.link}>{booking.tickets.length > 1 ? 'Show tickets' : 'Show ticket'}</Text>
+        </Pressable>
+      )}
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  page: { padding: 16, gap: 12 },
+  group: { gap: 8 },
+  heading: { fontSize: 18, fontWeight: '700', color: colors.text },
+  card: { backgroundColor: colors.white, borderRadius: 16, padding: 16, gap: 4, borderWidth: 1, borderColor: colors.line },
+  title: { fontSize: 16, fontWeight: '700', color: colors.text },
+  meta: { color: colors.muted },
+  fare: { fontWeight: '700', color: colors.text, marginTop: 6 },
+  ref: { fontFamily: 'monospace', color: colors.muted },
+  actions: { marginTop: 8 },
+  linkHit: { minHeight: space.tap, justifyContent: 'center' },
+  link: { color: colors.brand800, fontWeight: '700' },
+})

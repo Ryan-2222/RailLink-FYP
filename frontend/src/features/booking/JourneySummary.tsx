@@ -1,30 +1,8 @@
 import { durationMinutes, formatDate, formatDuration, hhmm } from '@/lib/format'
 import type { Journey } from '@/lib/holds'
-import type { Schedule } from '@/lib/api/types'
 import { ArrowRightIcon } from '@/components/icons'
 
-export function journeyFrom(schedule: Schedule, board: number, alight: number): Journey | null {
-  const b = schedule.stops.find((s) => s.station_id === board)
-  const a = schedule.stops.find((s) => s.station_id === alight)
-  if (!b || !a || b.seq >= a.seq) return null
-  return {
-    scheduleId: schedule.id,
-    trainCode: schedule.train_code,
-    serviceDate: schedule.service_date,
-    boardStationId: board,
-    alightStationId: alight,
-    origin: b.station_name,
-    destination: a.station_name,
-    departAt: b.depart_at,
-    arriveAt: a.arrive_at,
-  }
-}
-
-export function segmentFare(schedule: Schedule, board: number, alight: number): number {
-  const b = schedule.stops.find((s) => s.station_id === board)
-  const a = schedule.stops.find((s) => s.station_id === alight)
-  return a && b ? Number(a.fare_from_origin) - Number(b.fare_from_origin) : 0
-}
+export { journeyFrom, segmentFare } from '../../../../shared/src/journey.ts'
 
 export function JourneySummary({ journey }: { journey: Journey }) {
   return (

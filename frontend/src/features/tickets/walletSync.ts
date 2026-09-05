@@ -4,29 +4,9 @@ import type { Booking } from '@/lib/api/types'
 import { useSession } from '@/lib/auth'
 import { keys, useBookings } from '@/lib/queries'
 import { wallet, type WalletTicket } from '@/lib/wallet'
+import { toWalletTickets } from '../../../../shared/src/wallet.ts'
 
-export function toWalletTickets(booking: Booking, userId: number): WalletTicket[] {
-  const savedAt = Date.now()
-  return booking.tickets
-    .filter((t) => t.status === 'paid' && t.ticket_code)
-    .map((t) => ({
-      ticketId: t.id,
-      userId,
-      bookingRef: t.booking_ref,
-      scheduleId: t.schedule_id,
-      trainCode: t.train_code,
-      serviceDate: t.service_date,
-      origin: t.origin,
-      destination: t.destination,
-      departAt: t.depart_at,
-      arriveAt: t.arrive_at,
-      seatNo: t.seat_no,
-      passengerName: t.passenger_name,
-      fare: t.fare,
-      qrPayload: t.ticket_code as string,
-      savedAt,
-    }))
-}
+export { toWalletTickets }
 
 /** Writes a just-paid booking to the device straight away. */
 export async function saveToWallet(

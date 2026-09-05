@@ -1,0 +1,260 @@
+import { useEffect, useRef, useState } from 'react'
+import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
+import * as Linking from 'expo-linking'
+import * as WebBrowser from 'expo-web-browser'
+import { useLocalSearchParams, useRouter } from 'expo-router'
+import { HoldTimer } from '@/components/HoldTimer'
+import { Alert, Button, Card, ConfirmDialog, Loading } from '@/components/ui'
+import { ApiError, api, errorMessage, isOfflineError } from '@/lib/api'
+import { useSession } from '@/lib/auth'
+import { useMachine } from '@/lib/fsm'
+import { holdStore, useHolds } from '@/lib/holds'
+import { useOnline } from '@/lib/online'
+import { one } from '@/lib/params'
+import { useBookings } from '@/lib/queries'
+import { keys, queryClient } from '@/lib/queryClient'
+import { checkoutMachine, formatMoney, initialCheckout, journeyOf, parseCheckoutReturn, parseServerInstant, returnBaseFrom, type Booking } from '@/lib/rail'
+import { walletStore } from '@/lib/wallet'
+import { colors } from '@/lib/theme'
+
+WebBrowser.maybeCompleteAuthSession()
+
+function stripeReturnBase() {
+  return returnBaseFrom(Linking.createURL('checkout'))
+}
+
+export default function CheckoutScreen() {
+  const params = useLocalSearchParams<{ ref?: string; session_id?: string }>()
+  const ref = one(params.ref)
+  const sessionId = one(params.session_id)
+  const session = useSession()
+  const bookings = useBookings()
+  const booking = bookings.data?.find((item) => item.booking_ref === ref)
+  const next = sessionId ? `/checkout/${ref}?session_id=${encodeURIComponent(sessionId)}` : `/checkout/${ref}`
+
+  if (!session) {
+    return <RedirectToLogin next={next} />
+  }
+  if (bookings.isPending) return <Loading label="Loading booking" />
+  if (!booking) {
+    return (
+      <View style={styles.page}>
+        <Alert title="Booking not found">It may belong to another account, or the hold already ended.</Alert>
+      </View>
+    )
+  }
+  return <Checkout booking={booking} sessionId={sessionId} userId={session.userId} />
+}
+
+function RedirectToLogin({ next }: { next: string }) {
+  const router = useRouter()
+  useEffect(() => {
+    router.replace({ pathname: '/login', params: { next } })
+  }, [router, next])
+  return <Loading label="Sign in to continue" />
+}
+
+function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId: string; userId: number }) {
+  const router = useRouter()
+  const online = useOnline()
+  const holds = useHolds()
+  const hold = holds.find((item) => item.ref === booking.booking_ref)
+  const [askCancel, setAskCancel] = useState(false)
+  const started = useRef(false)
+  const alreadyPaid = booking.status === 'paid'
+  const gone = booking.status === 'cancelled' || hold?.state === 'expired'
+
+  useEffect(() => {
+    if (booking.status !== 'paid') return
+    walletStore.saveBooking(booking, userId)
+    holdStore.remove(booking.booking_ref)
+  }, [booking, userId])
+
+  const refresh = () => {
+    void queryClient.invalidateQueries({ queryKey: ['bookings'] })
+    void queryClient.invalidateQueries({ queryKey: ['search'] })
+    void queryClient.invalidateQueries({ queryKey: ['seats'] })
+  }
+
+  const [state, send] = useMachine(
+    checkoutMachine,
+    () => {
+      const initial = initialCheckout(booking.booking_ref, gone)
+      return alreadyPaid ? { ...initial, value: 'paid' as const } : initial
+    },
+    {
+      paying: (ctx, send) => {
+        const finish = async (paid: Booking) => {
+          if (paid.status !== 'paid') throw new Error('The payment was not accepted')
+          queryClient.setQueryData<Booking[]>(keys.bookings(userId), (list) =>
+            list?.map((item) => (item.booking_ref === paid.booking_ref ? paid : item)) ?? [paid],
+          )
+          walletStore.saveBooking(paid, userId)
+          holdStore.remove(paid.booking_ref)
+          refresh()
+          send({ type: 'PAY_OK' })
+        }
+        const fail = (error: unknown) => {
+          const holdGone = error instanceof ApiError && (error.status === 409 || /hold ended|cancel/i.test(error.message))
+          send({
+            type: 'PAY_FAILED',
+            holdGone,
+            message: holdGone
+              ? errorMessage(error)
+              : isOfflineError(error)
+                ? 'The connection dropped before payment was confirmed. Check your orders before trying again.'
+                : errorMessage(error),
+          })
+        }
+        if (sessionId) {
+          api.confirmPayment(ctx.ref, sessionId).then(finish).catch(fail)
+          return
+        }
+        api
+          .startCheckout(ctx.ref, ctx.payKey, stripeReturnBase())
+          .then(async ({ url }) => {
+            if (Platform.OS === 'web') {
+              window.location.assign(url)
+              return
+            }
+            const result = await WebBrowser.openAuthSessionAsync(url, Linking.createURL('checkout'))
+            if (result.type === 'success') {
+              const parsed = parseCheckoutReturn(result.url)
+              if (parsed?.sessionId) {
+                const paid = await api.confirmPayment(ctx.ref, parsed.sessionId)
+                await finish(paid)
+                return
+              }
+            }
+            send({
+              type: 'PAY_FAILED',
+              message: 'Stripe closed before payment finished. If you already paid, open Orders and refresh.',
+            })
+          })
+          .catch(fail)
+      },
+      cancelling: (ctx, send) => {
+        api
+          .cancel(ctx.ref)
+          .then((cancelled) => {
+            queryClient.setQueryData<Booking[]>(keys.bookings(userId), (list) =>
+              list?.map((item) => (item.booking_ref === cancelled.booking_ref ? cancelled : item)),
+            )
+            send({ type: 'CANCEL_OK' })
+          })
+          .catch((error: unknown) => send({ type: 'CANCEL_FAILED', message: errorMessage(error) }))
+      },
+      cancelled: () => {
+        holdStore.remove(booking.booking_ref)
+        refresh()
+        router.replace('/orders')
+      },
+    },
+  )
+
+  useEffect(() => {
+    if (!sessionId || started.current || alreadyPaid) return
+    started.current = true
+    send({ type: 'PAY' })
+  }, [sessionId, alreadyPaid, send])
+
+  useEffect(() => {
+    if (hold?.state === 'expired' || booking.status === 'cancelled') send({ type: 'EXPIRE' })
+  }, [hold?.state, booking.status, send])
+
+  const { value, context } = state
+  const journey = hold?.journey ?? journeyOf(booking)
+
+  if (value === 'paid' || booking.status === 'paid') {
+    return (
+      <ScrollView contentContainerStyle={styles.page}>
+        <Alert tone="ok" title="Payment complete">
+          {booking.booking_ref}. Your tickets are saved on this device and open without a connection at the gate.
+        </Alert>
+        {booking.tickets.map((ticket) => (
+          <Button
+            key={ticket.id}
+            label={`Show QR for ${ticket.passenger_name}`}
+            tone="secondary"
+            onPress={() => router.push(`/ticket/${ticket.id}`)}
+          />
+        ))}
+        <Button label="Book another trip" tone="secondary" onPress={() => router.replace('/')} />
+      </ScrollView>
+    )
+  }
+
+  const expiresAt = hold?.expiresAt ?? (booking.hold_expires_at ? parseServerInstant(booking.hold_expires_at) : Number.NaN)
+
+  return (
+    <ScrollView contentContainerStyle={styles.page}>
+      {value === 'expired' ? (
+        <Alert title="This hold has ended">The seats were released.</Alert>
+      ) : Number.isFinite(expiresAt) ? (
+        <HoldTimer expiresAt={expiresAt} />
+      ) : null}
+      <Text style={styles.journey}>
+        {journey.trainCode} · {journey.origin} to {journey.destination}
+      </Text>
+      <Card>
+        {booking.tickets.map((ticket) => (
+          <View key={ticket.id} style={styles.ticketRow}>
+            <Text style={styles.name}>{ticket.passenger_name}</Text>
+            <Text style={styles.meta}>
+              Seat {ticket.seat_no}
+              {ticket.seat_class === 'business' ? ' · Business' : ' · Second class'} · {formatMoney(ticket.fare)}
+            </Text>
+          </View>
+        ))}
+        <Text style={styles.total}>Total {formatMoney(booking.total_fare)}</Text>
+        <Text style={styles.meta}>Booking reference {booking.booking_ref}</Text>
+      </Card>
+      {context.error && value !== 'expired' ? <Alert>{context.error}</Alert> : null}
+      {value !== 'expired' && (
+        <Card>
+          <Text style={styles.meta}>
+            Sandbox only. Stripe’s test page asks for a card. Use 4242 4242 4242 4242, any future date, and any CVC. No real charge is made.
+          </Text>
+          <Button
+            label={value === 'paying' ? (sessionId ? 'Confirming payment…' : 'Opening Stripe…') : `Pay ${formatMoney(booking.total_fare)}`}
+            busy={value === 'paying'}
+            disabled={!online || value === 'cancelling'}
+            onPress={() => send({ type: 'PAY' })}
+          />
+          {!online ? <Text style={styles.meta}>Connect to the internet to pay.</Text> : null}
+          <Button
+            label="Cancel and release seats"
+            tone="danger"
+            busy={value === 'cancelling'}
+            disabled={value === 'paying'}
+            onPress={() => setAskCancel(true)}
+          />
+        </Card>
+      )}
+      {value === 'expired' && <Button label="Search again" onPress={() => router.replace('/')} />}
+      {askCancel && (
+        <ConfirmDialog
+          title="Release these seats?"
+          body="Other passengers will be able to book them straight away. You have not been charged."
+          confirmLabel="Release seats"
+          cancelLabel="Keep my hold"
+          danger
+          onCancel={() => setAskCancel(false)}
+          onConfirm={() => {
+            setAskCancel(false)
+            send({ type: 'CANCEL' })
+          }}
+        />
+      )}
+    </ScrollView>
+  )
+}
+
+const styles = StyleSheet.create({
+  page: { padding: 16, gap: 12 },
+  journey: { fontSize: 16, fontWeight: '700', color: colors.brand800 },
+  ticketRow: { gap: 2 },
+  name: { fontWeight: '700', color: colors.text },
+  meta: { color: colors.muted },
+  total: { fontSize: 18, fontWeight: '700', color: colors.text },
+})

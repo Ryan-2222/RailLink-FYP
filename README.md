@@ -216,4 +216,10 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 | `backend/app/refunds.py` | Refund percent from `REFUND_TIERS` |
 | `backend/app/routers/admin.py` | Stations, trains, schedules, ticket list, and check-in |
 | `frontend/` | React client. Production image proxies `/api` to the API |
+| `mobile/` | Expo client for search, seats, holds, Stripe, tickets, and the gate |
+| `shared/` | Types and booking helpers used by the website and the phone |
 | `.github/workflows/ci.yml` | pytest on MySQL 8.4, and the frontend type-check and build |
+
+## Mobile app
+
+`mobile/` is the Expo client: search, seats, holds, Stripe, tickets, and the gate. See `mobile/README.md` for how to point it at this API from a phone or emulator. The phone may pass `return_base` on checkout so Stripe opens the app again; the website leaves that out and still returns to `PUBLIC_APP_URL`.

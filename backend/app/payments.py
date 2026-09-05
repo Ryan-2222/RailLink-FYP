@@ -15,6 +15,7 @@ from fastapi import HTTPException, status
 
 from app.config import settings
 from app.models import Ticket, User
+from app.return_url import checkout_urls, resolve_return_base
 
 
 @dataclass
@@ -47,17 +48,23 @@ def amount_cents(tickets: list[Ticket]) -> int:
     return int((total * 100).quantize(Decimal("1")))
 
 
-def create_checkout(tickets: list[Ticket], user: User, idempotency_key: str | None) -> str:
+def create_checkout(
+    tickets: list[Ticket],
+    user: User,
+    idempotency_key: str | None,
+    return_base: str | None = None,
+) -> str:
     import stripe
 
+    # Checked before the Stripe key so a bad phone return link is a 400,
+    # and the web client (which omits return_base) is unchanged.
+    origin = resolve_return_base(return_base)
     stripe.api_key = require_test_key()
     ref = tickets[0].booking_ref
     first = tickets[0]
     cents = amount_cents(tickets)
     journey = f"{first.board_stop.station.name} to {first.alight_stop.station.name}"
-    app = settings.public_app_url.rstrip("/")
-    # Stripe requires the placeholder braces exactly like this.
-    success = f"{app}/checkout/{ref}?session_id={{CHECKOUT_SESSION_ID}}"
+    success, cancel = checkout_urls(origin, ref)
     session = stripe.checkout.Session.create(
         mode="payment",
         customer_email=user.email,
@@ -77,7 +84,7 @@ def create_checkout(tickets: list[Ticket], user: User, idempotency_key: str | No
         ],
         metadata={"booking_ref": ref, "user_id": str(user.id)},
         success_url=success,
-        cancel_url=f"{app}/checkout/{ref}",
+        cancel_url=cancel,
         # The shortest lifetime Stripe allows. The seat hold is shorter; confirm refunds if it lapsed.
         expires_at=int(time.time()) + 30 * 60,
         idempotency_key=idempotency_key or None,

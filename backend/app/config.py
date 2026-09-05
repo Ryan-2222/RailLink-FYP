@@ -24,6 +24,15 @@ class Settings(BaseSettings):
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
     public_app_url: str = "http://localhost:5173"
+    # OpenAI-compatible tool calling. Empty key uses the built-in rules.
+    llm_provider: str = "auto"
+    llm_base_url: str = ""
+    llm_api_key: str = ""
+    llm_model: str = "gpt-4o-mini"
+    chat_rate_limit: int = Field(default=20, gt=0, le=200)
+    chat_rate_window_seconds: int = Field(default=60, gt=0, le=3600)
+    # Local GUI test only. Leave unset: a real payment still goes through Stripe.
+    e2e_stripe_stub: bool = False
 
 
 settings = Settings()

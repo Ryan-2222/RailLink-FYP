@@ -4,6 +4,7 @@ import { serverClock } from '../serverClock'
 import type {
   AdminTicket,
   Booking,
+  ChatReply,
   BookingIn,
   Schedule,
   ScheduleIn,
@@ -70,6 +71,12 @@ export const api = {
     }),
   cancel: (ref: string) =>
     request<Booking>(`/bookings/${encodeURIComponent(ref)}/cancel`, { method: 'POST' }),
+
+  chat: (message: string, conversationId?: string | null) =>
+    request<ChatReply>('/chat', {
+      method: 'POST',
+      body: { message, conversation_id: conversationId || undefined },
+    }),
 
   admin: {
     stations: () => request<Station[]>('/admin/stations'),

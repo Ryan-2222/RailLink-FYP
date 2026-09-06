@@ -125,6 +125,45 @@ export interface ScheduleIn {
   stops: StopIn[]
 }
 
+export interface ChatOption {
+  index: number
+  train_code: string
+  service_date: string
+  depart_at: string | null
+  arrive_at: string | null
+  origin: string
+  destination: string
+  fare: Money
+  remaining_seats: number
+}
+
+export interface ChatProposal {
+  train_code: string
+  service_date: string
+  origin: string
+  destination: string
+  depart_at: string | null
+  arrive_at: string | null
+  seat_nos: string[]
+  seat_positions: string[]
+  passenger_names: string[]
+  seat_class: SeatClass | string
+  total_fare: Money
+  note: string | null
+}
+
+export interface ChatReply {
+  conversation_id: string
+  reply: string
+  provider: string
+  awaiting: 'details' | 'choice' | 'passengers' | 'class' | 'hold' | 'pay' | null
+  options: ChatOption[]
+  proposal: ChatProposal | null
+  booking_ref: string | null
+  booking_status: string | null
+  checkout_path: string | null
+}
+
 export interface AdminTicket extends Ticket {
   user_id: number
   user_email: string

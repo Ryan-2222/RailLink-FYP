@@ -11,6 +11,7 @@ import { CheckoutPage } from './features/booking/CheckoutPage'
 import { TicketsPage, TicketDetailPage } from './features/tickets/TicketsPages'
 import { OrdersPage } from './features/orders/OrdersPage'
 import { AccountPage } from './features/account/AccountPage'
+import { ChatPage } from './features/chat/ChatPage'
 import { NotFoundPage } from './features/NotFoundPage'
 
 const AdminRoutes = lazy(() => import('./features/admin/AdminRoutes'))
@@ -61,6 +62,14 @@ export const router = createBrowserRouter([
         element: (
           <RequireAuth>
             <OrdersPage />
+          </RequireAuth>
+        ),
+      },
+      {
+        path: 'assistant',
+        element: (
+          <RequireAuth>
+            <ChatPage />
           </RequireAuth>
         ),
       },

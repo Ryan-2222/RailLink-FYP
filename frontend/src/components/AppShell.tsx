@@ -6,7 +6,7 @@ import { dismiss, useToasts } from '@/lib/toast'
 import { syncServerClock } from '@/lib/api/endpoints'
 import { HoldWatcher } from '@/features/booking/HoldWatcher'
 import { useWalletSync } from '@/features/tickets/walletSync'
-import { HomeIcon, ListIcon, OfflineIcon, ShieldIcon, TicketIcon, UserIcon, XIcon } from './icons'
+import { ChatIcon, HomeIcon, ListIcon, OfflineIcon, ShieldIcon, TicketIcon, UserIcon, XIcon } from './icons'
 import { cx } from './ui'
 
 const tabs = [
@@ -43,7 +43,11 @@ export function AppShell() {
     }
   }, [])
 
-  const items = session?.isAdmin ? [...tabs, { to: '/admin', label: 'Admin', icon: ShieldIcon }] : tabs
+  const chat = { to: '/assistant', label: 'Chat', icon: ChatIcon, end: false }
+  const withChat = session ? [tabs[0], chat, ...tabs.slice(1)] : tabs
+  const items = session?.isAdmin
+    ? [...withChat, { to: '/admin', label: 'Admin', icon: ShieldIcon, end: false }]
+    : withChat
 
   return (
     <div className="flex min-h-dvh flex-col">

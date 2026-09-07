@@ -48,6 +48,13 @@ def amount_cents(tickets: list[Ticket]) -> int:
 
 
 def create_checkout(tickets: list[Ticket], user: User, idempotency_key: str | None) -> str:
+    if settings.e2e_stripe_stub:
+        # The browser test has no Stripe key. Send the passenger back to the
+        # same checkout page; confirm treats the e2e_ session as a paid test.
+        ref = tickets[0].booking_ref
+        app = settings.public_app_url.rstrip("/")
+        return f"{app}/checkout/{ref}?session_id=e2e_{ref}"
+
     import stripe
 
     stripe.api_key = require_test_key()
@@ -88,6 +95,9 @@ def create_checkout(tickets: list[Ticket], user: User, idempotency_key: str | No
 
 
 def retrieve_payment(session_id: str) -> CheckoutPayment:
+    if settings.e2e_stripe_stub and session_id.startswith("e2e_"):
+        return _e2e_paid_session(session_id.removeprefix("e2e_"))
+
     import stripe
 
     stripe.api_key = require_test_key()
@@ -106,6 +116,26 @@ def retrieve_payment(session_id: str) -> CheckoutPayment:
         currency=str(session.currency or "").lower(),
         payment_status=str(session.payment_status or ""),
         payment_intent=intent_id,
+    )
+
+
+def _e2e_paid_session(booking_ref: str) -> CheckoutPayment:
+    from app.db import SessionLocal
+
+    db = SessionLocal()
+    try:
+        tickets = db.query(Ticket).filter(Ticket.booking_ref == booking_ref).all()
+    finally:
+        db.close()
+    if not tickets:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is not for a known booking")
+    return CheckoutPayment(
+        booking_ref=booking_ref,
+        user_id=tickets[0].user_id,
+        amount_total=amount_cents(tickets),
+        currency="hkd",
+        payment_status="paid",
+        payment_intent=None,
     )
 
 

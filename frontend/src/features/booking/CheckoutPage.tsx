@@ -24,7 +24,9 @@ export function CheckoutPage() {
   const booking = bookings.data?.find((b) => b.booking_ref === ref)
   usePageTitle('Pay for your booking')
 
-  if (bookings.isPending) {
+  // A hold made in chat is not in the list that was cached a moment ago.
+  // Wait for the refetch instead of telling the passenger the booking is missing.
+  if (bookings.isPending || (!booking && bookings.isFetching)) {
     return (
       <>
         <PageHeader title="Pay" />

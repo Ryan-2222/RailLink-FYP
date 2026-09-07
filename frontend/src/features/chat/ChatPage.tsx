@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/lib/api/endpoints'
@@ -17,6 +18,7 @@ let nextId = 1
 export function ChatPage() {
   usePageTitle('Booking assistant')
   const navigate = useNavigate()
+  const qc = useQueryClient()
   const [bubbles, setBubbles] = useState<Bubble[]>([
     {
       id: nextId++,
@@ -42,6 +44,9 @@ export function ChatPage() {
     setBusy(true)
     try {
       const data = await api.chat(message, conversationId)
+      // The order list was loaded before this hold existed. Refresh it before
+      // opening checkout, or that page thinks the booking belongs to someone else.
+      if (data.booking_ref) await qc.invalidateQueries({ queryKey: ['bookings'] })
       setConversationId(data.conversation_id)
       setLatest(data)
       setBubbles((current) => [...current, { id: nextId++, role: 'assistant', text: data.reply }])

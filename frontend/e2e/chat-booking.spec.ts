@@ -34,8 +34,9 @@ test('a passenger books by typing in the chat', async ({ page, request }) => {
   await expect(standard.or(hold)).toBeVisible()
   if (await standard.isVisible()) await standard.click()
   await expect(hold).toBeVisible()
-  await expect(page.getByText('Chan Tai Man')).toBeVisible()
-  await expect(page.getByText('Wong Siu Ming')).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Chan Tai Man' })).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: 'Wong Siu Ming' })).toBeVisible()
+  await expect(page.getByRole('listitem').filter({ hasText: 'window' }).first()).toBeVisible()
   await page.screenshot({ path: `${shots}/02-proposal-before-hold.png` })
 
   await hold.click()
@@ -50,7 +51,7 @@ test('a passenger books by typing in the chat', async ({ page, request }) => {
 
   await page.getByRole('button', { name: /Pay / }).click()
   await expect(page.getByText(/Payment complete/)).toBeVisible()
-  await expect(page.getByText('Chan Tai Man')).toBeVisible()
+  await expect(page.getByRole('link', { name: /Chan Tai Man/ })).toBeVisible()
   await page.screenshot({ path: `${shots}/05-paid.png` })
 })
 

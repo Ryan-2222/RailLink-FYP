@@ -5,6 +5,7 @@ import { useOnline } from '@/lib/hooks'
 import { dismiss, useToasts } from '@/lib/toast'
 import { syncServerClock } from '@/lib/api/endpoints'
 import { HoldWatcher } from '@/features/booking/HoldWatcher'
+import { ChatPanel } from '@/features/chat/ChatPanel'
 import { useWalletSync } from '@/features/tickets/walletSync'
 import { HomeIcon, ListIcon, OfflineIcon, ShieldIcon, TicketIcon, UserIcon, XIcon } from './icons'
 import { cx } from './ui'
@@ -123,6 +124,7 @@ export function AppShell() {
       </nav>
 
       <Toaster />
+      {session && <ChatPanel />}
     </div>
   )
 }

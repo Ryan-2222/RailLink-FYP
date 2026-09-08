@@ -48,18 +48,27 @@ def amount_cents(tickets: list[Ticket]) -> int:
     return int((total * 100).quantize(Decimal("1")))
 
 
+
+def _configure_stripe():
+    import stripe
+
+    stripe.api_key = require_test_key()
+    base = settings.stripe_api_base.strip()
+    if base:
+        stripe.api_base = base.rstrip("/")
+    return stripe
+
+
 def create_checkout(
     tickets: list[Ticket],
     user: User,
     idempotency_key: str | None,
     return_base: str | None = None,
 ) -> str:
-    import stripe
-
     # Checked before the Stripe key so a bad phone return link is a 400,
     # and the web client (which omits return_base) is unchanged.
     origin = resolve_return_base(return_base)
-    stripe.api_key = require_test_key()
+    stripe = _configure_stripe()
     ref = tickets[0].booking_ref
     first = tickets[0]
     cents = amount_cents(tickets)
@@ -95,9 +104,7 @@ def create_checkout(
 
 
 def retrieve_payment(session_id: str) -> CheckoutPayment:
-    import stripe
-
-    stripe.api_key = require_test_key()
+    stripe = _configure_stripe()
     session = stripe.checkout.Session.retrieve(session_id)
     meta = session.metadata or {}
     intent = session.payment_intent
@@ -130,9 +137,7 @@ def refund_payment(
     Returns the refund id, or None when Stripe says the charge was already
     refunded and no id could be read back.
     """
-    import stripe
-
-    stripe.api_key = require_test_key()
+    stripe = _configure_stripe()
     params: dict = {"payment_intent": payment_intent}
     if amount_cents is not None:
         params["amount"] = amount_cents

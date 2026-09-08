@@ -1,6 +1,7 @@
 import re
 from datetime import date, datetime
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, Field, model_validator
 
@@ -309,3 +310,49 @@ class WaitingRoomOut(BaseModel):
     expires_at: datetime | None = None
     # True when Redis is down and the room is set to let people through.
     bypass: bool = False
+
+
+class ChatMessageIn(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=2000)
+
+
+class ChatIn(BaseModel):
+    messages: list[ChatMessageIn] = Field(min_length=1, max_length=20)
+
+
+class ChatCardOut(BaseModel):
+    action_id: str
+    kind: Literal["hold", "checkout"]
+    title: str
+    lines: list[str]
+    confirm_label: str
+    cancel_label: str
+
+
+class ChatHoldOut(BaseModel):
+    """Enough for the web app to show the same hold banner as a manual booking."""
+
+    booking_ref: str
+    hold_expires_at: datetime | None
+    schedule_id: int
+    train_code: str
+    service_date: date
+    board_station_id: int
+    alight_station_id: int
+    origin: str
+    destination: str
+    depart_at: datetime | None = None
+    arrive_at: datetime | None = None
+
+
+class ChatOut(BaseModel):
+    reply: str
+    card: ChatCardOut | None = None
+    checkout_url: str | None = None
+    booking_ref: str | None = None
+    hold: ChatHoldOut | None = None
+
+
+class ChatActionIn(BaseModel):
+    action_id: str = Field(min_length=1, max_length=32)

@@ -27,7 +27,8 @@ Loaded now: 4 trains × 7 days = **28 schedules**. G6551 adds 2 stops per day, s
 | Ticket had `schedule_id` + `seat_no` only | Ticket also has `board_stop_id`, `alight_stop_id`, `fare` |
 
 A fare between two stops is one subtraction. Futian is 68 and Humen is 207 on
-G6531, so Futian → Humen is 139. The first stop is always 0.
+G6531, so Futian → Humen is 139. The first stop is always 0. Station names are
+compact pinyin (`XiJiuLong`, `ShenZhenbei`, `GuangZhouNan`).
 
 ## Tables
 

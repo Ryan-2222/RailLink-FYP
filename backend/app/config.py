@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     # Stripe sandbox only. A live secret key is rejected.
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
+    # Empty talks to Stripe's own API. Tests can point this at a local stub.
+    stripe_api_base: str = ""
     public_app_url: str = "http://localhost:5173"
     # Mailpit in development: SMTP 1025, web UI 8025. Empty host skips sending.
     smtp_host: str = ""
@@ -61,6 +63,12 @@ class Settings(BaseSettings):
     # Empty skips the booking-worker check. The worker stores a unix time here.
     worker_heartbeat_key: str = ""
     worker_heartbeat_max_age_seconds: int = Field(default=30, gt=0, le=86400)
+    # "fake" books with no API key. "openai" calls OPENAI_BASE_URL, which can
+    # be api.openai.com or any other server that speaks the same chat API.
+    llm_provider: str = "fake"
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-4o-mini"
 
     @field_validator("refund_tiers")
     @classmethod

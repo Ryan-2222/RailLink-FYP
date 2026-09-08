@@ -1,0 +1,216 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { api } from '@/lib/api/endpoints'
+import type { ChatCard, ChatHold, ChatReply, ChatTurn } from '@/lib/api/types'
+import { errorMessage } from '@/lib/api/client'
+import { useSession } from '@/lib/auth'
+import { holdStore, parseServerInstant } from '@/lib/holds'
+import { ChatIcon } from '@/components/icons'
+import { Button } from '@/components/ui'
+
+/**
+ * The assistant can search and book, but only as the person who is signed in.
+ * Paying leaves this panel and opens Stripe, the same way the checkout page does.
+ */
+export function ChatPanel() {
+  const session = useSession()
+  const qc = useQueryClient()
+  const [open, setOpen] = useState(false)
+  const [draft, setDraft] = useState('')
+  const [messages, setMessages] = useState<ChatTurn[]>([])
+  const [card, setCard] = useState<ChatCard | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const bottomRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (open) inputRef.current?.focus()
+  }, [open])
+
+  useEffect(() => {
+    bottomRef.current?.scrollIntoView({ block: 'end' })
+  }, [messages, card, busy, open])
+
+  if (!session) return null
+
+  const apply = (reply: ChatReply) => {
+    setMessages((current) => [...current, { role: 'assistant', content: reply.reply }])
+    setCard(reply.card)
+    if (reply.hold?.hold_expires_at) rememberHold(session.userId, reply.hold)
+    if (reply.booking_ref) void qc.invalidateQueries({ queryKey: ['bookings'] })
+    if (reply.checkout_url && /^https?:\/\//i.test(reply.checkout_url)) {
+      window.location.assign(reply.checkout_url)
+    }
+  }
+
+  const send = async (text: string) => {
+    const trimmed = text.trim()
+    if (!trimmed || busy) return
+    const next = [...messages, { role: 'user' as const, content: trimmed }]
+    setMessages(next)
+    setDraft('')
+    setBusy(true)
+    setError(null)
+    try {
+      apply(await api.chat(next))
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const confirm = async () => {
+    if (!card || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      apply(await api.confirmChat(card.action_id))
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const decline = async () => {
+    if (!card || busy) return
+    setBusy(true)
+    setError(null)
+    try {
+      apply(await api.declineChat(card.action_id))
+    } catch (caught) {
+      setError(errorMessage(caught))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault()
+    void send(draft)
+  }
+
+  const waitingInChinese = /[\u4e00-\u9fff]/.test(messages.findLast((message) => message.role === 'user')?.content ?? '')
+
+  return (
+    <div className="fixed right-4 bottom-20 z-40 flex flex-col items-end md:bottom-6">
+      {open && (
+        <section
+          id="booking-assistant"
+          aria-label="Booking assistant"
+          className="mb-3 flex h-[min(32rem,70dvh)] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-slate-300"
+        >
+          <header className="flex items-center gap-2 border-b border-slate-200 px-3 py-2">
+            <ChatIcon className="size-5 text-brand-800" />
+            <div className="min-w-0 flex-1">
+              <p className="font-semibold text-slate-900">RailLink assistant</p>
+              <p className="text-xs text-slate-600">English or 繁體中文 · confirms before booking</p>
+            </div>
+          </header>
+
+          <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3" aria-live="polite">
+            {messages.length === 0 && (
+              <p className="text-sm text-slate-600">
+                Ask for a train and a saved passenger. I will check with you before holding seats, and payment opens on Stripe, not here.
+              </p>
+            )}
+            {messages.map((message, index) => (
+              <p
+                key={`${message.role}-${index}`}
+                className={
+                  message.role === 'user'
+                    ? 'ml-8 rounded-2xl bg-brand-700 px-3 py-2 text-sm whitespace-pre-wrap text-white'
+                    : 'mr-6 rounded-2xl bg-slate-100 px-3 py-2 text-sm whitespace-pre-wrap text-slate-900'
+                }
+              >
+                {message.content}
+              </p>
+            ))}
+            {card && (
+              <div className="rounded-xl bg-brand-50 p-3 text-sm ring-1 ring-brand-700">
+                <p className="font-semibold text-brand-900">{card.title}</p>
+                <ul className="mt-1 space-y-0.5 text-slate-800">
+                  {card.lines.map((line) => (
+                    <li key={line}>{line}</li>
+                  ))}
+                </ul>
+                <div className="mt-3 flex flex-wrap gap-2">
+                  <Button onClick={() => void confirm()} busy={busy}>
+                    {card.confirm_label}
+                  </Button>
+                  <Button variant="secondary" onClick={() => void decline()} disabled={busy}>
+                    {card.cancel_label}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {busy && <p className="text-sm text-slate-600">{waitingInChinese ? '請稍等…' : 'One moment…'}</p>}
+            {error && (
+              <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800 ring-1 ring-red-300">
+                {error}
+              </p>
+            )}
+            <div ref={bottomRef} />
+          </div>
+
+          <form onSubmit={onSubmit} className="flex gap-2 border-t border-slate-200 p-2">
+            <label htmlFor="assistant-message" className="sr-only">
+              Message the assistant
+            </label>
+            <input
+              ref={inputRef}
+              id="assistant-message"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              maxLength={2000}
+              autoComplete="off"
+              disabled={busy}
+              placeholder={waitingInChinese ? '輸入訊息' : 'Message'}
+              className="tap min-w-0 flex-1 rounded-xl border border-slate-500 bg-white px-3 text-base text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100"
+            />
+            <Button type="submit" disabled={busy || !draft.trim()}>
+              Send
+            </Button>
+          </form>
+        </section>
+      )}
+
+      <button
+        type="button"
+        className="tap inline-flex items-center gap-2 rounded-full bg-brand-700 px-4 font-semibold text-white shadow-lg hover:bg-brand-800"
+        aria-expanded={open}
+        aria-controls="booking-assistant"
+        aria-label={open ? 'Close booking assistant' : 'Booking assistant'}
+        onClick={() => setOpen((value) => !value)}
+      >
+        <ChatIcon className="size-5" />
+        {open ? 'Close' : 'Chat'}
+      </button>
+    </div>
+  )
+}
+
+function rememberHold(userId: number, hold: ChatHold) {
+  if (!hold.hold_expires_at) return
+  const expiresAt = parseServerInstant(hold.hold_expires_at)
+  if (Number.isNaN(expiresAt)) return
+  holdStore.add({
+    ref: hold.booking_ref,
+    userId,
+    expiresAt,
+    state: 'active',
+    journey: {
+      scheduleId: hold.schedule_id,
+      trainCode: hold.train_code,
+      serviceDate: hold.service_date.slice(0, 10),
+      boardStationId: hold.board_station_id,
+      alightStationId: hold.alight_station_id,
+      origin: hold.origin,
+      destination: hold.destination,
+      departAt: hold.depart_at,
+      arriveAt: hold.arrive_at,
+    },
+  })
+}

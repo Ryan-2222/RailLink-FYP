@@ -3,7 +3,18 @@ import { defineConfig, devices } from '@playwright/test'
 // The site under test is the Compose frontend on port 5173.
 // Start it first: docker compose up --build
 // When that server is already up, Playwright reuses it. Otherwise it
-// starts the Vite dev server, which proxies /api.
+// starts the Vite dev server, the API, and a Stripe stub so the booking
+// chat test can pay without leaving the machine.
+const api = 'http://127.0.0.1:8000'
+
+function env(extra: Record<string, string>): Record<string, string> {
+  const base: Record<string, string> = {}
+  for (const [key, value] of Object.entries(process.env)) {
+    if (value !== undefined) base[key] = value
+  }
+  return { ...base, ...extra }
+}
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 90_000,
@@ -20,10 +31,31 @@ export default defineConfig({
     serviceWorkers: 'block',
   },
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
-  webServer: {
-    command: 'npm run dev -- --host 127.0.0.1 --port 5173',
-    url: 'http://127.0.0.1:5173',
-    reuseExistingServer: true,
-    timeout: 60_000,
-  },
+  webServer: [
+    {
+      command: '../backend/.venv/bin/python e2e/stripe_stub.py',
+      port: 8099,
+      reuseExistingServer: true,
+    },
+    {
+      command: '.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000',
+      cwd: '../backend',
+      port: 8000,
+      reuseExistingServer: true,
+      env: env({
+        LLM_PROVIDER: 'fake',
+        STRIPE_SECRET_KEY: 'sk_test_e2e_chat',
+        STRIPE_API_BASE: 'http://127.0.0.1:8099',
+        DATABASE_URL: 'mysql+pymysql://railway:railway@127.0.0.1:3306/railway',
+      }),
+    },
+    {
+      command: 'npm run dev -- --host 127.0.0.1 --port 5173',
+      url: 'http://127.0.0.1:5173',
+      port: 5173,
+      reuseExistingServer: true,
+      timeout: 60_000,
+      env: env({ VITE_API_TARGET: api }),
+    },
+  ],
 })

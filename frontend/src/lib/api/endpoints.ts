@@ -13,6 +13,8 @@ import type {
   SeatMap,
   Segment,
   Station,
+  ChatReply,
+  ChatTurn,
   Traffic,
   Train,
   WaitingRoomStatus,
@@ -74,6 +76,14 @@ export const api = {
       headers: bookingHeaders(idempotencyKey),
     }),
   bookingJob: (jobId: string) => request<BookingJob>(`/bookings/jobs/${encodeURIComponent(jobId)}`),
+
+  /** The model can be slow. A normal booking request stays well under this. */
+  chat: (messages: ChatTurn[]) =>
+    request<ChatReply>('/chat', { method: 'POST', body: { messages }, timeoutMs: 60_000 }),
+  confirmChat: (actionId: string) =>
+    request<ChatReply>('/chat/confirm', { method: 'POST', body: { action_id: actionId }, timeoutMs: 60_000 }),
+  declineChat: (actionId: string) =>
+    request<ChatReply>('/chat/decline', { method: 'POST', body: { action_id: actionId } }),
 
   admin: {
     scan: core.admin.scan,

@@ -13,7 +13,7 @@ from app import models  # noqa: F401  — register tables with Base.metadata
 from app.clock import router as clock_router
 from app.health import readiness
 from app.hold_expiry import hold_expiry_loop
-from app.routers import admin, auth, bookings, chat, me, schedules, stations, stripe_webhook, traffic, waiting
+from app.routers import admin, auth, bookings, chat, journeys, me, schedules, stations, stripe_webhook, traffic, waiting
 
 
 def _wait_for_db() -> None:
@@ -67,6 +67,7 @@ app.include_router(auth.router)
 app.include_router(me.router)
 app.include_router(stations.router)
 app.include_router(schedules.router)
+app.include_router(journeys.router)
 app.include_router(bookings.router)
 app.include_router(chat.router)
 app.include_router(stripe_webhook.router)

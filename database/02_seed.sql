@@ -7,6 +7,12 @@
 --   G6532  GuangZhouNan - Humen - ShenZhenbei - Futian - XiJiuLong
 --   G6581  XiJiuLong - ShenZhenbei  (short run, skips Futian)
 --   G6551  XiJiuLong - Humen  (direct, no middle stations)
+--   G8101  XiJiuLong - Futian - ShenZhenbei   (early feeder)
+--   G8103  ShenZhenbei - Humen - GuangZhouNan           (connects from G8101)
+--   G8111  XiJiuLong - Futian - ShenZhenbei   (evening feeder)
+--   G8113  ShenZhenbei - Humen - GuangZhouNan           (connects from G8111)
+--   G8202  GuangZhouNan - ShenZhenbei
+--   G8204  ShenZhenbei - Futian - XiJiuLong   (connects from G8202)
 
 USE railway;
 
@@ -33,7 +39,7 @@ INSERT INTO stations (code, name) VALUES
 AS new
 ON DUPLICATE KEY UPDATE name = new.name;
 
--- INSERT will not change a name that is already stored on older MySQL, so set them again.
+-- Names are the compact pinyin shown in the app. Set them again if a row already exists.
 UPDATE stations SET name = 'XiJiuLong' WHERE code = 'HKW';
 UPDATE stations SET name = 'Futian' WHERE code = 'FTN';
 UPDATE stations SET name = 'ShenZhenbei' WHERE code = 'SZN';
@@ -44,7 +50,13 @@ INSERT IGNORE INTO trains (code, capacity) VALUES
     ('G6531', 16),
     ('G6532', 16),
     ('G6581', 20),
-    ('G6551', 16);
+    ('G6551', 16),
+    ('G8101', 16),
+    ('G8103', 16),
+    ('G8111', 16),
+    ('G8113', 16),
+    ('G8202', 16),
+    ('G8204', 16);
 
 INSERT INTO schedules (train_id, service_date)
 SELECT t.id, DATE_ADD(CURDATE(), INTERVAL d.n DAY)
@@ -52,7 +64,10 @@ FROM (
     SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3
     UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6
 ) AS d
-JOIN trains t ON t.code IN ('G6531', 'G6532', 'G6581', 'G6551')
+JOIN trains t ON t.code IN (
+    'G6531', 'G6532', 'G6581', 'G6551',
+    'G8101', 'G8103', 'G8111', 'G8113', 'G8202', 'G8204'
+)
 WHERE NOT EXISTS (
     SELECT 1
     FROM schedules s
@@ -92,6 +107,23 @@ JOIN (
     UNION ALL SELECT 'G6581', 'SZN', 1, 558, NULL, 75.00
     UNION ALL SELECT 'G6551', 'HKW', 0, NULL, 750, 0.00
     UNION ALL SELECT 'G6551', 'HMN', 1, 790, NULL, 207.00
+    UNION ALL SELECT 'G8101', 'HKW', 0, NULL, 450, 0.00
+    UNION ALL SELECT 'G8101', 'FTN', 1, 464, 466, 68.00
+    UNION ALL SELECT 'G8101', 'SZN', 2, 473, NULL, 75.00
+    UNION ALL SELECT 'G8103', 'SZN', 0, NULL, 495, 0.00
+    UNION ALL SELECT 'G8103', 'HMN', 1, 515, 517, 132.00
+    UNION ALL SELECT 'G8103', 'GZS', 2, 540, NULL, 172.00
+    UNION ALL SELECT 'G8111', 'HKW', 0, NULL, 1085, 0.00
+    UNION ALL SELECT 'G8111', 'FTN', 1, 1099, 1101, 68.00
+    UNION ALL SELECT 'G8111', 'SZN', 2, 1108, NULL, 75.00
+    UNION ALL SELECT 'G8113', 'SZN', 0, NULL, 1130, 0.00
+    UNION ALL SELECT 'G8113', 'HMN', 1, 1150, 1152, 132.00
+    UNION ALL SELECT 'G8113', 'GZS', 2, 1175, NULL, 172.00
+    UNION ALL SELECT 'G8202', 'GZS', 0, NULL, 690, 0.00
+    UNION ALL SELECT 'G8202', 'SZN', 1, 735, NULL, 172.00
+    UNION ALL SELECT 'G8204', 'SZN', 0, NULL, 755, 0.00
+    UNION ALL SELECT 'G8204', 'FTN', 1, 762, 764, 7.00
+    UNION ALL SELECT 'G8204', 'HKW', 2, 778, NULL, 75.00
 ) AS p ON p.train_code = tr.code
 JOIN stations st ON st.code = p.station_code
 WHERE NOT EXISTS (

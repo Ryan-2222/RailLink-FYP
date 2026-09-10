@@ -5,6 +5,34 @@ import { ArrowRightIcon } from '@/components/icons'
 export { journeyFrom, segmentFare } from '../../../../shared/src/journey.ts'
 
 export function JourneySummary({ journey }: { journey: Journey }) {
+  if (journey.legs && journey.legs.length > 1) {
+    return (
+      <div className="rounded-2xl bg-brand-800 p-4 text-white">
+        <p className="text-sm text-brand-100">
+          1 change{journey.interchange ? ` at ${journey.interchange}` : ''} · {formatDate(journey.serviceDate)} ·{' '}
+          {formatDuration(durationMinutes(journey.departAt, journey.arriveAt))}
+        </p>
+        <ol className="mt-2 space-y-2">
+          {journey.legs.map((leg, index) => (
+            <li key={`${leg.scheduleId}-${leg.origin}`}>
+              {index === 1 && journey.waitMinutes != null && (
+                <p className="mb-2 text-sm text-amber-100">
+                  Change at {journey.interchange} · wait {journey.waitMinutes} min
+                </p>
+              )}
+              <p className="text-sm text-brand-100">{leg.trainCode}</p>
+              <p className="font-semibold">
+                {hhmm(leg.departAt)} {leg.origin}
+                <span className="sr-only"> to </span>
+                <span aria-hidden="true"> → </span>
+                {hhmm(leg.arriveAt)} {leg.destination}
+              </p>
+            </li>
+          ))}
+        </ol>
+      </div>
+    )
+  }
   return (
     <div className="rounded-2xl bg-brand-800 p-4 text-white">
       <p className="text-sm text-brand-100">

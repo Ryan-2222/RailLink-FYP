@@ -394,7 +394,7 @@ function RunEditor({ stations, trains, existing }: { stations: Station[]; trains
 
   const done = () => {
     void qc.invalidateQueries({ queryKey: ['admin', 'schedules'] })
-    void qc.invalidateQueries({ queryKey: ['search'] })
+    void qc.invalidateQueries({ queryKey: ['journeys'] })
     navigate('/admin/runs')
   }
   const save = useMutation({

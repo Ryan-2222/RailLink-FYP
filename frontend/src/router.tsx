@@ -6,7 +6,7 @@ import { LoadingList } from './components/ui'
 import { HomePage } from './features/search/HomePage'
 import { ResultsPage } from './features/search/ResultsPage'
 import { LoginPage, RegisterPage } from './features/auth/AuthPages'
-import { BookPage } from './features/booking/BookPage'
+import { BookPage, TransferBookPage } from './features/booking/BookPage'
 import { CheckoutPage } from './features/booking/CheckoutPage'
 import { TicketsPage, TicketDetailPage } from './features/tickets/TicketsPages'
 import { OrdersPage } from './features/orders/OrdersPage'
@@ -37,6 +37,14 @@ export const router = createBrowserRouter([
       { path: 'results', element: <ResultsPage /> },
       { path: 'login', element: <LoginPage /> },
       { path: 'register', element: <RegisterPage /> },
+      {
+        path: 'book/journey',
+        element: (
+          <RequireAuth>
+            <TransferBookPage />
+          </RequireAuth>
+        ),
+      },
       {
         path: 'book/:scheduleId',
         element: (

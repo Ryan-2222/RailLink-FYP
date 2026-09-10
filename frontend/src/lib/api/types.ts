@@ -14,6 +14,36 @@ export interface User {
   is_admin: boolean
 }
 
+export interface JourneyLeg {
+  schedule_id: number
+  train_code: string
+  service_date: string
+  board_station_id: number
+  alight_station_id: number
+  origin: string
+  destination: string
+  depart_at: string | null
+  arrive_at: string | null
+  fare: Money
+  path: string
+  remaining_seats: number
+}
+
+/** A direct train, or two trains that meet at one station. */
+export interface JourneyOffer {
+  changes: number
+  service_date: string
+  origin: string
+  destination: string
+  depart_at: string | null
+  arrive_at: string | null
+  duration_minutes: number
+  fare: Money
+  interchange: string | null
+  wait_minutes: number | null
+  legs: JourneyLeg[]
+}
+
 export interface Segment {
   schedule_id: number
   train_code: string
@@ -106,14 +136,22 @@ export interface Booking {
   refund_unavailable_reason?: string | null
 }
 
-export interface BookingIn {
+export interface BookingLegIn {
   schedule_id: number
   board_station_id: number
   alight_station_id: number
   seat_nos: string[]
+}
+
+export interface BookingIn {
+  schedule_id?: number
+  board_station_id?: number
+  alight_station_id?: number
+  seat_nos?: string[]
   passenger_names: string[]
   contact_email?: string | null
   contact_phone?: string | null
+  legs?: BookingLegIn[]
 }
 
 export interface Traffic {

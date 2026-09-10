@@ -7,7 +7,7 @@ import type { Booking } from '@/lib/api/types'
 import { useSession } from '@/lib/auth'
 import { formatMoney } from '@/lib/format'
 import { useMachine } from '@/lib/fsm'
-import { holdStore, useHold, type Journey } from '@/lib/holds'
+import { holdStore, journeyFromTickets, useHold } from '@/lib/holds'
 import { useOnline, usePageTitle } from '@/lib/hooks'
 import { keys, useBookings } from '@/lib/queries'
 import { toast } from '@/lib/toast'
@@ -54,13 +54,15 @@ function Checkout({ booking }: { booking: Booking }) {
   const [params] = useSearchParams()
   const sessionId = params.get('session_id')
   const [confirmCancel, setConfirmCancel] = useState(false)
+  const [mockReady, setMockReady] = useState(false)
+  const payKind = useRef<'stripe' | 'mock'>('stripe')
   const returnStarted = useRef(false)
   const alreadyPaid = booking.status === 'paid'
   const gone = booking.status === 'cancelled' || hold?.state === 'expired'
 
   const refreshAfter = () => {
     void qc.invalidateQueries({ queryKey: ['bookings'] })
-    void qc.invalidateQueries({ queryKey: ['search'] })
+    void qc.invalidateQueries({ queryKey: ['journeys'] })
     void qc.invalidateQueries({ queryKey: ['seats', booking.tickets[0]?.schedule_id] })
   }
 
@@ -85,6 +87,14 @@ function Checkout({ booking }: { booking: Booking }) {
           send({ type: 'PAY_OK' })
         }
         const fail = (error: unknown) => {
+          if (error instanceof ApiError && error.status === 503) {
+            setMockReady(true)
+            send({
+              type: 'PAY_FAILED',
+              message: 'Stripe sandbox is not set up on this server. Use the test checkout to finish without a card.',
+            })
+            return
+          }
           const holdGone = error instanceof ApiError && (error.status === 409 || /hold ended|cancel/i.test(error.message))
           send({
             type: 'PAY_FAILED',
@@ -98,6 +108,10 @@ function Checkout({ booking }: { booking: Booking }) {
         }
         if (sessionId) {
           api.confirmPayment(ctx.ref, sessionId).then(finish).catch(fail)
+          return
+        }
+        if (payKind.current === 'mock') {
+          api.payMock(ctx.ref).then(finish).catch(fail)
           return
         }
         api
@@ -157,7 +171,7 @@ function Checkout({ booking }: { booking: Booking }) {
           <HoldTimer expiresAt={hold?.expiresAt ?? Date.parse(booking.hold_expires_at ?? '')} />
         )}
 
-        <JourneySummary journey={hold?.journey ?? journeyOf(booking)} />
+        <JourneySummary journey={journeyFromTickets(booking.tickets)} />
 
         <Card>
           <SectionTitle>Passengers</SectionTitle>
@@ -167,7 +181,7 @@ function Checkout({ booking }: { booking: Booking }) {
                 <span>
                   <span className="font-medium">{t.passenger_name}</span>
                   <span className="block text-sm text-slate-600">
-                    {t.origin} → {t.destination}
+                    {t.train_code} · {t.origin} → {t.destination}
                   </span>
                 </span>
                 <span className="text-right">
@@ -203,9 +217,12 @@ function Checkout({ booking }: { booking: Booking }) {
             <Button
               className="mt-4"
               block
-              busy={value === 'paying'}
+              busy={value === 'paying' && !mockReady}
               disabled={!online || value === 'cancelling'}
-              onClick={() => send({ type: 'PAY' })}
+              onClick={() => {
+                payKind.current = 'stripe'
+                send({ type: 'PAY' })
+              }}
             >
               {value === 'paying'
                 ? sessionId
@@ -213,6 +230,21 @@ function Checkout({ booking }: { booking: Booking }) {
                   : 'Opening Stripe…'
                 : `Pay ${formatMoney(booking.total_fare)}`}
             </Button>
+            {mockReady && (
+              <Button
+                className="mt-2"
+                block
+                variant="secondary"
+                busy={value === 'paying'}
+                disabled={!online || value === 'cancelling'}
+                onClick={() => {
+                  payKind.current = 'mock'
+                  send({ type: 'PAY' })
+                }}
+              >
+                {value === 'paying' ? 'Finishing test checkout…' : `Pay ${formatMoney(booking.total_fare)} with test checkout`}
+              </Button>
+            )}
             {!online && <p className="mt-2 text-sm text-slate-700">Connect to the internet to pay.</p>}
             <Button
               className="mt-2"
@@ -256,24 +288,9 @@ function Checkout({ booking }: { booking: Booking }) {
   )
 }
 
-/** The journey, read from the ticket, for a booking this device did not make. */
-function journeyOf(booking: Booking): Journey {
-  const first = booking.tickets[0]
-  return {
-    scheduleId: first.schedule_id,
-    trainCode: first.train_code,
-    serviceDate: first.service_date,
-    boardStationId: 0,
-    alightStationId: 0,
-    origin: first.origin,
-    destination: first.destination,
-    departAt: first.depart_at,
-    arriveAt: first.arrive_at,
-  }
-}
-
 function Paid({ booking }: { booking: Booking }) {
   const paidTickets = [...booking.tickets].sort((a, b) => a.id - b.id)
+  const trip = journeyFromTickets(paidTickets)
   return (
     <>
       <PageHeader title="You’re booked" />
@@ -286,6 +303,7 @@ function Paid({ booking }: { booking: Booking }) {
             <p className="font-semibold text-green-900">Payment complete · {booking.booking_ref}</p>
             <p className="text-sm text-green-900">
               Your tickets are saved on this device and open without a connection at the gate.
+              {trip.interchange ? ` Change at ${trip.interchange}. Each train has its own QR code.` : ''}
             </p>
           </div>
         </div>

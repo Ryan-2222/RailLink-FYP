@@ -7,11 +7,11 @@ import type {
   Booking,
   BookingIn,
   BookingJob,
+  JourneyOffer,
   QueuedBooking,
   Schedule,
   ScheduleIn,
   SeatMap,
-  Segment,
   Station,
   ChatReply,
   ChatTurn,
@@ -40,9 +40,9 @@ const qs = (params: Record<string, string | number | undefined>) => {
 
 export const api = {
   ...core,
-  // Party size is a web search filter. The shared client searches without it.
+  // Party size filters a direct train or a one-change journey.
   search: (origin: string, destination: string, date: string, passengers?: number, signal?: AbortSignal) =>
-    request<Segment[]>(`/schedules/search${qs({ origin, destination, date, passengers })}`, {
+    request<JourneyOffer[]>(`/journeys/search${qs({ origin, destination, date, passengers })}`, {
       auth: false,
       signal,
     }),
@@ -84,6 +84,9 @@ export const api = {
     request<ChatReply>('/chat/confirm', { method: 'POST', body: { action_id: actionId }, timeoutMs: 60_000 }),
   declineChat: (actionId: string) =>
     request<ChatReply>('/chat/decline', { method: 'POST', body: { action_id: actionId } }),
+  /** Used when the Stripe sandbox key is not configured. */
+  payMock: (ref: string) =>
+    request<Booking>(`/bookings/${encodeURIComponent(ref)}/pay-mock`, { method: 'POST' }),
 
   admin: {
     scan: core.admin.scan,

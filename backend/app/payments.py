@@ -9,6 +9,7 @@ passenger was on Stripe's page, the test charge is refunded.
 
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 
 from fastapi import HTTPException, status
@@ -48,6 +49,19 @@ def amount_cents(tickets: list[Ticket]) -> int:
     return int((total * 100).quantize(Decimal("1")))
 
 
+def journey_text(tickets: list[Ticket]) -> str:
+    """One line for the receipt: the whole trip, including a change of train."""
+    ordered = sorted(tickets, key=lambda ticket: (ticket.board_stop.depart_at or datetime.min, ticket.id))
+    legs: list[Ticket] = []
+    for ticket in ordered:
+        if not legs or legs[-1].schedule_id != ticket.schedule_id or legs[-1].board_stop_id != ticket.board_stop_id:
+            legs.append(ticket)
+    start = legs[0].board_stop.station.name
+    end = legs[-1].alight_stop.station.name
+    if len(legs) == 1:
+        return f"{start} to {end}"
+    return f"{start} to {end}, change at {legs[0].alight_stop.station.name}"
+
 
 def _configure_stripe():
     import stripe
@@ -70,9 +84,8 @@ def create_checkout(
     origin = resolve_return_base(return_base)
     stripe = _configure_stripe()
     ref = tickets[0].booking_ref
-    first = tickets[0]
     cents = amount_cents(tickets)
-    journey = f"{first.board_stop.station.name} to {first.alight_stop.station.name}"
+    journey = journey_text(tickets)
     success, cancel = checkout_urls(origin, ref)
     session = stripe.checkout.Session.create(
         mode="payment",

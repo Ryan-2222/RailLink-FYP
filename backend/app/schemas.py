@@ -109,6 +109,39 @@ class ScheduleOut(BaseModel):
     stops: list[ScheduleStopOut]
 
 
+class JourneyLegOut(BaseModel):
+    """One train inside a direct journey or a one-change journey."""
+
+    schedule_id: int
+    train_code: str
+    service_date: date
+    board_station_id: int
+    alight_station_id: int
+    origin: str
+    destination: str
+    depart_at: datetime | None
+    arrive_at: datetime | None
+    fare: Decimal
+    path: str
+    remaining_seats: int
+
+
+class JourneyOut(BaseModel):
+    """A direct ride, or two rides that meet at one station."""
+
+    changes: int
+    service_date: date
+    origin: str
+    destination: str
+    depart_at: datetime | None
+    arrive_at: datetime | None
+    duration_minutes: int
+    fare: Decimal
+    interchange: str | None = None
+    wait_minutes: int | None = None
+    legs: list[JourneyLegOut]
+
+
 class SegmentOut(BaseModel):
     """One bookable origin-to-destination leg of a run."""
 
@@ -139,14 +172,25 @@ class SeatMapOut(BaseModel):
     seats: list[SeatOut]
 
 
-class BookingIn(BaseModel):
+class BookingLegIn(BaseModel):
+    """One train in a booking. A transfer sends two of these."""
+
     schedule_id: int
     board_station_id: int
     alight_station_id: int
     seat_nos: list[str] = Field(min_length=1)
+
+
+class BookingIn(BaseModel):
+    # A direct booking uses the flat fields. A transfer uses `legs` instead.
+    schedule_id: int | None = None
+    board_station_id: int | None = None
+    alight_station_id: int | None = None
+    seat_nos: list[str] = Field(default_factory=list)
     passenger_names: list[str] = Field(min_length=1)
     contact_email: str | None = Field(default=None, max_length=255)
     contact_phone: str | None = Field(default=None, max_length=32)
+    legs: list[BookingLegIn] | None = None
 
     @model_validator(mode="after")
     def clean_contact(self):
@@ -158,6 +202,21 @@ class BookingIn(BaseModel):
             digits = re.sub(r"\D", "", self.contact_phone)
             if _PHONE.fullmatch(self.contact_phone) is None or len(digits) < 6:
                 raise ValueError("contact_phone is not a valid phone number")
+        return self
+
+    @model_validator(mode="after")
+    def has_a_journey(self):
+        if self.legs is not None:
+            if not 1 <= len(self.legs) <= 2:
+                raise ValueError("A journey can change trains at most once")
+            return self
+        if (
+            self.schedule_id is None
+            or self.board_station_id is None
+            or self.alight_station_id is None
+            or not self.seat_nos
+        ):
+            raise ValueError("Choose a train and at least one seat")
         return self
 
 

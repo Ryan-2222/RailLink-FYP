@@ -16,6 +16,10 @@ from app.models import Booking, Schedule, ScheduleStop, Station, Ticket, Train, 
 from app.security import hash_password
 
 
+def pytest_configure(config):
+    config.addinivalue_line("markers", "unit: planner checks that do not need MySQL")
+
+
 def pytest_collection_modifyitems(config, items):
     if not settings.database_url.startswith("mysql"):
         _skip_or_stop(items, "booking lock tests need MySQL; SQLite ignores SELECT ... FOR UPDATE")
@@ -35,9 +39,10 @@ def _skip_or_stop(items, reason: str) -> None:
     if os.environ.get("PYTEST_REQUIRE_MYSQL") == "1":
         pytest.exit(reason, returncode=1)
     for item in items:
-        # test_health.py mocks MySQL and Redis, so it still runs.
-        if "run" in item.fixturenames:
-            item.add_marker(pytest.mark.skip(reason=reason))
+        # Health checks mock MySQL and Redis. Planner tests are pure Python.
+        if "run" not in item.fixturenames or item.get_closest_marker("unit"):
+            continue
+        item.add_marker(pytest.mark.skip(reason=reason))
 
 
 def _skip_live_stripe_tests(items) -> None:
@@ -175,7 +180,8 @@ def clear_tickets(request):
 
     db = SessionLocal()
     user_ids = [run.user_id, *run.extra_user_ids]
-    db.query(Ticket).filter(Ticket.schedule_id == run.schedule_id).delete()
+    schedule_ids = [run.schedule_id, *run.extra_schedule_ids]
+    db.query(Ticket).filter(Ticket.schedule_id.in_(schedule_ids)).delete()
     db.query(Booking).filter(Booking.user_id.in_(user_ids)).delete()
     db.query(IdempotencyRecord).filter(IdempotencyRecord.user_id.in_(user_ids)).delete()
     db.query(SavedPassenger).filter(SavedPassenger.user_id.in_(user_ids)).delete()

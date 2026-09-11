@@ -11,7 +11,7 @@ const persist = { persist: true } as const
 export const keys = {
   stations: ['stations'] as const,
   search: (o: string, d: string, date: string, passengers?: number) =>
-    ['search', o, d, date, passengers ?? 0] as const,
+    ['journeys', o, d, date, passengers ?? 0] as const,
   schedule: (id: number) => ['schedule', id] as const,
   seats: (id: number, board: number, alight: number) => ['seats', id, board, alight] as const,
   bookings: (user: number) => ['bookings', user] as const,
@@ -63,6 +63,7 @@ export function useSeatMap(id: number, board: number, alight: number, live: bool
   return useQuery({
     queryKey: keys.seats(id, board, alight),
     queryFn: ({ signal }) => api.seatMap(id, board, alight, signal),
+    enabled: id > 0 && board > 0 && alight > 0,
     staleTime: 0,
     networkMode: 'online',
     refetchInterval: live ? 10_000 : false,

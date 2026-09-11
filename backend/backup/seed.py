@@ -51,6 +51,55 @@ PATTERNS: dict[str, tuple[int, list[tuple[str, int | None, int | None, str]]]] =
             ("HMN", 790, None, "207.00"),
         ],
     ),
+    # Early feeder plus a train that leaves ShenZhenbei 22 minutes later.
+    "G8101": (
+        16,
+        [
+            ("HKW", None, 450, "0.00"),
+            ("FTN", 464, 466, "68.00"),
+            ("SZN", 473, None, "75.00"),
+        ],
+    ),
+    "G8103": (
+        16,
+        [
+            ("SZN", None, 495, "0.00"),
+            ("HMN", 515, 517, "132.00"),
+            ("GZS", 540, None, "172.00"),
+        ],
+    ),
+    # Same idea in the evening, so a search later in the day still has a change.
+    "G8111": (
+        16,
+        [
+            ("HKW", None, 1085, "0.00"),
+            ("FTN", 1099, 1101, "68.00"),
+            ("SZN", 1108, None, "75.00"),
+        ],
+    ),
+    "G8113": (
+        16,
+        [
+            ("SZN", None, 1130, "0.00"),
+            ("HMN", 1150, 1152, "132.00"),
+            ("GZS", 1175, None, "172.00"),
+        ],
+    ),
+    "G8202": (
+        16,
+        [
+            ("GZS", None, 690, "0.00"),
+            ("SZN", 735, None, "172.00"),
+        ],
+    ),
+    "G8204": (
+        16,
+        [
+            ("SZN", None, 755, "0.00"),
+            ("FTN", 762, 764, "7.00"),
+            ("HKW", 778, None, "75.00"),
+        ],
+    ),
 }
 
 

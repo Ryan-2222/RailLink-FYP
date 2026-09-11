@@ -1,6 +1,7 @@
 import json
 import logging
 import secrets
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -15,6 +16,7 @@ from app.db import get_db
 from app.deps import get_current_user
 from app.idempotency import KEY_HEADER, run_once
 from app.inventory import expire_reserved, overlaps_segment
+from app.journeys import wait_ok
 from app.models import (
     ACTIVE_TICKET_STATUSES,
     Booking,
@@ -201,7 +203,7 @@ def create_booking(
         idempotency_key,
         "POST",
         "/bookings",
-        body.model_dump(),
+        body.model_dump(exclude_none=True),
         lambda: (status.HTTP_201_CREATED, _create(body, db, user).model_dump(mode="json")),
     )
     _send_hold_email(response)
@@ -293,27 +295,63 @@ def booking_job(
     )
 
 
-def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
-    if len(body.seat_nos) != len(body.passenger_names):
+@dataclass
+class _Leg:
+    schedule: Schedule
+    board: ScheduleStop
+    alight: ScheduleStop
+    fare: Decimal
+    seats: list[str]
+
+
+def _leg_specs(body: BookingIn) -> list[tuple[int, int, int, list[str]]]:
+    if body.legs:
+        return [
+            (
+                leg.schedule_id,
+                leg.board_station_id,
+                leg.alight_station_id,
+                [seat.strip().upper() for seat in leg.seat_nos],
+            )
+            for leg in body.legs
+        ]
+    if body.schedule_id is None or body.board_station_id is None or body.alight_station_id is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Choose a train")
+    return [
+        (
+            body.schedule_id,
+            body.board_station_id,
+            body.alight_station_id,
+            [seat.strip().upper() for seat in body.seat_nos],
+        )
+    ]
+
+
+def _prepare_leg(db: Session, spec: tuple[int, int, int, list[str]], names: list[str]) -> _Leg:
+    schedule_id, board_id, alight_id, seats = spec
+    if len(seats) != len(names):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "seat_nos and passenger_names must be the same length",
         )
+    if len(set(seats)) != len(seats):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Duplicate seats in request")
+
     schedule = (
         db.query(Schedule)
         .options(
             joinedload(Schedule.train),
             joinedload(Schedule.stops).joinedload(ScheduleStop.station),
         )
-        .filter(Schedule.id == body.schedule_id)
+        .filter(Schedule.id == schedule_id)
         .first()
     )
     if schedule is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
 
     stops = {stop.station_id: stop for stop in schedule.stops}
-    board = stops.get(body.board_station_id)
-    alight = stops.get(body.alight_station_id)
+    board = stops.get(board_id)
+    alight = stops.get(alight_id)
     if board is None or alight is None:
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
@@ -324,35 +362,70 @@ def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
             status.HTTP_400_BAD_REQUEST,
             "Boarding station must come before the alighting station",
         )
-    fare = segment_fare(board, alight)
-
-    wanted = [s.strip().upper() for s in body.seat_nos]
-    if len(set(wanted)) != len(wanted):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Duplicate seats in request")
     valid = set(seat_labels(schedule.train.capacity, schedule.train.business_rows))
-    unknown = [s for s in wanted if s not in valid]
+    unknown = [seat for seat in seats if seat not in valid]
     if unknown:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown seats: {unknown}")
+    return _Leg(schedule, board, alight, segment_fare(board, alight), seats)
 
-    # Bookings on one run take turns from here until commit. The overlap
-    # check must run after this lock, or two requests can both see a seat free.
-    db.query(Schedule.id).filter(Schedule.id == schedule.id).with_for_update().one()
+
+def _check_connection(first: _Leg, second: _Leg) -> None:
+    if first.schedule.id == second.schedule.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Change to a different train")
+    if first.schedule.service_date != second.schedule.service_date:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Both trains must run on the same day")
+    if first.alight.station_id != second.board.station_id:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "The second train must leave from the station where the first one arrives",
+        )
+    if not wait_ok(first.alight.arrive_at, second.board.depart_at):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            "Allow between 15 minutes and 3 hours to change trains",
+        )
+
+
+def _lock_schedules(db: Session, legs: list[_Leg]) -> None:
+    # Lower schedule id first. Two bookings that share a train then queue,
+    # instead of each holding the other's train and waiting forever.
+    for schedule_id in sorted({leg.schedule.id for leg in legs}):
+        db.query(Schedule.id).filter(Schedule.id == schedule_id).with_for_update().one()
+
+
+def _reject_if_taken(db: Session, leg: _Leg, mention_train: bool) -> None:
     taken = {
         row[0]
         for row in db.query(Ticket.seat_no)
         .filter(
-            Ticket.schedule_id == schedule.id,
+            Ticket.schedule_id == leg.schedule.id,
             Ticket.status.in_(ACTIVE_TICKET_STATUSES),
-            Ticket.seat_no.in_(wanted),
-            overlaps_segment(board.seq, alight.seq),
+            Ticket.seat_no.in_(leg.seats),
+            overlaps_segment(leg.board.seq, leg.alight.seq),
         )
         .all()
     }
-    if taken:
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
-            f"Seats already taken on this part of the journey: {sorted(taken)}",
-        )
+    if not taken:
+        return
+    where = leg.schedule.train.code if mention_train else "this part of the journey"
+    raise HTTPException(
+        status.HTTP_409_CONFLICT,
+        f"Seats already taken on {where}: {sorted(taken)}",
+    )
+
+
+def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
+    names = [name.strip() or "Passenger" for name in body.passenger_names]
+    legs = [_prepare_leg(db, spec, names) for spec in _leg_specs(body)]
+    if len(legs) == 2:
+        _check_connection(legs[0], legs[1])
+
+    # The overlap check must run after these locks, or two requests can both
+    # see a seat free. Nothing is inserted until every leg is free, so a
+    # transfer never keeps a seat on only one of the trains.
+    _lock_schedules(db, legs)
+    for leg in legs:
+        _reject_if_taken(db, leg, mention_train=len(legs) > 1)
 
     ref = _booking_ref()
     booking = Booking(
@@ -363,20 +436,21 @@ def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
     )
     db.add(booking)
     tickets: list[Ticket] = []
-    for seat_no, name in zip(wanted, body.passenger_names, strict=True):
-        ticket = Ticket(
-            user_id=user.id,
-            schedule_id=schedule.id,
-            board_stop_id=board.id,
-            alight_stop_id=alight.id,
-            seat_no=seat_no,
-            passenger_name=name.strip() or "Passenger",
-            fare=fare,
-            status="reserved",
-            booking_ref=ref,
-        )
-        db.add(ticket)
-        tickets.append(ticket)
+    for leg in legs:
+        for seat_no, name in zip(leg.seats, names, strict=True):
+            ticket = Ticket(
+                user_id=user.id,
+                schedule_id=leg.schedule.id,
+                board_stop_id=leg.board.id,
+                alight_stop_id=leg.alight.id,
+                seat_no=seat_no,
+                passenger_name=name,
+                fare=leg.fare,
+                status="reserved",
+                booking_ref=ref,
+            )
+            db.add(ticket)
+            tickets.append(ticket)
     db.flush()
     for ticket in tickets:
         db.refresh(ticket)

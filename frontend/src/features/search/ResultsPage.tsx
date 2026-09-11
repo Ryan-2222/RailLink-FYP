@@ -1,5 +1,5 @@
 import { Link, useSearchParams } from 'react-router'
-import type { Segment } from '@/lib/api/types'
+import type { JourneyOffer } from '@/lib/api/types'
 import { favouriteKey } from '@/lib/api/userData'
 import { errorMessage } from '@/lib/api/client'
 import {
@@ -30,6 +30,7 @@ export function ResultsPage() {
   const stations = useStations()
   const online = useOnline()
   const results = useSearch(from, to, date, passengers)
+  const offers = (results.data ?? []).filter((row): row is JourneyOffer => Array.isArray(row.legs) && row.legs.length > 0)
 
   const name = (code: string) => stations.data?.find((s) => s.code === code)?.name ?? code
   usePageTitle(`${name(from)} to ${name(to)}, ${formatDate(date)}`)
@@ -66,7 +67,7 @@ export function ResultsPage() {
         {results.isSuccess &&
           (results.isFetching
             ? 'Updating…'
-            : `${results.data.length} train${results.data.length === 1 ? '' : 's'} found${
+            : `${offers.length} journey${offers.length === 1 ? '' : 's'} found${
                 !online ? ` · saved ${new Date(results.dataUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}` : ''
               }`)}
       </div>
@@ -83,23 +84,23 @@ export function ResultsPage() {
         <Alert kind="error" title="Search failed" action={<Button variant="secondary" onClick={() => results.refetch()}>Try again</Button>}>
           {errorMessage(results.error)}
         </Alert>
-      ) : results.data.length === 0 ? (
+      ) : offers.length === 0 ? (
         <Empty
-          title={passengers && passengers > 1 ? `No trains with ${passengers} free seats` : 'No trains on this date'}
+          title={passengers && passengers > 1 ? `No journeys with ${passengers} free seats` : 'No journeys on this date'}
         >
           {passengers
             ? 'Try fewer passengers, another day, or check that the train calls at both stations.'
-            : 'Try another day, or check that the train calls at both stations.'}
+            : 'Try another day, or check the station names.'}
         </Empty>
       ) : (
         <ul className="space-y-3">
-          {results.data.map((segment) => (
-            <TrainCard
-              key={segment.schedule_id}
-              segment={segment}
+          {offers.map((offer) => (
+            <JourneyCard
+              key={offer.legs.map((leg) => `${leg.schedule_id}-${leg.board_station_id}-${leg.alight_station_id}`).join('+')}
+              offer={offer}
               from={from}
               to={to}
-              highlighted={segment.train_code === highlight}
+              highlighted={offer.legs.some((leg) => leg.train_code === highlight)}
             />
           ))}
         </ul>
@@ -108,20 +109,38 @@ export function ResultsPage() {
   )
 }
 
-function TrainCard({ segment, from, to, highlighted }: { segment: Segment; from: string; to: string; highlighted: boolean }) {
+function bookHref(offer: JourneyOffer): string {
+  const [first, second] = offer.legs
+  if (!second) {
+    return `/book/${first.schedule_id}?${new URLSearchParams({
+      board: String(first.board_station_id),
+      alight: String(first.alight_station_id),
+    })}`
+  }
+  return `/book/journey?${new URLSearchParams({
+    l1: String(first.schedule_id),
+    b1: String(first.board_station_id),
+    a1: String(first.alight_station_id),
+    l2: String(second.schedule_id),
+    b2: String(second.board_station_id),
+    a2: String(second.alight_station_id),
+  })}`
+}
+
+function JourneyCard({ offer, from, to, highlighted }: { offer: JourneyOffer; from: string; to: string; highlighted: boolean }) {
   const favourites = useFavourites()
   const toggle = useToggleFavourite()
-  const key = favouriteKey(segment.train_code, from, to)
+  const first = offer.legs[0]
+  const transfer = offer.changes > 0
+  const key = favouriteKey(first.train_code, from, to)
   const isFavourite = favourites.data?.some((f) => f.key === key) ?? false
-  const minutes = durationMinutes(segment.depart_at, segment.arrive_at)
-  const departed = Boolean(segment.depart_at && segment.depart_at.slice(0, 16) <= nowLocalStamp())
-  const soldOut = segment.remaining_seats === 0
-  const few = (segment.remaining_seats ?? 99) <= 5
-  const headingId = `train-${segment.schedule_id}`
-  const bookUrl = `/book/${segment.schedule_id}?${new URLSearchParams({
-    board: String(segment.board_station_id),
-    alight: String(segment.alight_station_id),
-  })}`
+  const minutes = durationMinutes(offer.depart_at, offer.arrive_at)
+  const departed = Boolean(offer.depart_at && offer.depart_at.slice(0, 16) <= nowLocalStamp())
+  const remaining = Math.min(...offer.legs.map((leg) => leg.remaining_seats))
+  const soldOut = remaining === 0
+  const few = remaining <= 5
+  const headingId = `journey-${offer.legs.map((leg) => leg.schedule_id).join('-')}`
+  const codes = offer.legs.map((leg) => leg.train_code).join(' + ')
 
   return (
     <li>
@@ -131,56 +150,81 @@ function TrainCard({ segment, from, to, highlighted }: { segment: Segment; from:
       >
         <div className="flex items-start justify-between gap-2">
           <h2 id={headingId} className="text-sm font-semibold text-slate-700">
-            <span className="sr-only">Train </span>
-            {segment.train_code}
+            {transfer && (
+              <span className="mr-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-950">
+                1 change
+              </span>
+            )}
+            <span className="sr-only">{transfer ? 'Journey ' : 'Train '}</span>
+            {codes}
             <span className="sr-only">
-              , departs {hhmm(segment.depart_at)}, arrives {hhmm(segment.arrive_at)}, {spokenDuration(minutes)}
+              , departs {hhmm(offer.depart_at)}, arrives {hhmm(offer.arrive_at)}, {spokenDuration(minutes)}
+              {transfer ? `, change at ${offer.interchange}` : ''}
             </span>
           </h2>
-          <button
-            type="button"
-            aria-pressed={isFavourite}
-            onClick={() =>
-              toggle.mutate({
-                train: { id: 0, key, trainCode: segment.train_code, origin: from, destination: to },
-                on: !isFavourite,
-              })
-            }
-            className={cx(
-              'tap -mt-2 -mr-2 inline-flex items-center justify-center rounded-full hover:bg-amber-50',
-              isFavourite ? 'text-amber-600' : 'text-slate-500',
-            )}
-          >
-            <StarIcon filled={isFavourite} />
-            <span className="sr-only">Favourite {segment.train_code}</span>
-          </button>
+          {!transfer && (
+            <button
+              type="button"
+              aria-pressed={isFavourite}
+              onClick={() =>
+                toggle.mutate({
+                  train: { id: 0, key, trainCode: first.train_code, origin: from, destination: to },
+                  on: !isFavourite,
+                })
+              }
+              className={cx(
+                'tap -mt-2 -mr-2 inline-flex items-center justify-center rounded-full hover:bg-amber-50',
+                isFavourite ? 'text-amber-600' : 'text-slate-500',
+              )}
+            >
+              <StarIcon filled={isFavourite} />
+              <span className="sr-only">Favourite {first.train_code}</span>
+            </button>
+          )}
         </div>
 
         <div className="mt-1 grid grid-cols-[1fr_auto_1fr] items-center gap-2" aria-hidden="true">
           <div>
-            <p className="text-2xl font-bold tabular-nums">{hhmm(segment.depart_at)}</p>
-            <p className="truncate text-sm text-slate-700">{segment.origin}</p>
+            <p className="text-2xl font-bold tabular-nums">{hhmm(offer.depart_at)}</p>
+            <p className="truncate text-sm text-slate-700">{offer.origin}</p>
           </div>
           <div className="flex flex-col items-center text-xs text-slate-600">
             <span>{formatDuration(minutes)}</span>
             <span className="my-1 h-0.5 w-16 rounded bg-slate-400" />
+            {transfer && <span>{offer.changes} change</span>}
           </div>
           <div className="text-right">
-            <p className="text-2xl font-bold tabular-nums">{hhmm(segment.arrive_at)}</p>
-            <p className="truncate text-sm text-slate-700">{segment.destination}</p>
+            <p className="text-2xl font-bold tabular-nums">{hhmm(offer.arrive_at)}</p>
+            <p className="truncate text-sm text-slate-700">{offer.destination}</p>
           </div>
         </div>
 
-        <details className="mt-2 text-sm text-slate-600">
-          <summary className="cursor-pointer py-1 font-medium text-slate-700">Stops on this train</summary>
-          <p className="mt-1">{segment.path.split(' - ').join(' → ')}</p>
-        </details>
+        {transfer ? (
+          <ol className="mt-3 space-y-1 text-sm text-slate-700">
+            {offer.legs.map((leg, index) => (
+              <li key={`${leg.schedule_id}-${leg.board_station_id}`}>
+                <span className="font-semibold">{leg.train_code}</span> {hhmm(leg.depart_at)} {leg.origin} → {hhmm(leg.arrive_at)}{' '}
+                {leg.destination}
+                {index === 0 && (
+                  <span className="mt-1 block font-medium text-amber-950">
+                    Change at {offer.interchange} · wait {offer.wait_minutes} min
+                  </span>
+                )}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <details className="mt-2 text-sm text-slate-600">
+            <summary className="cursor-pointer py-1 font-medium text-slate-700">Stops on this train</summary>
+            <p className="mt-1">{first.path.split(' - ').join(' → ')}</p>
+          </details>
+        )}
 
         <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-200 pt-3">
           <div>
-            <p className="text-xl font-bold text-slate-900">{formatMoney(segment.fare)}</p>
+            <p className="text-xl font-bold text-slate-900">{formatMoney(offer.fare)}</p>
             <p className={cx('text-sm', soldOut ? 'text-red-700' : few ? 'font-semibold text-amber-800' : 'text-slate-600')}>
-              {soldOut ? 'Sold out' : `${segment.remaining_seats} seats left`}
+              {soldOut ? 'Sold out' : `${remaining} seats left`}
             </p>
           </div>
           {departed || soldOut ? (
@@ -189,7 +233,7 @@ function TrainCard({ segment, from, to, highlighted }: { segment: Segment; from:
             </span>
           ) : (
             <Link
-              to={bookUrl}
+              to={bookHref(offer)}
               aria-describedby={headingId}
               className="tap inline-flex items-center gap-1 rounded-xl bg-brand-700 px-5 py-2.5 font-semibold text-white hover:bg-brand-800"
             >

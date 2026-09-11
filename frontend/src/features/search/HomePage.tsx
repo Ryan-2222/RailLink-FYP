@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import type { Station } from '@/lib/api/types'
 import { useSession } from '@/lib/auth'
@@ -134,23 +134,103 @@ function StationSelect({
   onChange: (code: string) => void
 }) {
   const id = useId()
+  const listId = useId()
+  const selected = stations.find((s) => s.code === value)
+  const [text, setText] = useState(selected?.name ?? '')
+  const [open, setOpen] = useState(false)
+  const [active, setActive] = useState(0)
+  const focused = useRef(false)
+
+  useEffect(() => {
+    if (focused.current) return
+    setText(selected?.name ?? '')
+  }, [selected?.name])
+
+  const query = text.trim().toLowerCase()
+  const matches = stations.filter(
+    (s) => !query || s.name.toLowerCase().includes(query) || s.code.toLowerCase().includes(query),
+  )
+
+  const choose = (station: Station) => {
+    onChange(station.code)
+    setText(station.name)
+    setOpen(false)
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      setOpen(true)
+      setActive((index) => Math.min(index + 1, Math.max(matches.length - 1, 0)))
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      setActive((index) => Math.max(index - 1, 0))
+    } else if (event.key === 'Enter' && open && matches[active]) {
+      event.preventDefault()
+      choose(matches[active])
+    } else if (event.key === 'Escape') {
+      setOpen(false)
+    }
+  }
+
   return (
     <div>
       <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-700">
         {label}
       </label>
-      <select
+      <input
         id={id}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        className="tap block w-full appearance-none rounded-xl border border-slate-500 bg-white py-3 pr-16 pl-3 text-lg font-semibold text-slate-900"
-      >
-        {stations.map((s) => (
-          <option key={s.id} value={s.code}>
-            {s.name} ({s.code})
-          </option>
-        ))}
-      </select>
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        value={text}
+        onFocus={() => {
+          focused.current = true
+          setOpen(true)
+        }}
+        onBlur={() => {
+          focused.current = false
+          const typed = text.trim().toLowerCase()
+          const exact = stations.find((s) => s.name.toLowerCase() === typed || s.code.toLowerCase() === typed)
+          if (exact) choose(exact)
+          setOpen(false)
+        }}
+        onChange={(event) => {
+          const next = event.target.value
+          setText(next)
+          setOpen(true)
+          setActive(0)
+          if (!selected || next !== selected.name) onChange('')
+        }}
+        onKeyDown={onKeyDown}
+        className="tap block w-full rounded-xl border border-slate-500 bg-white py-3 pr-16 pl-3 text-lg font-semibold text-slate-900"
+      />
+      {open && (
+        <ul id={listId} role="listbox" className="mt-1 max-h-60 overflow-auto rounded-xl bg-white py-1 shadow-lg ring-1 ring-slate-300">
+          {matches.length === 0 ? (
+            <li className="px-3 py-2 text-sm text-slate-600">No station matches</li>
+          ) : (
+            matches.map((station, index) => (
+              <li key={station.id}>
+                <button
+                  type="button"
+                  role="option"
+                  aria-selected={index === active}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => choose(station)}
+                  className={cx(
+                    'block w-full px-3 py-2 text-left hover:bg-brand-50',
+                    index === active && 'bg-brand-50',
+                  )}
+                >
+                  {station.name} ({station.code})
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+      )}
     </div>
   )
 }

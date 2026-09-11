@@ -45,7 +45,7 @@ export function HoldWatcher() {
         .finally(() => {
           void qc.invalidateQueries({ queryKey: ['bookings'] })
           void qc.invalidateQueries({ queryKey: ['seats', hold.journey.scheduleId] })
-          void qc.invalidateQueries({ queryKey: ['search'] })
+          void qc.invalidateQueries({ queryKey: ['journeys'] })
         })
     }
   }, [active, now, qc])

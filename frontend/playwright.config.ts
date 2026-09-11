@@ -5,7 +5,7 @@ import { defineConfig, devices } from '@playwright/test'
 // When that server is already up, Playwright reuses it. Otherwise it
 // starts the Vite dev server, the API, and a Stripe stub so the booking
 // chat test can pay without leaving the machine.
-const api = 'http://127.0.0.1:8000'
+const api = process.env.PLAYWRIGHT_API ?? 'http://127.0.0.1:8000'
 
 function env(extra: Record<string, string>): Record<string, string> {
   const base: Record<string, string> = {}
@@ -25,6 +25,7 @@ export default defineConfig({
   use: {
     baseURL: process.env.PLAYWRIGHT_BASE_URL ?? 'http://127.0.0.1:5173',
     headless: true,
+    viewport: { width: 1280, height: 900 },
     trace: 'retain-on-failure',
     // The production build registers a service worker. Block it so a
     // repeated run talks to nginx instead of an old cached shell.
@@ -42,6 +43,7 @@ export default defineConfig({
       cwd: '../backend',
       port: 8000,
       reuseExistingServer: true,
+      timeout: 60_000,
       env: env({
         LLM_PROVIDER: 'fake',
         STRIPE_SECRET_KEY: 'sk_test_e2e_chat',

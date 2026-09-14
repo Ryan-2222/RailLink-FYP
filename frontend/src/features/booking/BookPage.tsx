@@ -21,6 +21,11 @@ function conflictSeats(message: string): string[] {
   return [...message.matchAll(/'(\d+[A-Z])'/g)].map((m) => m[1])
 }
 
+function seatTakenMessage(error: ApiError): string {
+  if (error.code === 'seat_taken' && error.message) return error.message
+  return 'That seat was just taken. Please choose another seat.'
+}
+
 function contactProblems(email: string, phone: string): { email?: string; phone?: string } {
   const problems: { email?: string; phone?: string } = {}
   const trimmedEmail = email.trim()
@@ -242,12 +247,12 @@ function Booking({
             return
           }
           const leg = error instanceof ApiError && error.status === 409 ? failedLeg(error.message) : twoLegs ? 2 : 1
-          if (error instanceof ApiError && error.status === 409) {
+          if (error instanceof ApiError && (error.code === 'seat_taken' || error.status === 409)) {
             send({
               type: 'HOLD_FAILED',
               leg,
-              message: 'Some seats were taken by someone else a moment ago. Please choose again.',
-              conflicts: conflictSeats(error.message),
+              message: error.code === 'seat_taken' ? seatTakenMessage(error) : 'Some seats were taken by someone else a moment ago. Please choose again.',
+              conflicts: error.seats.length > 0 ? error.seats : conflictSeats(error.message),
             })
           } else {
             send({

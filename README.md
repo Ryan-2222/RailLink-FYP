@@ -220,6 +220,14 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 | `shared/` | Types and booking helpers used by the website and the phone |
 | `.github/workflows/ci.yml` | pytest on MySQL 8.4, and the frontend type-check and build |
 
+Overlapping journeys are refused with 409 and this body:
+
+```json
+{"detail": {"code": "seat_taken", "message": "Seat 01A was just taken. Please choose another seat.", "seats": ["01A"]}}
+```
+
+`code` is always `seat_taken`. `message` is the sentence the website shows. If every seat on that part of the run is already held, the sentence says the journey is sold out. A transfer names the train in parentheses so the seat map for that leg reloads.
+
 ## Mobile app
 
 `mobile/` is the Expo client: search, seats, holds, Stripe, tickets, and the gate. See `mobile/README.md` for how to point it at this API from a phone or emulator. The phone may pass `return_base` on checkout so Stripe opens the app again; the website leaves that out and still returns to `PUBLIC_APP_URL`.

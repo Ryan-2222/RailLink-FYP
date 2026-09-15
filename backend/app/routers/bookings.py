@@ -15,7 +15,7 @@ from app.config import settings
 from app.db import get_db
 from app.deps import get_current_user
 from app.idempotency import KEY_HEADER, run_once
-from app.inventory import expire_reserved, overlaps_segment
+from app.inventory import expire_reserved, overlaps_segment, taken_seats
 from app.journeys import wait_ok
 from app.models import (
     ACTIVE_TICKET_STATUSES,
@@ -104,6 +104,31 @@ def _preview(
     if percent <= 0 or amount <= 0:
         return None, None, "This booking is too close to departure to refund"
     return amount, percent, None
+
+
+def _seat_words(seats: list[str]) -> str:
+    """01A / 01A and 01B / 01A, 01B and 01C."""
+    if len(seats) == 1:
+        return seats[0]
+    if len(seats) == 2:
+        return f"{seats[0]} and {seats[1]}"
+    return ", ".join(seats[:-1]) + " and " + seats[-1]
+
+
+def seat_taken_error(seats: list[str], sold_out: bool) -> HTTPException:
+    """409 a passenger can read. `code` stays `seat_taken` so the website can tell
+    this apart from other failures. The sentence says which seats went, or that
+    the whole part of the journey is sold out."""
+    if sold_out:
+        message = "This part of the journey is sold out. Please choose another train."
+    elif len(seats) == 1:
+        message = f"Seat {seats[0]} was just taken. Please choose another seat."
+    else:
+        message = f"Seats {_seat_words(seats)} were just taken. Please choose other seats."
+    return HTTPException(
+        status.HTTP_409_CONFLICT,
+        detail={"code": "seat_taken", "message": message, "seats": seats},
+    )
 
 
 def _group(
@@ -407,11 +432,14 @@ def _reject_if_taken(db: Session, leg: _Leg, mention_train: bool) -> None:
     }
     if not taken:
         return
-    where = leg.schedule.train.code if mention_train else "this part of the journey"
-    raise HTTPException(
-        status.HTTP_409_CONFLICT,
-        f"Seats already taken on {where}: {sorted(taken)}",
-    )
+    occupied = taken_seats(db, leg.schedule.id, leg.board.seq, leg.alight.seq)
+    valid = set(seat_labels(leg.schedule.train.capacity, leg.schedule.train.business_rows))
+    error = seat_taken_error(sorted(taken), sold_out=valid <= occupied)
+    if mention_train and isinstance(error.detail, dict):
+        detail = dict(error.detail)
+        detail["message"] = f"{detail['message']} ({leg.schedule.train.code})"
+        raise HTTPException(status.HTTP_409_CONFLICT, detail=detail)
+    raise error
 
 
 def _create(body: BookingIn, db: Session, user: User) -> BookingOut:

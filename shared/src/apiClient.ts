@@ -1,10 +1,16 @@
 export class ApiError extends Error {
   readonly status: number
+  /** Stable code from the API, such as `seat_taken`. Null for older string errors. */
+  readonly code: string | null
+  /** Seat numbers named by a `seat_taken` error. Empty otherwise. */
+  readonly seats: string[]
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, code: string | null = null, seats: string[] = []) {
     super(message)
     this.name = 'ApiError'
     this.status = status
+    this.code = code
+    this.seats = seats
   }
 }
 
@@ -49,17 +55,26 @@ export function errorMessage(error: unknown): string {
   return 'Something went wrong'
 }
 
-function readDetail(payload: unknown, fallback: string): string {
-  if (payload && typeof payload === 'object' && 'detail' in payload) {
-    const detail = (payload as { detail: unknown }).detail
-    if (typeof detail === 'string') return detail
-    if (Array.isArray(detail)) {
-      return detail
+function readProblem(payload: unknown, fallback: string): { message: string; code: string | null; seats: string[] } {
+  const plain = (message: string) => ({ message, code: null, seats: [] as string[] })
+  if (!payload || typeof payload !== 'object' || !('detail' in payload)) return plain(fallback)
+  const detail = (payload as { detail: unknown }).detail
+  if (typeof detail === 'string') return plain(detail)
+  if (Array.isArray(detail)) {
+    return plain(
+      detail
         .map((item) => (item && typeof item === 'object' && 'msg' in item ? String(item.msg) : String(item)))
-        .join('; ')
-    }
+        .join('; '),
+    )
   }
-  return fallback
+  if (detail && typeof detail === 'object') {
+    const body = detail as { code?: unknown; message?: unknown; seats?: unknown }
+    const message = typeof body.message === 'string' ? body.message : fallback
+    const code = typeof body.code === 'string' ? body.code : null
+    const seats = Array.isArray(body.seats) ? body.seats.filter((seat): seat is string => typeof seat === 'string') : []
+    return { message, code, seats }
+  }
+  return plain(fallback)
 }
 
 function timeoutSignal(ms: number): { signal: AbortSignal; didTimeOut: () => boolean; cancel: () => void } {
@@ -133,7 +148,8 @@ export function createRequest(deps: ClientDeps) {
       if (response.status >= 502 && response.status <= 504 && payload === null) {
         throw new NetworkError('The server is unreachable')
       }
-      throw new ApiError(response.status, readDetail(payload, `${response.status} ${response.statusText}`))
+      const problem = readProblem(payload, `${response.status} ${response.statusText}`)
+      throw new ApiError(response.status, problem.message, problem.code, problem.seats)
     }
 
     const data = (response.status === 204 ? undefined : await response.json()) as T

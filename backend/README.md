@@ -26,10 +26,11 @@ uvicorn app.main:app --reload
 | Train and times on a ticket | `train_code`, `service_date`, `depart_at`, `arrive_at` on every ticket |
 | Saved passengers, favourites, search history, home stations | `/me/passengers`, `/me/favourites`, `/me/search-history`, `/me/preferences` |
 | Admin ticket check-in | `POST /admin/tickets/{ticket_id}/check-in` changes a paid ticket to `used`; retries are safe |
+| Admin audit trail | `GET /admin/booking-events?booking_ref=&date=` lists held, paid, cancelled, hold-expired and checked-in rows |
 
 Seat layout uses every seat. Second class is 2+3 when the number of seats divides by 5, and 2+2 otherwise, so a train never advertises a seat that cannot be booked.
 
-Unpaid reservations expire after `HOLD_MINUTES` (10 by default). The API runs an expiry pass every 30 seconds and also checks before booking, search, seat-map, order-list, and payment requests. The pass uses MySQL's clock, so the web timer and seat release use the same time source.
+Unpaid reservations expire after `HOLD_MINUTES` (10 by default). The API runs an expiry pass every 30 seconds and also checks before booking, search, seat-map, order-list, and payment requests. The pass uses MySQL's clock, so the web timer and seat release use the same time source. Each booking it releases gets one `hold_expired` row in `booking_events`.
 
 Payment uses Stripe Checkout in test mode. Set `STRIPE_SECRET_KEY` to an `sk_test_` key. `POST /bookings/{ref}/checkout` returns the Stripe page URL. The browser returns to `/checkout/{ref}?session_id=...`, and `POST /bookings/{ref}/confirm` marks the booking paid. `POST /stripe/webhook` does the same when Stripe delivers `checkout.session.completed` (use `stripe listen --forward-to localhost:8000/stripe/webhook`). A live key is rejected. If the seat hold expires while the passenger is on Stripe's page, the test charge is refunded and the ticket stays cancelled. `POST /bookings/{ref}/pay-mock` remains for the automated seat tests only. The website does not call it, and it does not send the paid email.
 

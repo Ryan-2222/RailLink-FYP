@@ -17,6 +17,7 @@ from datetime import timedelta
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session, aliased
 
+from app.audit import HOLD_EXPIRED, record_booking_event, seats_phrase
 from app.config import settings
 from app.models import ACTIVE_TICKET_STATUSES, ScheduleStop, Ticket
 from app.search_cache import invalidate_schedules
@@ -45,8 +46,10 @@ def expire_reserved(db: Session, *, skip_locked: bool = False) -> int:
     id order so two replicas running this together, one of them the background
     sweeper, don't deadlock. The sweeper passes skip_locked so it leaves a row
     a payment is already holding; a booking request waits, then sees whatever
-    that payment committed. Schedules that lose a hold are dropped from the
-    search cache.
+    that payment committed. A passenger cancel that commits while this pass is
+    waiting has already moved the row off `reserved`, so it is not selected and
+    is not logged a second time. Schedules that lose a hold are dropped from
+    the search cache.
     """
     # created_at is set by MySQL, whose clock can be in a different time zone.
     cutoff = db.scalar(select(func.now())) - timedelta(minutes=settings.hold_minutes)
@@ -57,26 +60,32 @@ def expire_reserved(db: Session, *, skip_locked: bool = False) -> int:
         .distinct()
         .all()
     ]
-    ids = list(
-        db.scalars(
-            select(Ticket.id)
-            .where(Ticket.status == "reserved", Ticket.created_at < cutoff)
-            .order_by(Ticket.id)
-            .with_for_update(skip_locked=skip_locked)
-        )
-    )
-    if not ids:
-        db.commit()
-        return 0
     expired = (
         db.query(Ticket)
-        .filter(Ticket.id.in_(ids), Ticket.status == "reserved")
-        .update({Ticket.status: "cancelled"}, synchronize_session=False)
+        .filter(Ticket.status == "reserved", Ticket.created_at < cutoff)
+        .order_by(Ticket.id)
+        .with_for_update(skip_locked=skip_locked)
+        .all()
     )
+    if not expired:
+        db.commit()
+        return 0
+
+    seats_by_ref: dict[str, list[str]] = {}
+    for ticket in expired:
+        ticket.status = "cancelled"
+        seats_by_ref.setdefault(ticket.booking_ref, []).append(ticket.seat_no)
+    for booking_ref, seat_nos in seats_by_ref.items():
+        record_booking_event(
+            db,
+            booking_ref=booking_ref,
+            event=HOLD_EXPIRED,
+            detail=f"Hold expired for {seats_phrase(seat_nos)}",
+            actor_user_id=None,
+        )
     db.commit()
-    if expired:
-        invalidate_schedules(due)
-    return expired
+    invalidate_schedules(due)
+    return len(expired)
 
 
 def taken_seats(

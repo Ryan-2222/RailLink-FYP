@@ -1,14 +1,16 @@
-from datetime import date as date_type
+from datetime import date as date_type, datetime, time, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session, joinedload
 
+from app.audit import CHECKED_IN, record_booking_event, seats_phrase
 from app.db import get_db
 from app.deps import require_admin
-from app.models import Schedule, ScheduleStop, Station, Ticket, Train, User
+from app.models import BookingEvent, Schedule, ScheduleStop, Station, Ticket, Train, User
 from app.schemas import (
     AdminTicketOut,
+    BookingEventOut,
     ScanIn,
     ScanOut,
     ScheduleIn,
@@ -352,11 +354,53 @@ def list_tickets(
     ]
 
 
+@router.get("/booking-events", response_model=list[BookingEventOut])
+def list_booking_events(
+    booking_ref: str | None = Query(default=None),
+    on: date_type | None = Query(default=None, alias="date"),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+) -> list[BookingEventOut]:
+    """Oldest first. With no filter, only the latest 100 rows are returned.
+
+    `date` is the calendar day of `created_at` on the database clock, the same
+    clock the hold sweeper uses. A reference and a date can be combined.
+    """
+    query = db.query(BookingEvent).options(joinedload(BookingEvent.actor))
+    ref = booking_ref.strip() if booking_ref else ""
+    if ref:
+        query = query.filter(BookingEvent.booking_ref == ref)
+    if on is not None:
+        start = datetime.combine(on, time.min)
+        query = query.filter(
+            BookingEvent.created_at >= start,
+            BookingEvent.created_at < start + timedelta(days=1),
+        )
+    if ref or on is not None:
+        rows = query.order_by(BookingEvent.id.asc()).all()
+    else:
+        rows = query.order_by(BookingEvent.id.desc()).limit(100).all()
+        rows.reverse()
+    return [_event_out(row) for row in rows]
+
+
+def _event_out(row: BookingEvent) -> BookingEventOut:
+    return BookingEventOut(
+        id=row.id,
+        booking_ref=row.booking_ref,
+        event=row.event,
+        detail=row.detail,
+        actor_user_id=row.actor_user_id,
+        actor_email=row.actor.email if row.actor is not None else None,
+        created_at=row.created_at,
+    )
+
+
 @router.post("/tickets/{ticket_id}/check-in", response_model=AdminTicketOut)
 def check_in_ticket(
     ticket_id: int,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ) -> AdminTicketOut:
     ticket = (
         db.query(Ticket)
@@ -383,6 +427,13 @@ def check_in_ticket(
         raise HTTPException(status.HTTP_409_CONFLICT, "Only paid tickets can be checked in")
 
     ticket.status = "used"
+    record_booking_event(
+        db,
+        booking_ref=ticket.booking_ref,
+        event=CHECKED_IN,
+        detail=f"Checked in {seats_phrase([ticket.seat_no])}",
+        actor_user_id=admin.id,
+    )
     db.commit()
     db.refresh(ticket)
     return _admin_ticket(ticket)
@@ -401,7 +452,7 @@ def _admin_ticket(ticket: Ticket) -> AdminTicketOut:
 def scan_ticket(
     body: ScanIn,
     db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
+    admin: User = Depends(require_admin),
 ) -> ScanOut:
     """Staff phone: the signature is checked first, then the ticket is marked used.
 
@@ -438,6 +489,13 @@ def scan_ticket(
         raise HTTPException(status.HTTP_409_CONFLICT, "This ticket has not been paid")
 
     ticket.status = "used"
+    record_booking_event(
+        db,
+        booking_ref=ticket.booking_ref,
+        event=CHECKED_IN,
+        detail=f"Checked in {seats_phrase([ticket.seat_no])}",
+        actor_user_id=admin.id,
+    )
     db.commit()
     db.refresh(ticket)
     return ScanOut(result="admitted", ticket=_admin_ticket(ticket))

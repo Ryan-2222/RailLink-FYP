@@ -277,6 +277,18 @@ class ScanIn(BaseModel):
     code: str = Field(min_length=1, max_length=200)
 
 
+class BookingEventOut(BaseModel):
+    """One append-only row from booking_events. `actor_email` is filled in for the admin list."""
+
+    id: int
+    booking_ref: str
+    event: str
+    detail: str
+    actor_user_id: int | None = None
+    actor_email: str | None = None
+    created_at: datetime
+
+
 class ScanOut(BaseModel):
     """`admitted` is the first successful scan. `already_used` means a staff
     phone already checked this ticket in, so the same code must not pass again."""

@@ -9,6 +9,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, joinedload
 
+from app.audit import CANCELLED, HELD, PAID, record_booking_event, seats_phrase
 from app.booking_queue import enqueue, load_job
 from app.clock import db_now
 from app.config import settings
@@ -480,6 +481,13 @@ def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
             db.add(ticket)
             tickets.append(ticket)
     db.flush()
+    record_booking_event(
+        db,
+        booking_ref=ref,
+        event=HELD,
+        detail=f"Held {seats_phrase([ticket.seat_no for ticket in tickets])}",
+        actor_user_id=user.id,
+    )
     for ticket in tickets:
         db.refresh(ticket)
     return _group(tickets, booking)
@@ -604,10 +612,17 @@ def _pay(booking_ref: str, db: Session, user: User) -> BookingOut:
     tickets = _owned_group(db, booking_ref, user)
     if any(t.status == "cancelled" for t in tickets):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot pay a cancelled booking")
-    if not all(t.status == "paid" for t in tickets):
-        for ticket in tickets:
-            if ticket.status == "reserved":
-                ticket.status = "paid"
+    pending = [ticket for ticket in tickets if ticket.status == "reserved"]
+    if pending:
+        for ticket in pending:
+            ticket.status = "paid"
+        record_booking_event(
+            db,
+            booking_ref=booking_ref,
+            event=PAID,
+            detail=f"Paid {seats_phrase([ticket.seat_no for ticket in pending])}",
+            actor_user_id=user.id,
+        )
         db.flush()
         for ticket in tickets:
             db.refresh(ticket)
@@ -643,13 +658,19 @@ def cancel(
         result = _refund_paid(db, tickets, booking)
         invalidate_schedules(schedule_ids)
         return result
-    changed = False
-    for ticket in tickets:
-        if ticket.status == "reserved":
-            ticket.status = "cancelled"
-            changed = True
+    pending = [ticket for ticket in tickets if ticket.status == "reserved"]
+    for ticket in pending:
+        ticket.status = "cancelled"
+    if pending:
+        record_booking_event(
+            db,
+            booking_ref=booking_ref,
+            event=CANCELLED,
+            detail=f"Passenger cancelled {seats_phrase([ticket.seat_no for ticket in pending])}",
+            actor_user_id=user.id,
+        )
     db.commit()
-    if changed:
+    if pending:
         invalidate_schedules(schedule_ids)
     for ticket in tickets:
         db.refresh(ticket)
@@ -687,7 +708,16 @@ def _refund_paid(db: Session, tickets: list[Ticket], booking: Booking | None) ->
             )
         booking.refund_id = refund_id
         booking.refund_amount = amount
+    released = [ticket.seat_no for ticket in tickets if ticket.status == "paid"]
     _release_paid(tickets)
+    if released:
+        record_booking_event(
+            db,
+            booking_ref=booking.booking_ref,
+            event=CANCELLED,
+            detail=f"Refunded {seats_phrase(released)}",
+            actor_user_id=booking.user_id,
+        )
     db.commit()
     for ticket in tickets:
         db.refresh(ticket)

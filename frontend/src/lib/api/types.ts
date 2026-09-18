@@ -250,3 +250,13 @@ export interface ChatReply {
   booking_ref: string | null
   hold: ChatHold | null
 }
+
+export interface BookingEvent {
+  id: number
+  booking_ref: string
+  event: 'held' | 'paid' | 'cancelled' | 'hold_expired' | 'checked_in'
+  detail: string
+  actor_user_id: number | null
+  actor_email: string | null
+  created_at: string
+}

@@ -12,7 +12,7 @@ from sqlalchemy.exc import OperationalError
 from app.config import settings
 from app.db import Base, SessionLocal, engine
 from app.main import app
-from app.models import Booking, Schedule, ScheduleStop, Station, Ticket, Train, User
+from app.models import Booking, BookingEvent, Schedule, ScheduleStop, Station, Ticket, Train, User
 from app.security import hash_password
 
 
@@ -71,6 +71,21 @@ class Run:
     extra_user_ids: list[int]
     extra_train_ids: list[int]
     extra_schedule_ids: list[int]
+
+
+def _delete_booking_events(db, schedule_ids: list[int], user_ids: list[int]) -> None:
+    """Remove audit rows for the fixture before the tickets and users go.
+
+    The log points at a user, so the user row cannot be deleted first.
+    """
+    refs = [
+        row[0]
+        for row in db.query(Ticket.booking_ref).filter(Ticket.schedule_id.in_(schedule_ids)).distinct().all()
+    ]
+    if refs:
+        db.query(BookingEvent).filter(BookingEvent.booking_ref.in_(refs)).delete(synchronize_session=False)
+    if user_ids:
+        db.query(BookingEvent).filter(BookingEvent.actor_user_id.in_(user_ids)).delete(synchronize_session=False)
 
 
 @pytest.fixture(scope="module")
@@ -138,6 +153,8 @@ def run():
 
     db = SessionLocal()
     schedule_ids = [ids["schedule_id"], *ids["extra_schedule_ids"]]
+    user_ids = [ids["user_id"], *ids["extra_user_ids"]]
+    _delete_booking_events(db, schedule_ids, user_ids)
     db.query(Ticket).filter(Ticket.schedule_id.in_(schedule_ids)).delete()
     db.query(Booking).filter(Booking.user_id.in_([ids["user_id"], *ids["extra_user_ids"]])).delete()
     db.query(ScheduleStop).filter(ScheduleStop.schedule_id.in_(schedule_ids)).delete()
@@ -181,6 +198,7 @@ def clear_tickets(request):
     db = SessionLocal()
     user_ids = [run.user_id, *run.extra_user_ids]
     schedule_ids = [run.schedule_id, *run.extra_schedule_ids]
+    _delete_booking_events(db, schedule_ids, user_ids)
     db.query(Ticket).filter(Ticket.schedule_id.in_(schedule_ids)).delete()
     db.query(Booking).filter(Booking.user_id.in_(user_ids)).delete()
     db.query(IdempotencyRecord).filter(IdempotencyRecord.user_id.in_(user_ids)).delete()

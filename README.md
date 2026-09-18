@@ -111,7 +111,7 @@ In Swagger: login → Authorize → `Bearer <access_token>`.
 6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. `pay-mock` remains for tests only. The paid email is sent from confirm and from the webhook, once.
 7. `POST /bookings/{booking_ref}/cancel` releases a hold. A paid, unused booking before departure is refunded through Stripe test mode. The percent comes from `REFUND_TIERS`. The orders page shows that amount before confirm.
 
-An admin uses `/admin/stations`, `/admin/trains`, `/admin/schedules`, and `/admin/tickets`. A normal user receives 403. Check-in is `POST /admin/tickets/{ticket_id}/check-in`.
+An admin uses `/admin/stations`, `/admin/trains`, `/admin/schedules`, `/admin/tickets`, and `/admin/audit`. A normal user receives 403. Check-in is `POST /admin/tickets/{ticket_id}/check-in`. `GET /admin/booking-events` lists the append-only log, filtered by `booking_ref` and `date`. A row is written in the same transaction when a booking is held, paid, cancelled, released by the hold sweeper, or checked in. The row is not updated afterwards. Repeating a request with the same Idempotency-Key does not write a second row.
 
 ## Tests
 
@@ -199,7 +199,6 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 - A ticket includes its train code, date, departure, and arrival.
 - `/me/passengers`, `/me/favourites`, `/me/search-history`, and `/me/preferences` store the signed-in user's saved data.
 - A paid ticket carries `ticket_code`, an Ed25519 signature. `POST /admin/tickets/scan` checks the signature before it looks the ticket up.
-
 ## Layout
 
 | File | Role |
@@ -223,8 +222,7 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 Overlapping journeys are refused with 409 and this body:
 
 ```json
-{"detail": {"code": "seat_taken", "message": "Seat 01A was just taken. Please choose another seat.", "seats": ["01A"]}}
-```
+{"detail": {"code": "seat_taken", "message": "Seat 01A was just taken. Please choose another seat.", "seats": ["01A"]}}```
 
 `code` is always `seat_taken`. `message` is the sentence the website shows. If every seat on that part of the run is already held, the sentence says the journey is sold out. A transfer names the train in parentheses so the seat map for that leg reloads.
 

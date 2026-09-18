@@ -3,7 +3,7 @@ import { useId, useMemo, useState, type FormEvent } from 'react'
 import { Navigate, NavLink, Route, Routes, useNavigate, useParams } from 'react-router'
 import { api } from '@/lib/api/endpoints'
 import { errorMessage } from '@/lib/api/client'
-import type { Schedule, ScheduleIn, Station, StopIn, Train } from '@/lib/api/types'
+import type { BookingEvent, Schedule, ScheduleIn, Station, StopIn, Train } from '@/lib/api/types'
 import { formatDate, formatMoney, hhmm, todayIso } from '@/lib/format'
 import { usePageTitle } from '@/lib/hooks'
 import { toast } from '@/lib/toast'
@@ -16,6 +16,7 @@ const adminKeys = {
   trains: ['admin', 'trains'] as const,
   schedules: (date: string) => ['admin', 'schedules', date] as const,
   tickets: ['admin', 'tickets'] as const,
+  bookingEvents: (ref: string, date: string) => ['admin', 'booking-events', ref, date] as const,
 }
 
 const sections = [
@@ -24,6 +25,7 @@ const sections = [
   { to: 'trains', label: 'Trains' },
   { to: 'runs', label: 'Runs' },
   { to: 'tickets', label: 'Tickets' },
+  { to: 'audit', label: 'Audit' },
 ]
 
 export default function AdminRoutes() {
@@ -57,6 +59,7 @@ export default function AdminRoutes() {
         <Route path="runs/new" element={<RunForm />} />
         <Route path="runs/:id" element={<RunForm />} />
         <Route path="tickets" element={<TicketsAdmin />} />
+        <Route path="audit" element={<AuditAdmin />} />
       </Routes>
     </>
   )
@@ -616,6 +619,67 @@ function TicketsAdmin() {
               </p>
               <p className="text-xs text-slate-600">
                 {t.user_email} · {new Date(t.created_at.replace(' ', 'T')).toLocaleString()}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </>
+  )
+}
+
+const eventWhen = (value: string) => {
+  const parsed = new Date(value.includes('T') ? value : value.replace(' ', 'T'))
+  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
+}
+
+function AuditAdmin() {
+  usePageTitle('Admin · Audit')
+  const [ref, setRef] = useState('')
+  const [date, setDate] = useState('')
+  const bookingRef = ref.trim()
+  const events = useQuery({
+    queryKey: adminKeys.bookingEvents(bookingRef, date),
+    queryFn: () => api.admin.bookingEvents(bookingRef || undefined, date || undefined),
+  })
+  const rows: BookingEvent[] = events.data ?? []
+
+  return (
+    <>
+      <PageHeader
+        title="Audit"
+        subtitle={events.data ? `${rows.length} shown, oldest first` : 'Held, paid, cancelled, hold expired, checked in'}
+      />
+      <div className="mb-4 grid gap-3 sm:grid-cols-2">
+        <Field
+          label="Booking reference"
+          type="search"
+          placeholder="RL-…"
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
+          value={ref}
+          onChange={(e) => setRef(e.target.value)}
+        />
+        <Field label="Date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+      </div>
+      {events.isPending ? (
+        <LoadingList label="Loading audit events" />
+      ) : events.isError ? (
+        <Alert kind="error">{errorMessage(events.error)}</Alert>
+      ) : rows.length === 0 ? (
+        <Empty title="No events" />
+      ) : (
+        <ul className="space-y-2">
+          {rows.map((event) => (
+            <li key={event.id} className="rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono font-semibold">{event.booking_ref}</span>
+                <StatusChip status={event.event} />
+              </div>
+              <p className="text-sm">{event.detail}</p>
+              <p className="text-xs text-slate-600">
+                {event.actor_email ?? 'Automatic'} · {eventWhen(event.created_at)}
               </p>
             </li>
           ))}

@@ -111,3 +111,20 @@ CREATE TABLE IF NOT EXISTS bookings (
     KEY ix_bookings_user_id (user_id),
     CONSTRAINT fk_bookings_user FOREIGN KEY (user_id) REFERENCES users (id)
 );
+
+-- One row per thing that happened to a booking. The API inserts these and
+-- does not update them. event is held, paid, cancelled, hold_expired, or
+-- checked_in. actor_user_id is null when the hold sweeper releases the seats.
+CREATE TABLE IF NOT EXISTS booking_events (
+    id INT NOT NULL AUTO_INCREMENT,
+    booking_ref VARCHAR(32) NOT NULL,
+    event VARCHAR(32) NOT NULL,
+    actor_user_id INT NULL,
+    detail VARCHAR(255) NOT NULL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (id),
+    KEY ix_booking_events_booking_ref (booking_ref),
+    KEY ix_booking_events_actor_user_id (actor_user_id),
+    KEY ix_booking_events_created_at (created_at),
+    CONSTRAINT fk_booking_events_actor FOREIGN KEY (actor_user_id) REFERENCES users (id)
+);

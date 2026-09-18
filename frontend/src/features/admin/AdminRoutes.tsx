@@ -655,6 +655,9 @@ function AuditAdmin() {
           label="Booking reference"
           type="search"
           placeholder="RL-…"
+          spellCheck={false}
+          autoCapitalize="off"
+          autoCorrect="off"
           value={ref}
           onChange={(e) => setRef(e.target.value)}
         />

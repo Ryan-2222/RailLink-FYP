@@ -8,6 +8,7 @@ import { useSession } from '@/lib/auth'
 import { formatDate, formatMoney, hhmm } from '@/lib/format'
 import { journeyFromTickets, useHold } from '@/lib/holds'
 import { useOnline, usePageTitle } from '@/lib/hooks'
+import { CancelHoldButton } from '@/features/booking/CancelHoldButton'
 import { keys, useBookings } from '@/lib/queries'
 import { toast } from '@/lib/toast'
 import { HoldTimer } from '@/features/booking/HoldTimer'
@@ -130,20 +131,21 @@ function OrderCard({ booking }: { booking: Booking }) {
             </li>
           ))}
         </ul>
-        <div className="mt-3 flex items-center justify-between gap-2 border-t border-slate-200 pt-3">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-200 pt-3">
           <div>
             <p className="font-bold">{formatMoney(booking.total_fare)}</p>
             <p className="font-mono text-xs text-slate-600">{booking.booking_ref}</p>
           </div>
           {booking.status === 'reserved' && (
-            <div className="flex items-center gap-3">
+            <div className="flex flex-wrap items-center justify-end gap-2">
               {hold?.state === 'active' && <HoldTimer expiresAt={hold.expiresAt} compact />}
+              <CancelHoldButton bookingRef={booking.booking_ref} />
               <Link
                 to={`/checkout/${booking.booking_ref}`}
                 aria-describedby={headingId}
                 className="tap inline-flex items-center rounded-xl bg-brand-700 px-4 font-semibold text-white hover:bg-brand-800"
               >
-                Pay or cancel
+                Pay
               </Link>
             </div>
           )}

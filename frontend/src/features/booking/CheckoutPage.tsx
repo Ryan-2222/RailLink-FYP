@@ -12,8 +12,9 @@ import { useOnline, usePageTitle } from '@/lib/hooks'
 import { keys, useBookings } from '@/lib/queries'
 import { toast } from '@/lib/toast'
 import { CheckIcon, ShieldIcon } from '@/components/icons'
-import { Alert, Button, Card, Dialog, LoadingList, PageHeader, SectionTitle } from '@/components/ui'
+import { Alert, Button, Card, LoadingList, PageHeader, SectionTitle } from '@/components/ui'
 import { saveToWallet } from '@/features/tickets/walletSync'
+import { CancelHoldButton } from './CancelHoldButton'
 import { HoldTimer } from './HoldTimer'
 import { JourneySummary, Steps } from './JourneySummary'
 import { checkoutMachine, initialCheckout } from './machines'
@@ -53,7 +54,6 @@ function Checkout({ booking }: { booking: Booking }) {
   const hold = useHold(booking.booking_ref)
   const [params] = useSearchParams()
   const sessionId = params.get('session_id')
-  const [confirmCancel, setConfirmCancel] = useState(false)
   const [mockReady, setMockReady] = useState(false)
   const payKind = useRef<'stripe' | 'mock'>('stripe')
   const returnStarted = useRef(false)
@@ -125,18 +125,6 @@ function Checkout({ booking }: { booking: Booking }) {
         holdStore.remove(booking.booking_ref)
         refreshAfter()
       },
-      cancelling: (ctx, send) => {
-        api
-          .cancel(ctx.ref)
-          .then(() => send({ type: 'CANCEL_OK' }))
-          .catch((error: unknown) => send({ type: 'CANCEL_FAILED', message: errorMessage(error) }))
-      },
-      cancelled: () => {
-        holdStore.remove(booking.booking_ref)
-        refreshAfter()
-        toast.success('Your hold was cancelled and the seats released.')
-        navigate('/orders', { replace: true })
-      },
     },
   )
 
@@ -153,7 +141,7 @@ function Checkout({ booking }: { booking: Booking }) {
   }, [hold?.state, booking.status, send])
 
   const { value, context } = state
-  const busy = value === 'paying' || value === 'cancelling'
+  const paying = value === 'paying'
 
   if (value === 'paid') return <Paid booking={booking} />
 
@@ -224,7 +212,7 @@ function Checkout({ booking }: { booking: Booking }) {
                 send({ type: 'PAY' })
               }}
             >
-              {value === 'paying'
+              {paying
                 ? sessionId
                   ? 'Confirming payment…'
                   : 'Opening Stripe…'
@@ -246,44 +234,17 @@ function Checkout({ booking }: { booking: Booking }) {
               </Button>
             )}
             {!online && <p className="mt-2 text-sm text-slate-700">Connect to the internet to pay.</p>}
-            <Button
+            <CancelHoldButton
               className="mt-2"
-              variant="danger"
               block
-              busy={value === 'cancelling'}
-              disabled={value === 'paying'}
-              onClick={() => setConfirmCancel(true)}
-            >
-              Cancel and release seats
-            </Button>
+              bookingRef={booking.booking_ref}
+              disabled={paying}
+              onBusyChange={setCancelling}
+              onDone={() => navigate('/orders', { replace: true })}
+            />
           </Card>
         )}
       </div>
-
-      <Dialog
-        open={confirmCancel}
-        title="Release these seats?"
-        onClose={() => setConfirmCancel(false)}
-        actions={
-          <>
-            <Button variant="secondary" onClick={() => setConfirmCancel(false)} autoFocus>
-              Keep my hold
-            </Button>
-            <Button
-              variant="danger"
-              disabled={busy}
-              onClick={() => {
-                setConfirmCancel(false)
-                send({ type: 'CANCEL' })
-              }}
-            >
-              Release seats
-            </Button>
-          </>
-        }
-      >
-        <p>Other passengers will be able to book them straight away. You have not been charged.</p>
-      </Dialog>
     </>
   )
 }

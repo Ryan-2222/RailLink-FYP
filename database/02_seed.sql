@@ -39,7 +39,8 @@ INSERT INTO stations (code, name) VALUES
 AS new
 ON DUPLICATE KEY UPDATE name = new.name;
 
--- Names are the compact pinyin shown in the app. Set them again if a row already exists.
+-- Names are what the website shows. Keep them in compact pinyin if this
+-- file is applied again on a database that still has the longer names.
 UPDATE stations SET name = 'XiJiuLong' WHERE code = 'HKW';
 UPDATE stations SET name = 'Futian' WHERE code = 'FTN';
 UPDATE stations SET name = 'ShenZhenbei' WHERE code = 'SZN';

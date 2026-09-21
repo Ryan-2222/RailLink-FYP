@@ -647,12 +647,49 @@ def cancel(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> BookingOut:
+    """Release the signed-in passenger's unpaid hold.
+
+    A second call, or a call after the hold has already expired, is a success:
+    the seats are already free, so nothing else has to change.
+    """
+    # Same first step as booking and payment, so an expired hold is cancelled
+    # before we decide there is nothing left to release.
+    expire_reserved(db)
+    return _cancel_unpaid(booking_ref, db, user)
+
+
+def _cancel_unpaid(booking_ref: str, db: Session, user: User) -> BookingOut:
+    schedule_ids = sorted(
+        {
+            row[0]
+            for row in db.query(Ticket.schedule_id)
+            .filter(Ticket.booking_ref == booking_ref, Ticket.user_id == user.id)
+            .all()
+        }
+    )
+    if not schedule_ids:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Booking not found")
+
+    # Lock the run first, then its tickets. Creating a booking locks in that
+    # same order, so a passenger waiting on these seats blocks here and, once
+    # this commit lands, sees them as free instead of still held.
+    (
+        db.query(Schedule.id)
+        .filter(Schedule.id.in_(schedule_ids))
+        .order_by(Schedule.id)
+        .with_for_update()
+        .all()
+    )
     tickets = _owned_group(db, booking_ref, user)
     booking = _load_booking(db, booking_ref, user, lock=True)
     if any(ticket.status == "used" for ticket in tickets):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Used tickets cannot be refunded")
     if all(ticket.status == "cancelled" for ticket in tickets):
-        return _with_preview(db, tickets, booking)
+        # Already cancelled, including by the expiry pass above. Build the reply
+        # first, then drop the locks so another passenger is not kept waiting.
+        reply = _with_preview(db, tickets, booking)
+        db.rollback()
+        return reply
     schedule_ids = [ticket.schedule_id for ticket in tickets]
     if any(ticket.status == "paid" for ticket in tickets):
         result = _refund_paid(db, tickets, booking)

@@ -109,7 +109,7 @@ In Swagger: login → Authorize → `Bearer <access_token>`.
 4. `GET /schedules/{id}/seats`
 5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`. Optional `contact_email` and `contact_phone` are stored on the booking. A hold email goes out once (Mailpit in development).
 6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. `pay-mock` remains for tests only. The paid email is sent from confirm and from the webhook, once.
-7. `POST /bookings/{booking_ref}/cancel` releases a hold. A paid, unused booking before departure is refunded through Stripe test mode. The percent comes from `REFUND_TIERS`. The orders page shows that amount before confirm.
+7. `POST /bookings/{booking_ref}/cancel` releases an unpaid hold straight away. Calling it again after the hold has expired still succeeds. A paid, unused booking before departure is refunded through Stripe test mode. The percent comes from `REFUND_TIERS`. The orders page shows that amount before confirm.
 
 An admin uses `/admin/stations`, `/admin/trains`, `/admin/schedules`, `/admin/tickets`, and `/admin/audit`. A normal user receives 403. Check-in is `POST /admin/tickets/{ticket_id}/check-in`. `GET /admin/booking-events` lists the append-only log, filtered by `booking_ref` and `date`. A row is written in the same transaction when a booking is held, paid, cancelled, released by the hold sweeper, or checked in. The row is not updated afterwards. Repeating a request with the same Idempotency-Key does not write a second row.
 

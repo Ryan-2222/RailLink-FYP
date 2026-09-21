@@ -3,6 +3,7 @@ import { parseServerInstant } from '../holds'
 import { serverClock } from '../serverClock'
 import type {
   AdminTicket,
+  Analytics,
   Booking,
   BookingIn,
   Schedule,
@@ -94,6 +95,8 @@ export const api = {
     deleteSchedule: (id: number) => request<void>(`/admin/schedules/${id}`, { method: 'DELETE' }),
 
     tickets: () => request<AdminTicket[]>('/admin/tickets'),
+    analytics: (fromDate: string, toDate: string) =>
+      request<Analytics>(`/admin/analytics${qs({ from_date: fromDate, to_date: toDate })}`),
     scan: (code: string) =>
       request<{ result: 'admitted' | 'already_used'; ticket: AdminTicket }>('/admin/tickets/scan', {
         method: 'POST',

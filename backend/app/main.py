@@ -8,7 +8,7 @@ from sqlalchemy.exc import OperationalError
 from app.config import settings
 from app.db import Base, engine
 from app import models  # noqa: F401  — register tables with Base.metadata
-from app.routers import admin, auth, bookings, schedules
+from app.routers import admin, auth, bookings, schedules, stations
 
 
 def _wait_for_db() -> None:
@@ -45,6 +45,7 @@ app.add_middleware(
 )
 
 app.include_router(auth.router)
+app.include_router(stations.router)
 app.include_router(schedules.router)
 app.include_router(bookings.router)
 app.include_router(admin.router)

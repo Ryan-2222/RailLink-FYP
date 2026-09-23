@@ -1,6 +1,12 @@
--- Phase 1 schema. Matches backend/app/models.py
+-- Schema. Matches backend/app/models.py
 -- Docker: mounted into /docker-entrypoint-initdb.d (runs only on first empty volume).
 -- Manual: docker exec -i fyp-mysql mysql -urailway -prailway railway < database/01_schema.sql
+--
+-- A train run (schedules) calls at a list of stations (schedule_stops) in `seq`
+-- order. A ticket stores the boarding and alighting stop, so fares and seat
+-- availability are per segment: the same seat can be sold again on a part of
+-- the run nobody is riding. That rule lives in the application, not in a unique
+-- constraint, because it compares ranges rather than equal values.
 
 USE railway;
 
@@ -14,7 +20,16 @@ CREATE TABLE IF NOT EXISTS users (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     UNIQUE KEY ix_users_email (email)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
+
+CREATE TABLE IF NOT EXISTS stations (
+    id INT NOT NULL AUTO_INCREMENT,
+    code VARCHAR(16) NOT NULL,
+    name VARCHAR(64) NOT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY ix_stations_code (code),
+    UNIQUE KEY ix_stations_name (name)
+);
 
 CREATE TABLE IF NOT EXISTS trains (
     id INT NOT NULL AUTO_INCREMENT,
@@ -22,47 +37,57 @@ CREATE TABLE IF NOT EXISTS trains (
     capacity INT NOT NULL,
     PRIMARY KEY (id),
     UNIQUE KEY ix_trains_code (code)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-
-CREATE TABLE IF NOT EXISTS routes (
-    id INT NOT NULL AUTO_INCREMENT,
-    origin VARCHAR(64) NOT NULL,
-    destination VARCHAR(64) NOT NULL,
-    PRIMARY KEY (id),
-    KEY ix_routes_origin (origin),
-    KEY ix_routes_destination (destination),
-    UNIQUE KEY uq_route_od (origin, destination)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+);
 
 CREATE TABLE IF NOT EXISTS schedules (
     id INT NOT NULL AUTO_INCREMENT,
     train_id INT NOT NULL,
-    route_id INT NOT NULL,
-    depart_at DATETIME NOT NULL,
-    arrive_at DATETIME NOT NULL,
-    price DECIMAL(10, 2) NOT NULL,
+    service_date DATE NOT NULL,
     PRIMARY KEY (id),
     KEY ix_schedules_train_id (train_id),
-    KEY ix_schedules_route_id (route_id),
-    KEY ix_schedules_depart_at (depart_at),
-    CONSTRAINT fk_schedules_train FOREIGN KEY (train_id) REFERENCES trains (id),
-    CONSTRAINT fk_schedules_route FOREIGN KEY (route_id) REFERENCES routes (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    KEY ix_schedules_service_date (service_date),
+    UNIQUE KEY uq_schedule_train_day (train_id, service_date),
+    CONSTRAINT fk_schedules_train FOREIGN KEY (train_id) REFERENCES trains (id)
+);
+
+CREATE TABLE IF NOT EXISTS schedule_stops (
+    id INT NOT NULL AUTO_INCREMENT,
+    schedule_id INT NOT NULL,
+    station_id INT NOT NULL,
+    seq INT NOT NULL,
+    arrive_at DATETIME NULL,
+    depart_at DATETIME NULL,
+    fare_from_origin DECIMAL(10, 2) NOT NULL DEFAULT 0.00,
+    PRIMARY KEY (id),
+    KEY ix_schedule_stops_schedule_id (schedule_id),
+    KEY ix_schedule_stops_station_id (station_id),
+    UNIQUE KEY uq_stop_schedule_seq (schedule_id, seq),
+    UNIQUE KEY uq_stop_schedule_station (schedule_id, station_id),
+    CONSTRAINT fk_stops_schedule FOREIGN KEY (schedule_id) REFERENCES schedules (id),
+    CONSTRAINT fk_stops_station FOREIGN KEY (station_id) REFERENCES stations (id)
+);
 
 CREATE TABLE IF NOT EXISTS tickets (
     id INT NOT NULL AUTO_INCREMENT,
     user_id INT NOT NULL,
     schedule_id INT NOT NULL,
+    board_stop_id INT NOT NULL,
+    alight_stop_id INT NOT NULL,
     seat_no VARCHAR(8) NOT NULL,
     passenger_name VARCHAR(128) NOT NULL,
+    fare DECIMAL(10, 2) NOT NULL,
     status VARCHAR(16) NOT NULL DEFAULT 'reserved',
     booking_ref VARCHAR(32) NOT NULL,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (id),
     KEY ix_tickets_user_id (user_id),
     KEY ix_tickets_schedule_id (schedule_id),
+    KEY ix_tickets_board_stop_id (board_stop_id),
+    KEY ix_tickets_alight_stop_id (alight_stop_id),
     KEY ix_tickets_status (status),
     KEY ix_tickets_booking_ref (booking_ref),
     CONSTRAINT fk_tickets_user FOREIGN KEY (user_id) REFERENCES users (id),
-    CONSTRAINT fk_tickets_schedule FOREIGN KEY (schedule_id) REFERENCES schedules (id)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+    CONSTRAINT fk_tickets_schedule FOREIGN KEY (schedule_id) REFERENCES schedules (id),
+    CONSTRAINT fk_tickets_board_stop FOREIGN KEY (board_stop_id) REFERENCES schedule_stops (id),
+    CONSTRAINT fk_tickets_alight_stop FOREIGN KEY (alight_stop_id) REFERENCES schedule_stops (id)
+);

@@ -427,3 +427,68 @@ class ChatOut(BaseModel):
 
 class ChatActionIn(BaseModel):
     action_id: str = Field(min_length=1, max_length=32)
+
+
+class AnalyticsSegment(BaseModel):
+    """One hop between consecutive stops, and how many seats were sold on it."""
+
+    origin_code: str
+    origin: str
+    destination_code: str
+    destination: str
+    seats_sold: int
+    load_factor: Decimal
+
+
+class AnalyticsRun(BaseModel):
+    schedule_id: int
+    train_code: str
+    service_date: date
+    origin_code: str
+    origin: str
+    destination_code: str
+    destination: str
+    capacity: int
+    # Sum of seats sold on each hop. A ticket that rides two hops counts twice.
+    seats_sold: int
+    # Busiest hop divided by the seats on the train.
+    load_factor: Decimal
+    fullest_segment: AnalyticsSegment
+    segments: list[AnalyticsSegment]
+
+
+class AnalyticsDay(BaseModel):
+    service_date: date
+    revenue: Decimal
+    seats_sold: int
+
+
+class AnalyticsStationPair(BaseModel):
+    origin_code: str
+    origin: str
+    destination_code: str
+    destination: str
+    tickets: int
+    revenue: Decimal
+
+
+class AnalyticsStatusCount(BaseModel):
+    status: str
+    count: int
+
+
+class AnalyticsSummary(BaseModel):
+    revenue: Decimal
+    seats_sold: int
+    run_count: int
+    load_factor: Decimal
+    tickets_by_status: list[AnalyticsStatusCount]
+
+
+class AnalyticsOut(BaseModel):
+    from_date: date
+    to_date: date
+    summary: AnalyticsSummary
+    revenue_by_day: list[AnalyticsDay]
+    revenue_by_station_pair: list[AnalyticsStationPair]
+    runs: list[AnalyticsRun]

@@ -9,6 +9,7 @@ import { usePageTitle } from '@/lib/hooks'
 import { toast } from '@/lib/toast'
 import { PlusIcon, TrashIcon } from '@/components/icons'
 import { Alert, Button, Card, cx, Dialog, Empty, Field, LoadingList, PageHeader, StatusChip } from '@/components/ui'
+import { AnalyticsPage } from './AnalyticsPage'
 import { GatePage } from './GatePage'
 
 const adminKeys = {
@@ -21,6 +22,7 @@ const adminKeys = {
 
 const sections = [
   { to: 'gate', label: 'Gate' },
+  { to: 'analytics', label: 'Analytics' },
   { to: 'stations', label: 'Stations' },
   { to: 'trains', label: 'Trains' },
   { to: 'runs', label: 'Runs' },
@@ -53,6 +55,7 @@ export default function AdminRoutes() {
       <Routes>
         <Route index element={<Navigate to="gate" replace />} />
         <Route path="gate" element={<GatePage />} />
+        <Route path="analytics" element={<AnalyticsPage />} />
         <Route path="stations" element={<StationsAdmin />} />
         <Route path="trains" element={<TrainsAdmin />} />
         <Route path="runs" element={<RunsAdmin />} />

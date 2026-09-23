@@ -24,8 +24,8 @@ test('an admin reads the chart for the dates they type', async ({ page }) => {
   await expect(summary).toContainText('10%')
   await expect(page.getByText('E2E1')).toBeVisible()
   await expect(page.getByText('1/10')).toBeVisible()
-  await expect(page.getByText('East Terminus')).toBeVisible()
-  await expect(page.getByText('Busiest')).toBeVisible()
+  await expect(page.getByText('1 ticket · HK$80')).toBeVisible()
+  await expect(page.getByText('· Busiest')).toBeVisible()
 
   await page.getByLabel('From').fill(EMPTY_DAY)
   await page.getByLabel('To').fill(EMPTY_DAY)

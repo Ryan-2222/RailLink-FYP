@@ -200,7 +200,7 @@ function SegmentRow({ segment, run }: { segment: AnalyticsSegment; run: Analytic
       <div className="mb-1 flex items-baseline justify-between gap-3 text-sm">
         <span>
           {segment.origin} → {segment.destination}
-          {busiest && <span className="ml-2 text-xs font-semibold text-brand-800">Busiest</span>}
+          {busiest && <span className="text-xs font-semibold text-brand-800"> · Busiest</span>}
         </span>
         <span className="shrink-0 tabular-nums">
           {segment.seats_sold}/{run.capacity}

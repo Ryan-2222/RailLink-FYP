@@ -5,6 +5,7 @@ import { api } from '@/lib/api/endpoints'
 import { errorMessage } from '@/lib/api/client'
 import type { BookingEvent, Schedule, ScheduleIn, Station, StopIn, Train } from '@/lib/api/types'
 import { formatDate, formatMoney, hhmm, todayIso } from '@/lib/format'
+import { stationLabel } from '@/lib/stations'
 import { usePageTitle } from '@/lib/hooks'
 import { toast } from '@/lib/toast'
 import { PlusIcon, TrashIcon } from '@/components/icons'
@@ -253,7 +254,7 @@ function StationsAdmin() {
         { key: 'name', label: 'Name' },
       ]}
       blank={{ code: '', name: '' }}
-      describe={(s) => `${s.name} (${s.code})`}
+      describe={(s) => `${stationLabel(s.name)} (${s.code})`}
     />
   )
 }
@@ -311,8 +312,8 @@ function RunsAdmin() {
                 to={`/admin/runs/${r.id}`}
                 className="block rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200 hover:ring-brand-600"
               >
-                <span className="font-semibold">{r.train_code}</span> · {hhmm(r.depart_at)} {r.origin} → {hhmm(r.arrive_at)}{' '}
-                {r.destination}
+                <span className="font-semibold">{r.train_code}</span> · {hhmm(r.depart_at)} {stationLabel(r.origin)} →{' '}
+                {hhmm(r.arrive_at)} {stationLabel(r.destination)}
                 <span className="block text-sm text-slate-600">
                   {formatDate(r.service_date)} · {r.stops.length} stops
                 </span>
@@ -489,7 +490,7 @@ function RunEditor({ stations, trains, existing }: { stations: Station[]; trains
                       <option value="">Choose a station</option>
                       {stations.map((st) => (
                         <option key={st.id} value={st.id}>
-                          {st.name} ({st.code})
+                          {stationLabel(st.name)} ({st.code})
                         </option>
                       ))}
                     </select>
@@ -618,7 +619,7 @@ function TicketsAdmin() {
                 <StatusChip status={t.status} />
               </div>
               <p className="text-sm">
-                {t.passenger_name} · seat {t.seat_no} · {t.origin} → {t.destination} · {formatMoney(t.fare)}
+                {t.passenger_name} · seat {t.seat_no} · {stationLabel(t.origin)} → {stationLabel(t.destination)} · {formatMoney(t.fare)}
               </p>
               <p className="text-xs text-slate-600">
                 {t.user_email} · {new Date(t.created_at.replace(' ', 'T')).toLocaleString()}

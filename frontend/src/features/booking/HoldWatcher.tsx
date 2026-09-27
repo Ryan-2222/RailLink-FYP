@@ -3,8 +3,10 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
 import { api } from '@/lib/api/endpoints'
 import { useSession } from '@/lib/auth'
-import { holdStore, useHolds, type Hold } from '@/lib/holds'
+import { bookingHoldExpiresAt, holdStore, useHolds, type Hold } from '@/lib/holds'
 import { useServerNow } from '@/lib/hooks'
+import { useBookings } from '@/lib/queries'
+import { stationLabel } from '@/lib/stations'
 import { Button, Dialog } from '@/components/ui'
 import { HoldTimer } from './HoldTimer'
 
@@ -15,7 +17,47 @@ import { HoldTimer } from './HoldTimer'
  */
 export function HoldWatcher() {
   const session = useSession()
+  const bookings = useBookings()
   const holds = useHolds().filter((h) => h.userId === session?.userId)
+
+  // A booking opened on another device still has hold_expires_at. Track it
+  // here so the same zero-time cancel runs, using the server deadline.
+  // Wait for this visit's fetch so a saved offline copy cannot cancel a hold.
+  useEffect(() => {
+    const userId = session?.userId
+    if (userId === undefined || !bookings.isFetchedAfterMount || !bookings.data) return
+    for (const booking of bookings.data) {
+      const deadline = bookingHoldExpiresAt(booking)
+      const existing = holdStore.get(booking.booking_ref)
+      if (deadline === null) {
+        if (existing && booking.status !== 'reserved') holdStore.remove(booking.booking_ref)
+        continue
+      }
+      if (!existing) {
+        const first = booking.tickets[0]
+        if (!first) continue
+        holdStore.add({
+          ref: booking.booking_ref,
+          userId,
+          expiresAt: deadline,
+          state: 'active',
+          journey: {
+            scheduleId: first.schedule_id,
+            trainCode: first.train_code,
+            serviceDate: first.service_date,
+            boardStationId: 0,
+            alightStationId: 0,
+            origin: first.origin,
+            destination: first.destination,
+            departAt: first.depart_at,
+            arriveAt: first.arrive_at,
+          },
+        })
+      } else if (existing.state === 'active' && existing.expiresAt !== deadline) {
+        holdStore.add({ ...existing, expiresAt: deadline })
+      }
+    }
+  }, [bookings.data, bookings.isFetchedAfterMount, session?.userId])
   const active = holds.filter((h) => h.state === 'active')
   const now = useServerNow(active.length > 0)
   const qc = useQueryClient()
@@ -32,7 +74,10 @@ export function HoldWatcher() {
 
   useEffect(() => {
     for (const hold of active) {
-      if (hold.expiresAt > now || released.current.has(hold.ref)) continue
+      const fresh = bookings.isFetchedAfterMount ? bookings.data : undefined
+      const booking = fresh?.find((item) => item.booking_ref === hold.ref)
+      const deadline = (booking && bookingHoldExpiresAt(booking)) ?? hold.expiresAt
+      if (deadline > now || released.current.has(hold.ref)) continue
       released.current.add(hold.ref)
       holdStore.markExpired(hold.ref)
       setExpired(hold)
@@ -48,7 +93,7 @@ export function HoldWatcher() {
           void qc.invalidateQueries({ queryKey: ['journeys'] })
         })
     }
-  }, [active, now, qc])
+  }, [active, now, qc, bookings.data, bookings.isFetchedAfterMount])
 
   const acknowledge = () => {
     if (expired) holdStore.remove(expired.ref)
@@ -81,7 +126,7 @@ export function HoldWatcher() {
         open={expired !== null}
         role="alertdialog"
         dismissible={false}
-        title="Your hold has ended"
+        title="Hold expired"
         onClose={acknowledge}
         actions={
           <Button onClick={acknowledge} autoFocus>
@@ -90,8 +135,8 @@ export function HoldWatcher() {
         }
       >
         <p>
-          The seats on {expired?.journey.trainCode} ({expired?.journey.origin} to {expired?.journey.destination}) were held
-          for you but not paid in time, so they have been released for other passengers. Nothing was charged.
+          The hold on {expired?.journey.trainCode} ({stationLabel(expired?.journey.origin)} to{' '}
+          {stationLabel(expired?.journey.destination)}) has expired. Those seats may be gone. Nothing was charged.
         </p>
       </Dialog>
     </>

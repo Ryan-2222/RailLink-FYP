@@ -1,5 +1,6 @@
 import { durationMinutes, formatDate, formatDuration, hhmm } from '@/lib/format'
 import type { Journey } from '@/lib/holds'
+import { stationLabel } from '@/lib/stations'
 import { ArrowRightIcon } from '@/components/icons'
 
 export { journeyFrom, segmentFare } from '../../../../shared/src/journey.ts'
@@ -17,15 +18,15 @@ export function JourneySummary({ journey }: { journey: Journey }) {
             <li key={`${leg.scheduleId}-${leg.origin}`}>
               {index === 1 && journey.waitMinutes != null && (
                 <p className="mb-2 text-sm text-amber-100">
-                  Change at {journey.interchange} · wait {journey.waitMinutes} min
+                  Change at {stationLabel(journey.interchange)} · wait {journey.waitMinutes} min
                 </p>
               )}
               <p className="text-sm text-brand-100">{leg.trainCode}</p>
               <p className="font-semibold">
-                {hhmm(leg.departAt)} {leg.origin}
+                {hhmm(leg.departAt)} {stationLabel(leg.origin)}
                 <span className="sr-only"> to </span>
                 <span aria-hidden="true"> → </span>
-                {hhmm(leg.arriveAt)} {leg.destination}
+                {hhmm(leg.arriveAt)} {stationLabel(leg.destination)}
               </p>
             </li>
           ))}
@@ -41,12 +42,12 @@ export function JourneySummary({ journey }: { journey: Journey }) {
       </p>
       <p className="mt-1 flex flex-wrap items-center gap-x-2 text-lg font-semibold">
         <span>
-          {hhmm(journey.departAt)} {journey.origin}
+          {hhmm(journey.departAt)} {stationLabel(journey.origin)}
         </span>
         <ArrowRightIcon className="size-5" />
         <span className="sr-only">to</span>
         <span>
-          {hhmm(journey.arriveAt)} {journey.destination}
+          {hhmm(journey.arriveAt)} {stationLabel(journey.destination)}
         </span>
       </p>
     </div>

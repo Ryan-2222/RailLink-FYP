@@ -15,6 +15,7 @@ import {
   todayIso,
 } from '@/lib/format'
 import { useOnline, usePageTitle } from '@/lib/hooks'
+import { stationLabel, stationPath } from '@/lib/stations'
 import { useFavourites, useSearch, useStations, useToggleFavourite } from '@/lib/queries'
 import { ArrowRightIcon, ChevronLeftIcon, StarIcon } from '@/components/icons'
 import { Alert, Button, cx, Empty, LoadingList, PageHeader } from '@/components/ui'
@@ -32,7 +33,7 @@ export function ResultsPage() {
   const results = useSearch(from, to, date, passengers)
   const offers = (results.data ?? []).filter((row): row is JourneyOffer => Array.isArray(row.legs) && row.legs.length > 0)
 
-  const name = (code: string) => stations.data?.find((s) => s.code === code)?.name ?? code
+  const name = (code: string) => stationLabel(stations.data?.find((s) => s.code === code)?.name ?? code)
   usePageTitle(`${name(from)} to ${name(to)}, ${formatDate(date)}`)
 
   const setDate = (next: string) => {
@@ -186,7 +187,7 @@ function JourneyCard({ offer, from, to, highlighted }: { offer: JourneyOffer; fr
         <div className="mt-1 grid grid-cols-[1fr_auto_1fr] items-center gap-2" aria-hidden="true">
           <div>
             <p className="text-2xl font-bold tabular-nums">{hhmm(offer.depart_at)}</p>
-            <p className="truncate text-sm text-slate-700">{offer.origin}</p>
+            <p className="truncate text-sm text-slate-700">{stationLabel(offer.origin)}</p>
           </div>
           <div className="flex flex-col items-center text-xs text-slate-600">
             <span>{formatDuration(minutes)}</span>
@@ -195,7 +196,7 @@ function JourneyCard({ offer, from, to, highlighted }: { offer: JourneyOffer; fr
           </div>
           <div className="text-right">
             <p className="text-2xl font-bold tabular-nums">{hhmm(offer.arrive_at)}</p>
-            <p className="truncate text-sm text-slate-700">{offer.destination}</p>
+            <p className="truncate text-sm text-slate-700">{stationLabel(offer.destination)}</p>
           </div>
         </div>
 
@@ -203,11 +204,11 @@ function JourneyCard({ offer, from, to, highlighted }: { offer: JourneyOffer; fr
           <ol className="mt-3 space-y-1 text-sm text-slate-700">
             {offer.legs.map((leg, index) => (
               <li key={`${leg.schedule_id}-${leg.board_station_id}`}>
-                <span className="font-semibold">{leg.train_code}</span> {hhmm(leg.depart_at)} {leg.origin} → {hhmm(leg.arrive_at)}{' '}
-                {leg.destination}
+                <span className="font-semibold">{leg.train_code}</span> {hhmm(leg.depart_at)} {stationLabel(leg.origin)} → {hhmm(leg.arrive_at)}{' '}
+                {stationLabel(leg.destination)}
                 {index === 0 && (
                   <span className="mt-1 block font-medium text-amber-950">
-                    Change at {offer.interchange} · wait {offer.wait_minutes} min
+                    Change at {stationLabel(offer.interchange)} · wait {offer.wait_minutes} min
                   </span>
                 )}
               </li>
@@ -216,7 +217,7 @@ function JourneyCard({ offer, from, to, highlighted }: { offer: JourneyOffer; fr
         ) : (
           <details className="mt-2 text-sm text-slate-600">
             <summary className="cursor-pointer py-1 font-medium text-slate-700">Stops on this train</summary>
-            <p className="mt-1">{first.path.split(' - ').join(' → ')}</p>
+            <p className="mt-1">{stationPath(first.path)}</p>
           </details>
         )}
 

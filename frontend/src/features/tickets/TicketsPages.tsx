@@ -4,6 +4,7 @@ import { useEffect } from 'react'
 import { Link, useParams } from 'react-router'
 import { authStore } from '@/lib/auth'
 import { durationMinutes, formatDuration, formatLongDate, formatDate, formatMoney, hhmm, todayIso } from '@/lib/format'
+import { stationLabel } from '@/lib/stations'
 import { useOnline, usePageTitle } from '@/lib/hooks'
 import { useWallet } from '@/lib/queries'
 import { wallet, type WalletTicket } from '@/lib/wallet'
@@ -92,12 +93,12 @@ function TicketGroup({ title, tickets, muted = false }: { title: string; tickets
               </div>
               <div className="mt-1 flex items-center gap-2 text-lg font-semibold">
                 <span>
-                  {hhmm(t.departAt)} {t.origin}
+                  {hhmm(t.departAt)} {stationLabel(t.origin)}
                 </span>
                 <ArrowRightIcon className="size-5 text-slate-500" />
                 <span className="sr-only">to</span>
                 <span>
-                  {hhmm(t.arriveAt)} {t.destination}
+                  {hhmm(t.arriveAt)} {stationLabel(t.destination)}
                 </span>
               </div>
               <p className="mt-1 text-sm text-slate-700">{t.passengerName}</p>
@@ -177,7 +178,7 @@ export function TicketDetailPage() {
           <h2 id="ticket-route" className="mt-2 grid grid-cols-[1fr_auto_1fr] items-end gap-2">
             <span>
               <span className="block text-3xl font-bold tabular-nums">{hhmm(t.departAt)}</span>
-              <span className="block text-sm">{t.origin}</span>
+              <span className="block text-sm">{stationLabel(t.origin)}</span>
             </span>
             <span className="pb-1 text-xs text-brand-100">
               <span className="sr-only">to, </span>
@@ -185,7 +186,7 @@ export function TicketDetailPage() {
             </span>
             <span className="text-right">
               <span className="block text-3xl font-bold tabular-nums">{hhmm(t.arriveAt)}</span>
-              <span className="block text-sm">{t.destination}</span>
+              <span className="block text-sm">{stationLabel(t.destination)}</span>
             </span>
           </h2>
         </div>

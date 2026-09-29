@@ -3,6 +3,7 @@ import { api } from '@/lib/api/endpoints'
 import { errorMessage } from '@/lib/api/client'
 import type { AdminTicket } from '@/lib/api/types'
 import { formatDate, hhmm } from '@/lib/format'
+import { stationLabel } from '@/lib/stations'
 import { usePageTitle } from '@/lib/hooks'
 import { Alert, Button, Card, PageHeader, StatusChip } from '@/components/ui'
 
@@ -173,7 +174,7 @@ export function GatePage() {
               {ticket.train_code} · {formatDate(ticket.service_date)} · {hhmm(ticket.depart_at)}
             </p>
             <p className="text-sm text-slate-800">
-              Seat {ticket.seat_no} · {ticket.origin} → {ticket.destination}
+              Seat {ticket.seat_no} · {stationLabel(ticket.origin)} → {stationLabel(ticket.destination)}
             </p>
             <p className="mt-1 font-mono text-sm text-slate-700">{ticket.booking_ref}</p>
             {outcome.result === 'already_used' && (

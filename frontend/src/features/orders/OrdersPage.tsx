@@ -6,7 +6,8 @@ import type { Booking } from '@/lib/api/types'
 import { errorMessage } from '@/lib/api/client'
 import { useSession } from '@/lib/auth'
 import { formatDate, formatMoney, hhmm } from '@/lib/format'
-import { journeyFromTickets, useHold } from '@/lib/holds'
+import { bookingHoldExpiresAt, journeyFromTickets, useHold } from '@/lib/holds'
+import { stationLabel } from '@/lib/stations'
 import { useOnline, usePageTitle } from '@/lib/hooks'
 import { CancelHoldButton } from '@/features/booking/CancelHoldButton'
 import { keys, useBookings } from '@/lib/queries'
@@ -81,6 +82,8 @@ function OrderCard({ booking }: { booking: Booking }) {
   const first = booking.tickets[0]
   const trip = journeyFromTickets(booking.tickets)
   const hold = useHold(booking.booking_ref)
+  const expiresAt =
+    bookingHoldExpiresAt(booking) ?? (booking.status === 'reserved' && hold?.state === 'active' ? hold.expiresAt : null)
   const headingId = `order-${booking.booking_ref}`
   const [confirmRefund, setConfirmRefund] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -114,7 +117,7 @@ function OrderCard({ booking }: { booking: Booking }) {
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 id={headingId} className="font-semibold">
-              {trip.origin} → {trip.destination}
+              {stationLabel(trip.origin)} → {stationLabel(trip.destination)}
             </h3>
             <p className="text-sm text-slate-600">
               {trip.trainCode} · {formatDate(first.service_date)} · {hhmm(trip.departAt)}
@@ -138,7 +141,7 @@ function OrderCard({ booking }: { booking: Booking }) {
           </div>
           {booking.status === 'reserved' && (
             <div className="flex flex-wrap items-center justify-end gap-2">
-              {hold?.state === 'active' && <HoldTimer expiresAt={hold.expiresAt} compact />}
+              {expiresAt !== null && <HoldTimer expiresAt={expiresAt} compact />}
               <CancelHoldButton bookingRef={booking.booking_ref} />
               <Link
                 to={`/checkout/${booking.booking_ref}`}

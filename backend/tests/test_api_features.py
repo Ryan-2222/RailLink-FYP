@@ -19,8 +19,19 @@ def test_booking_reports_when_the_hold_ends(run):
 
     assert booking["hold_expires_at"] is not None
     assert booking["hold_expires_at"].endswith("+00:00") or booking["hold_expires_at"].endswith("Z")
+    listed = next(
+        row for row in run.client.get("/bookings", headers=run.headers).json() if row["booking_ref"] == booking["booking_ref"]
+    )
+    assert listed["status"] == "reserved"
+    assert listed["hold_expires_at"] == booking["hold_expires_at"]
+
     paid = run.client.post(f"/bookings/{booking['booking_ref']}/pay-mock", headers=run.headers).json()
     assert paid["hold_expires_at"] is None
+    listed_paid = next(
+        row for row in run.client.get("/bookings", headers=run.headers).json() if row["booking_ref"] == booking["booking_ref"]
+    )
+    assert listed_paid["status"] == "paid"
+    assert listed_paid["hold_expires_at"] is None
 
 
 def test_admin_ticket_list_has_complete_ticket_details(run):

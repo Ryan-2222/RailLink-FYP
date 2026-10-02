@@ -7,8 +7,9 @@ import type { Booking } from '@/lib/api/types'
 import { useSession } from '@/lib/auth'
 import { formatMoney } from '@/lib/format'
 import { useMachine } from '@/lib/fsm'
-import { holdStore, journeyFromTickets, useHold } from '@/lib/holds'
-import { useOnline, usePageTitle } from '@/lib/hooks'
+import { bookingHoldExpiresAt, holdStore, journeyFromTickets, useHold } from '@/lib/holds'
+import { useOnline, usePageTitle, useServerNow } from '@/lib/hooks'
+import { serverClock } from '@/lib/serverClock'
 import { stationLabel } from '@/lib/stations'
 import { keys, useBookings } from '@/lib/queries'
 import { toast } from '@/lib/toast'
@@ -56,6 +57,7 @@ function Checkout({ booking }: { booking: Booking }) {
   const [params] = useSearchParams()
   const sessionId = params.get('session_id')
   const [mockReady, setMockReady] = useState(false)
+  const [cancelling, setCancelling] = useState(false)
   const payKind = useRef<'stripe' | 'mock'>('stripe')
   const returnStarted = useRef(false)
   const alreadyPaid = booking.status === 'paid'
@@ -215,7 +217,7 @@ function Checkout({ booking }: { booking: Booking }) {
               className="mt-4"
               block
               busy={value === 'paying' && !mockReady}
-              disabled={!online || value === 'cancelling'}
+              disabled={!online || cancelling}
               onClick={() => {
                 payKind.current = 'stripe'
                 send({ type: 'PAY' })
@@ -233,7 +235,7 @@ function Checkout({ booking }: { booking: Booking }) {
                 block
                 variant="secondary"
                 busy={value === 'paying'}
-                disabled={!online || value === 'cancelling'}
+                disabled={!online || cancelling}
                 onClick={() => {
                   payKind.current = 'mock'
                   send({ type: 'PAY' })

@@ -41,6 +41,9 @@ export function HomePage() {
 
   const setStations = (next: { origin: string; destination: string }) => {
     setError(null)
+    // Clearing a combobox is not a station. An empty code is rejected by
+    // PUT /me/preferences and the optimistic save would roll back with a toast.
+    if (!next.origin.trim() || !next.destination.trim()) return
     savePrefs.mutate(next)
   }
 
@@ -123,6 +126,24 @@ export function HomePage() {
   )
 }
 
+function shownName(station: Station | undefined): string {
+  return station ? stationLabel(station.name) : ''
+}
+
+function stationAliases(station: Station): string[] {
+  return [station.name, station.code, stationLabel(station.name), stationLabel(station.code)]
+}
+
+function stationMatches(station: Station, query: string): boolean {
+  return stationAliases(station).some((part) => part.toLowerCase().includes(query))
+}
+
+function stationExact(station: Station, typed: string): boolean {
+  const needle = typed.trim().toLowerCase()
+  if (!needle) return false
+  return stationAliases(station).some((part) => part.toLowerCase() === needle)
+}
+
 function StationSelect({
   label,
   value,
@@ -137,24 +158,22 @@ function StationSelect({
   const id = useId()
   const listId = useId()
   const selected = stations.find((s) => s.code === value)
-  const [text, setText] = useState(selected?.name ?? '')
+  const [text, setText] = useState(() => shownName(selected))
   const [open, setOpen] = useState(false)
   const [active, setActive] = useState(0)
   const focused = useRef(false)
 
   useEffect(() => {
     if (focused.current) return
-    setText(selected?.name ?? '')
-  }, [selected?.name])
+    setText(shownName(selected))
+  }, [selected])
 
   const query = text.trim().toLowerCase()
-  const matches = stations.filter(
-    (s) => !query || s.name.toLowerCase().includes(query) || s.code.toLowerCase().includes(query),
-  )
+  const matches = stations.filter((station) => !query || stationMatches(station, query))
 
   const choose = (station: Station) => {
     onChange(station.code)
-    setText(station.name)
+    setText(shownName(station))
     setOpen(false)
   }
 
@@ -192,17 +211,15 @@ function StationSelect({
         }}
         onBlur={() => {
           focused.current = false
-          const typed = text.trim().toLowerCase()
-          const exact = stations.find((s) => s.name.toLowerCase() === typed || s.code.toLowerCase() === typed)
-          if (exact) choose(exact)
+          const exact = stations.find((station) => stationExact(station, text))
+          if (exact && exact.code !== value) choose(exact)
+          else setText(shownName(exact ?? selected))
           setOpen(false)
         }}
         onChange={(event) => {
-          const next = event.target.value
-          setText(next)
+          setText(event.target.value)
           setOpen(true)
           setActive(0)
-          if (!selected || next !== selected.name) onChange('')
         }}
         onKeyDown={onKeyDown}
         className="tap block w-full rounded-xl border border-slate-500 bg-white py-3 pr-16 pl-3 text-lg font-semibold text-slate-900"
@@ -225,7 +242,7 @@ function StationSelect({
                     index === active && 'bg-brand-50',
                   )}
                 >
-                  {station.name} ({station.code})
+                  {shownName(station)} ({station.code})
                 </button>
               </li>
             ))

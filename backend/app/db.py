@@ -8,7 +8,9 @@ from app.config import settings
 _is_sqlite = settings.database_url.startswith("sqlite")
 # Under MySQL's default REPEATABLE READ, a booking that waited for the
 # schedule lock would recheck seats against a snapshot taken before the
-# other booking committed, and sell the seat twice.
+# other booking committed, and sell the seat twice. The seat recheck is
+# SELECT ... FOR UPDATE, which reads the committed row anyway. READ COMMITTED
+# keeps the other reads in that transaction on a fresh snapshot.
 _mysql_only = {} if _is_sqlite else {
     "isolation_level": "READ COMMITTED",
     "pool_size": settings.db_pool_size,

@@ -90,9 +90,11 @@ it compares ranges instead of equal values.
 ## Simultaneous bookings and unpaid holds
 
 A booking locks its `schedules` row with `SELECT ... FOR UPDATE`, rechecks the
-overlap, and inserts in one transaction. A second booking on the same run waits
-for the first to commit. The connection uses READ COMMITTED so that recheck sees
-the ticket the first booking just wrote.
+overlap with `SELECT ... FOR UPDATE` on the ticket rows, and inserts in one
+transaction. Another booking on the same run waits for the first to commit.
+The locking recheck reads the ticket the first booking just wrote, including
+when the connection is still on REPEATABLE READ. The pool uses READ COMMITTED
+so the other statements in that transaction also see committed rows.
 
 A `reserved` ticket older than `HOLD_MINUTES` (10 by default), measured with
 MySQL's own clock, is set to `cancelled`, which frees only its segment. The API

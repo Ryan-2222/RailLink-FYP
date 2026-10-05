@@ -420,6 +420,11 @@ def _lock_schedules(db: Session, legs: list[_Leg]) -> None:
 
 
 def _reject_if_taken(db: Session, leg: _Leg, mention_train: bool) -> None:
+    # Lock the overlapping tickets. A plain SELECT keeps the snapshot from the
+    # first read in this transaction. Under REPEATABLE READ that snapshot is
+    # from before this request waited on the schedule lock, so a second and a
+    # third hold both insert. FOR UPDATE reads the ticket the winner committed.
+    # Id order matches the hold sweeper, which locks tickets the same way.
     taken = {
         row[0]
         for row in db.query(Ticket.seat_no)
@@ -429,6 +434,8 @@ def _reject_if_taken(db: Session, leg: _Leg, mention_train: bool) -> None:
             Ticket.seat_no.in_(leg.seats),
             overlaps_segment(leg.board.seq, leg.alight.seq),
         )
+        .order_by(Ticket.id)
+        .with_for_update()
         .all()
     }
     if not taken:
@@ -450,8 +457,9 @@ def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
         _check_connection(legs[0], legs[1])
 
     # The overlap check must run after these locks, or two requests can both
-    # see a seat free. Nothing is inserted until every leg is free, so a
-    # transfer never keeps a seat on only one of the trains.
+    # see a seat free. The check locks the ticket rows, so it sees a hold that
+    # committed while this request waited. Nothing is inserted until every leg
+    # is free, so a transfer never keeps a seat on only one of the trains.
     _lock_schedules(db, legs)
     for leg in legs:
         _reject_if_taken(db, leg, mention_train=len(legs) > 1)

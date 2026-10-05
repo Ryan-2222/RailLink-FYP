@@ -187,7 +187,7 @@ More detail: [backend/README.md](backend/README.md) and [frontend/README.md](fro
 
 Fares are `fare_from_origin` on each stop, so a segment fare is one subtraction. The same seat can be sold again on a part of the run nobody is riding. Overlapping journeys get 409.
 
-Booking locks the run's `schedules` row (`SELECT ... FOR UPDATE`), rechecks the overlap, and inserts in one transaction. Two people asking for the same seat on overlapping journeys at the same moment get one 201 and one 409. Connections use READ COMMITTED. Under MySQL's default REPEATABLE READ the waiting request would recheck against an old snapshot and sell the seat twice.
+Booking locks the run's `schedules` row (`SELECT ... FOR UPDATE`), rechecks the overlap with `SELECT ... FOR UPDATE` on the ticket rows, and inserts in one transaction. Two or three people asking for the same seat on overlapping journeys at the same moment get one 201 and the rest 409. Connections use READ COMMITTED. The locking recheck also sees the winning ticket when a connection is still on MySQL's default REPEATABLE READ, whose snapshot would otherwise hide a hold committed while this request waited.
 
 An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelled by a background pass every 30 seconds, and again before inventory or booking requests. Paid and checked-in (`used`) tickets keep the seat.
 

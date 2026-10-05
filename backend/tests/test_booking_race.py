@@ -1,14 +1,16 @@
 import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.config import settings
-from app.db import SessionLocal
+from app.db import SessionLocal, engine
 from app.models import Ticket
+from app.routers import bookings as bookings_mod
 
 
 def _body(run, board: str, alight: str, seat: str) -> dict:
@@ -21,15 +23,51 @@ def _body(run, board: str, alight: str, seat: str) -> dict:
     }
 
 
-def _book_at_once(run, bodies: list[dict]) -> list[int]:
+def _book_at_once(run, bodies: list[dict], keyed: bool = False) -> list[int]:
     barrier = threading.Barrier(len(bodies))
 
     def book(body: dict) -> int:
         barrier.wait()
-        return run.client.post("/bookings", json=body, headers=run.headers).status_code
+        headers = dict(run.headers)
+        if keyed:
+            headers["Idempotency-Key"] = str(uuid.uuid4())
+        return run.client.post("/bookings", json=body, headers=headers).status_code
 
     with ThreadPoolExecutor(max_workers=len(bodies)) as pool:
         return list(pool.map(book, bodies))
+
+
+@contextmanager
+def _repeatable_read_race(parties: int):
+    """Run booking requests on REPEATABLE READ, and hold them until every
+    request has read the train.
+
+    That is the window where a non-locking seat check still sees the seat as
+    free after another request has committed. The pool is dropped afterwards
+    so later tests are not left on that isolation level.
+    """
+    barrier = threading.Barrier(parties)
+    original_lock = bookings_mod._lock_schedules
+    real_expire = bookings_mod.expire_reserved
+
+    def expire_and_widen(db, *, skip_locked: bool = False):
+        found = real_expire(db, skip_locked=skip_locked)
+        db.execute(text("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
+        db.commit()
+        return found
+
+    def lock_together(db, legs):
+        barrier.wait(timeout=5)
+        return original_lock(db, legs)
+
+    bookings_mod.expire_reserved = expire_and_widen
+    bookings_mod._lock_schedules = lock_together
+    try:
+        yield
+    finally:
+        bookings_mod.expire_reserved = real_expire
+        bookings_mod._lock_schedules = original_lock
+        engine.dispose()
 
 
 def _active_tickets(run, seat: str) -> int:
@@ -84,6 +122,24 @@ def test_overlapping_requests_for_one_seat_have_one_winner(run):
 
     assert sorted(codes) == [201] + [409] * 7, codes
     assert _active_tickets(run, "01A") == 1
+
+
+def test_three_concurrent_holds_of_one_seat_have_one_winner(run):
+    # Idempotency-Key is what the website sends. The three requests all read
+    # the train before any of them takes the schedule lock, on REPEATABLE READ.
+    with _repeatable_read_race(3):
+        codes = _book_at_once(run, [_body(run, "A", "C", "01A") for _ in range(3)], keyed=True)
+
+    assert sorted(codes) == [201, 409, 409], codes
+    assert _active_tickets(run, "01A") == 1
+
+
+def test_non_overlapping_holds_both_win_when_the_snapshot_is_old(run):
+    with _repeatable_read_race(2):
+        codes = _book_at_once(run, [_body(run, "A", "B", "01A"), _body(run, "B", "C", "01A")], keyed=True)
+
+    assert sorted(codes) == [201, 201], codes
+    assert _active_tickets(run, "01A") == 2
 
 
 def test_non_overlapping_requests_for_one_seat_both_win(run):

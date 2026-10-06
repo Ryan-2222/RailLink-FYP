@@ -52,6 +52,31 @@ def test_chat_requires_a_signed_in_user(run):
     assert response.status_code == 401
 
 
+def test_a_rules_mode_trip_question_lists_the_train(run):
+    # Same shape as "What trains go from Futian to Humen tomorrow?".
+    # The fixture run is not tomorrow, so the date is the service date.
+    asked = _post(
+        run,
+        [
+            {
+                "role": "user",
+                "content": (
+                    f"What trains go from {run.station_name['A']} to {run.station_name['C']} "
+                    f"on {_when(run)}?"
+                ),
+            }
+        ],
+    )
+    assert asked.status_code == 200, asked.text
+    body = asked.json()
+    assert body["booking_ref"] is None
+    assert body["card"] is None
+    schedule = run.client.get(f"/schedules/{run.schedule_id}", headers=run.headers)
+    assert schedule.status_code == 200, schedule.text
+    assert schedule.json()["train_code"] in body["reply"]
+    assert "I found these trains" in body["reply"]
+
+
 def test_a_hold_waits_for_yes_and_then_reuses_the_key(run):
     _save(run)
     asked = _post(run, [{"role": "user", "content": _book_message(run)}])
@@ -133,8 +158,9 @@ def test_payment_opens_stripe_and_reuses_its_key(run, monkeypatch):
     _save(run)
     keys: list[str | None] = []
 
-    def fake_checkout(tickets, user, key):
+    def fake_checkout(tickets, user, key, return_base=None):
         keys.append(key)
+        assert return_base is None
         assert user.id == run.user_id
         assert tickets[0].status == "reserved"
         return "https://checkout.stripe.com/c/pay/cs_test_chat"

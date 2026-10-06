@@ -70,25 +70,14 @@ def _matching_runs(db: Session, origin_text: str, destination_text: str, day: da
     )
 
 
-@router.get("/search", response_model=list[SegmentOut])
-def search(
-    origin: str = Query(min_length=1),
-    destination: str = Query(min_length=1),
-    date: date_type = Query(),
-    passengers: int | None = Query(default=None, ge=1, le=MAX_PARTY),
-    db: Session = Depends(get_db),
-):
-    expire_reserved(db)
-    origin_text = origin.strip()
-    destination_text = destination.strip()
-    day = date.isoformat()
-    # Party size changes which runs are shown, so it is part of the cache key.
-    cache_origin = origin_text if passengers is None else f"{origin_text}\n{passengers}"
-    state, cached = search_cache.read(cache_origin, destination_text, day)
-    if state == "hit":
-        return JSONResponse(cached, headers={"X-Search-Cache": "hit"})
-
-    rows = _matching_runs(db, origin_text, destination_text, date)
+def _listed_segments(
+    db: Session,
+    origin_text: str,
+    destination_text: str,
+    day: date_type,
+    passengers: int | None,
+) -> tuple[list[SegmentOut], dict[int, int] | None]:
+    rows = _matching_runs(db, origin_text, destination_text, day)
     # Read the seat versions before counting, then refuse to cache the page
     # if a booking changes one of them while we count.
     versions = search_cache.read_versions([schedule.id for schedule, _, _ in rows])
@@ -116,7 +105,48 @@ def search(
                 remaining_seats=remaining,
             )
         )
-    payload = [segment.model_dump(mode="json") for segment in out]
+    return out, versions
+
+
+def segments_between(
+    db: Session,
+    origin: str,
+    destination: str,
+    day: date_type,
+    passengers: int | None = None,
+) -> list[SegmentOut]:
+    """Trains between two stations for a caller that already holds a session.
+
+    Chat uses this. The HTTP handler below is a FastAPI route: its fourth
+    parameter is the party size, and the session is injected with Depends.
+    Calling that route as search(origin, destination, date, db) binds the
+    session to passengers and then asks the Depends object for the clock.
+    """
+    expire_reserved(db)
+    segments, _versions = _listed_segments(db, origin.strip(), destination.strip(), day, passengers)
+    return segments
+
+
+@router.get("/search", response_model=list[SegmentOut])
+def search(
+    origin: str = Query(min_length=1),
+    destination: str = Query(min_length=1),
+    date: date_type = Query(),
+    passengers: int | None = Query(default=None, ge=1, le=MAX_PARTY),
+    db: Session = Depends(get_db),
+):
+    expire_reserved(db)
+    origin_text = origin.strip()
+    destination_text = destination.strip()
+    day = date.isoformat()
+    # Party size changes which runs are shown, so it is part of the cache key.
+    cache_origin = origin_text if passengers is None else f"{origin_text}\n{passengers}"
+    state, cached = search_cache.read(cache_origin, destination_text, day)
+    if state == "hit":
+        return JSONResponse(cached, headers={"X-Search-Cache": "hit"})
+
+    segments, versions = _listed_segments(db, origin_text, destination_text, date, passengers)
+    payload = [segment.model_dump(mode="json") for segment in segments]
     header = search_cache.store(cache_origin, destination_text, day, payload, versions)
     return JSONResponse(payload, headers={"X-Search-Cache": header})
 

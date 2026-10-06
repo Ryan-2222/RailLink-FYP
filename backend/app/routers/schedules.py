@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session, aliased, joinedload
 
 from app.db import get_db
 from app.deps import get_current_user
-from app.inventory import seats_sold_on_segment, taken_seats
+from app.inventory import expire_reserved, seats_sold_on_segment, taken_seats
 from app.models import (
     Schedule,
     ScheduleStop,
@@ -49,6 +49,7 @@ def search(
     A run counts as a match when the boarding stop comes earlier in the path
     than the alighting stop, so mid-route stations are bookable too.
     """
+    expire_reserved(db)
     board_stop = aliased(ScheduleStop)
     alight_stop = aliased(ScheduleStop)
     board_station = aliased(Station)
@@ -121,6 +122,7 @@ def seat_map(
     _: User = Depends(get_current_user),
 ) -> SeatMapOut:
     """Seat map for a journey, or for the whole run when no stations are given."""
+    expire_reserved(db)
     schedule = _load_schedule(db, schedule_id)
     board_seq = alight_seq = None
     if board_station_id is not None or alight_station_id is not None:

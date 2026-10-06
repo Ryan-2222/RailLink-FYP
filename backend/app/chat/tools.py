@@ -19,7 +19,7 @@ from app.inventory import expire_reserved
 from app.models import Station, User, segment_fare
 from app.routers.bookings import _create, _owned_group, checkout
 from app.routers.me import list_passengers
-from app.routers.schedules import _load_schedule, search, seat_map
+from app.routers.schedules import _load_schedule, seat_map, segments_between
 from app.schemas import BookingIn, ChatCardOut
 
 # What a passenger might type, mapped to the station code. The name we show
@@ -137,7 +137,7 @@ def search_trains(db: Session, args: SearchArgs) -> dict:
         return {"error": "Unknown station. Use one of the listed names.", "stations": _station_names(db)}
     if origin.id == destination.id:
         return {"error": "Origin and destination are the same station"}
-    rows = search(origin.name, destination.name, travel_on, db)
+    rows = segments_between(db, origin.name, destination.name, travel_on)
     trains = []
     for row in rows:
         trains.append(
@@ -334,7 +334,15 @@ def perform_hold(db: Session, user: User, action: PendingAction) -> dict:
 
 def perform_checkout(db: Session, user: User, action: PendingAction) -> str:
     """Open Stripe Checkout for the held booking. The key was chosen when the card was built."""
-    result = checkout(action.payload["booking_ref"], db, user, action.idempotency_key)
+    # return_base sits between the booking ref and the session. Passing the
+    # session in that slot makes expire_reserved run on the user row.
+    result = checkout(
+        action.payload["booking_ref"],
+        return_base=None,
+        db=db,
+        user=user,
+        idempotency_key=action.idempotency_key,
+    )
     return result.url
 
 

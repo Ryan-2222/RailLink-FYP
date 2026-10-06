@@ -207,9 +207,18 @@ def _open_for_booking(db: Session, user: User, admission_token: str | None) -> N
     require_admission(user.id, admission_token)
 
 
-def _remember_sale(response: Response, schedule_id: int, user_id: int) -> Response:
+def _schedule_ids(body: BookingIn) -> list[int]:
+    """Every train in the hold. A transfer stores them on the legs."""
+    if body.legs:
+        return [leg.schedule_id for leg in body.legs]
+    if body.schedule_id is None:
+        return []
+    return [body.schedule_id]
+
+
+def _remember_sale(response: Response, schedule_ids: list[int], user_id: int) -> Response:
     if response.status_code == 201:
-        invalidate_schedules([schedule_id])
+        invalidate_schedules(schedule_ids)
         release(user_id)
     return response
 
@@ -233,7 +242,7 @@ def create_booking(
         lambda: (status.HTTP_201_CREATED, _create(body, db, user).model_dump(mode="json")),
     )
     _send_hold_email(response)
-    return _remember_sale(response, body.schedule_id, user.id)
+    return _remember_sale(response, _schedule_ids(body), user.id)
 
 
 @router.post("/queue", response_model=QueueBookingOut)
@@ -270,7 +279,7 @@ def queue_booking(
             lambda: (status.HTTP_201_CREATED, _create(body, db, user).model_dump(mode="json")),
         )
         _send_hold_email(response)
-        _remember_sale(response, body.schedule_id, user.id)
+        _remember_sale(response, _schedule_ids(body), user.id)
         raw = response.body
         if not isinstance(raw, (bytes, str)):
             raw = bytes(raw)

@@ -99,10 +99,16 @@ def store(origin: str, destination: str, day: str, rows: list, versions: dict[in
 
 
 def invalidate_schedules(schedule_ids: list[int]) -> None:
-    """Drop cached searches that include these schedules."""
+    """Drop cached searches that include these schedules.
+
+    A missing id is skipped. A transfer has no single schedule_id, and turning
+    that None into int() used to raise after the booking had already committed.
+    """
     if not settings.search_cache_enabled or not schedule_ids:
         return
-    unique = sorted({int(sid) for sid in schedule_ids})
+    unique = sorted({int(sid) for sid in schedule_ids if sid is not None})
+    if not unique:
+        return
 
     def op(client: redis.Redis):
         pipe = client.pipeline()

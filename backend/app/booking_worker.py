@@ -27,7 +27,7 @@ from app.inventory import expire_reserved
 from app.models import User
 from app.notify import deliver_booking_email
 from app.redis_client import RedisDown, call
-from app.routers.bookings import _create
+from app.routers.bookings import _create, _schedule_ids
 from app.schemas import BookingIn
 from app.search_cache import invalidate_schedules
 from app.waiting_room import release
@@ -111,7 +111,7 @@ def apply_message(fields: dict) -> str:
             http_status="201",
             booking=json.dumps(parsed),
         )
-        invalidate_schedules([booking.schedule_id])
+        invalidate_schedules(_schedule_ids(booking))
         release(user_id)
         ref = parsed.get("booking_ref") if isinstance(parsed, dict) else None
         if isinstance(ref, str):

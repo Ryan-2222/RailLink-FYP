@@ -26,6 +26,12 @@ def _train(schedule_id: int, code: str, calls: list[Call]) -> Service:
     return Service(schedule_id, code, DAY, 4, code, tuple(calls))
 
 
+def test_clearing_the_search_cache_ignores_a_missing_schedule_id():
+    from app.search_cache import invalidate_schedules
+
+    invalidate_schedules([None])  # type: ignore[list-item]
+
+
 @pytest.mark.unit
 class TestPlanner:
     def test_a_direct_train_is_returned(self):
@@ -326,6 +332,12 @@ def test_a_transfer_is_one_order_with_two_tickets(run, link):
     assert len({ticket["booking_ref"] for ticket in body["tickets"]}) == 1
     assert Decimal(body["total_fare"]) == Decimal("80.00")
     assert body["hold_expires_at"]
+    assert body["booking_ref"]
+
+    # The checkout page loads the order from the passenger's booking list.
+    orders = run.client.get("/bookings", headers=run.headers)
+    assert orders.status_code == 200, orders.text
+    assert any(row["booking_ref"] == body["booking_ref"] for row in orders.json())
 
     paid = run.client.post(f"/bookings/{body['booking_ref']}/pay-mock", headers=run.headers)
     assert paid.status_code == 200, paid.text

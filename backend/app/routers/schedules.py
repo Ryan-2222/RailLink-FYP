@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session, aliased, joinedload
 from app.db import get_db
 from app.deps import get_current_user
 from app.inventory import expire_reserved, seats_sold_on_segment, taken_seats
+from app.journeys import visible_for_party
 from app import search_cache
 from app.models import (
     Schedule,
@@ -85,9 +86,10 @@ def _listed_segments(
     for schedule, board, alight in rows:
         sold = seats_sold_on_segment(db, schedule.id, board.seq, alight.seq)
         remaining = max(schedule.train.capacity - sold, 0)
-        # Hide a run that cannot seat the party on this segment. Omit the
-        # parameter and sold-out trains stay in the list, as before.
-        if passengers is not None and remaining < passengers:
+        # Hide a run that still has seats, but not enough for the party.
+        # A sold-out run stays in the list. Omit the parameter and every run
+        # stays, as before.
+        if passengers is not None and not visible_for_party([remaining], passengers):
             continue
         out.append(
             SegmentOut(

@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_db
 from app.inventory import expire_reserved, seats_sold_on_segment
-from app.journeys import Call, Service, plan_journeys
+from app.journeys import Call, Service, plan_journeys, visible_for_party
 from app.models import Schedule, ScheduleStop, Station
 from app.schemas import JourneyLegOut, JourneyOut
 from app.serializers import schedule_path
@@ -128,8 +128,10 @@ def search_journeys(
         )
     if passengers is None:
         return results
+    # A fully sold-out journey stays, so the website can show Sold out.
+    # A journey that still has seats, but fewer than the party, is left out.
     return [
         journey
         for journey in results
-        if all(leg.remaining_seats is not None and leg.remaining_seats >= passengers for leg in journey.legs)
+        if visible_for_party([leg.remaining_seats for leg in journey.legs], passengers)
     ]

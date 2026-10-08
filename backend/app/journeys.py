@@ -88,6 +88,25 @@ def wait_ok(arrive: datetime | None, depart: datetime | None) -> bool:
     return MIN_CONNECTION <= gap <= MAX_CONNECTION
 
 
+def visible_for_party(remainings: list[int | None], passengers: int) -> bool:
+    """Keep a sold-out itinerary. Drop one that still has too few seats.
+
+    Journey search and the schedules list both use this. A party size used to
+    hide a run with nothing left, so the results page never received the
+    journeys it already knows how to mark Sold out. A run that still has some
+    seats, but fewer than the party, is left out.
+    """
+    counts: list[int] = []
+    for remaining in remainings:
+        if remaining is None:
+            return False
+        counts.append(remaining)
+    if not counts:
+        return False
+    fewest = min(counts)
+    return fewest == 0 or fewest >= passengers
+
+
 def plan_journeys(
     services: list[Service],
     origin_id: int,

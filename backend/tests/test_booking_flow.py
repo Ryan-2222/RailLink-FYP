@@ -287,19 +287,27 @@ def test_search_hides_a_segment_without_enough_seats(run):
     schedule = run.client.get(f"/schedules/{run.schedule_id}", headers=run.headers).json()
     date = schedule["service_date"]
 
-    for seat in ("01A", "01B", "01C", "01D"):
+    for seat in ("01A", "01B", "01C"):
         taken = _book(run, seat, board="A", alight="B")
         assert taken["tickets"][0]["seat_no"] == seat
 
+    # One seat is left, which is not enough for two passengers.
+    short = _search(run, "A", "B", date, passengers=2)
+    assert short == []
+    one = _search(run, "A", "B", date, passengers=1)
+    assert one[0]["remaining_seats"] == 1
+
+    _book(run, "01D", board="A", alight="B")
+    # Nothing left, so the run stays and the website can say Sold out.
     full = _search(run, "A", "B", date, passengers=1)
-    assert full == []
+    assert full[0]["remaining_seats"] == 0
     omitted = _search(run, "A", "B", date, passengers=None)
     assert omitted[0]["remaining_seats"] == 0
 
     onward = _search(run, "B", "C", date, passengers=4)
     assert onward[0]["remaining_seats"] == 4
     overlapping = _search(run, "A", "C", date, passengers=1)
-    assert overlapping == []
+    assert overlapping[0]["remaining_seats"] == 0
 
     too_many = run.client.get(
         "/schedules/search",

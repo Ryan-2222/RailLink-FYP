@@ -11,7 +11,7 @@ import { useOnline } from '@/lib/online'
 import { num, one } from '@/lib/params'
 import { useSchedule, useSeatMap } from '@/lib/queries'
 import { queryClient, keys } from '@/lib/queryClient'
-import { conflictSeats, formatMoney, initialSelect, journeyFrom, MAX_PASSENGERS, passengerProblems, segmentFare, selectMachine } from '@/lib/rail'
+import { conflictSeats, formatMoney, initialSelect, journeyFrom, MAX_PASSENGERS, passengerProblems, segmentFare, segmentIsSoldOut, selectMachine, SOLD_OUT_SENTENCE } from '@/lib/rail'
 import { colors } from '@/lib/theme'
 
 export default function BookScreen() {
@@ -106,6 +106,7 @@ function Booking({
   const { value, context } = state
   const onSeats = value === 'seats' || value === 'holding'
   const seatMap = useSeatMap(journey.scheduleId, journey.boardStationId, journey.alightStationId, onSeats)
+  const soldOut = segmentIsSoldOut(seatMap.data?.seats)
   useEffect(() => {
     if (!seatMap.data) return
     send({ type: 'SEATS_TAKEN', taken: seatMap.data.seats.filter((seat) => seat.taken).map((seat) => seat.seat_no) })
@@ -173,6 +174,11 @@ function Booking({
           <Text style={styles.hint}>
             Business class is the front rows. Standard class is behind them. A grey seat with a cross is already sold on this part of the journey.
           </Text>
+          {soldOut ? (
+            <Text accessibilityLiveRegion="polite" style={styles.soldOut}>
+              {SOLD_OUT_SENTENCE}
+            </Text>
+          ) : null}
           <Card>
             {seatMap.isPending ? (
               <Loading label="Loading seat map" />
@@ -183,7 +189,7 @@ function Booking({
                 seats={seatMap.data.seats}
                 selected={context.seats}
                 conflicts={context.conflicts}
-                disabled={value === 'holding'}
+                disabled={value === 'holding' || soldOut}
                 label={`Seat map for ${journey.trainCode}. Choose ${context.passengers.length} seat${context.passengers.length > 1 ? 's' : ''}.`}
                 onToggle={(seatNo) => send({ type: 'TOGGLE_SEAT', seatNo })}
               />
@@ -209,7 +215,7 @@ function Booking({
                   : `Hold ${context.passengers.length > 1 ? `${context.passengers.length} seats` : 'seat'} for ${HOLD_MINUTES} min`
               }
               busy={value === 'holding'}
-              disabled={!online}
+              disabled={!online || soldOut}
               onPress={() => send({ type: 'SUBMIT' })}
             />
           </Card>
@@ -226,6 +232,7 @@ const styles = StyleSheet.create({
   journey: { fontSize: 16, fontWeight: '700', color: colors.brand800 },
   nameRow: { flexDirection: 'row', alignItems: 'flex-end', gap: 8 },
   hint: { color: colors.muted },
+  soldOut: { color: colors.danger, fontWeight: '700' },
   assignment: { color: colors.text, fontSize: 16 },
   notice: { color: colors.warning, fontWeight: '600' },
   total: { fontWeight: '700', color: colors.text },

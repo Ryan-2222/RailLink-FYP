@@ -16,6 +16,7 @@ import { JourneySummary, journeyFrom, segmentFare, Steps } from './JourneySummar
 import { initialSelect, MAX_PASSENGERS, passengerProblems, selectMachine } from './machines'
 import { SeatLegend, SeatMap } from './SeatMap'
 import { WaitingRoom } from './WaitingRoom'
+import { SOLD_OUT_SENTENCE, segmentIsSoldOut } from '../../../../shared/src/soldOut.ts'
 
 function conflictSeats(message: string): string[] {
   return [...message.matchAll(/'(\d+[A-Z])'/g)].map((m) => m[1])
@@ -310,6 +311,7 @@ function Booking({
     onSecond,
   )
   const seatMap = onSecond ? map2 : map1
+  const soldOut = segmentIsSoldOut(seatMap.data?.seats)
 
   // A background refresh found seats someone else just bought.
   useEffect(() => {
@@ -493,6 +495,14 @@ function Booking({
           )}
 
           <Card>
+            {soldOut && (
+              <p
+                role="status"
+                className="mb-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-800 ring-1 ring-inset ring-red-300"
+              >
+                {SOLD_OUT_SENTENCE}
+              </p>
+            )}
             <SeatLegend />
             <div className="mt-4">
               {seatMap.isPending ? (
@@ -509,8 +519,12 @@ function Booking({
                   seats={seatMap.data?.seats ?? []}
                   selected={chosenSeats}
                   conflicts={context.conflicts}
-                  disabled={holdingNow}
-                  label={`Seat map for ${active.trainCode}. Choose ${context.passengers.length} seat${context.passengers.length > 1 ? 's' : ''}.`}
+                  disabled={holdingNow || soldOut}
+                  label={
+                    soldOut
+                      ? `Seat map for ${active.trainCode}. ${SOLD_OUT_SENTENCE}`
+                      : `Seat map for ${active.trainCode}. Choose ${context.passengers.length} seat${context.passengers.length > 1 ? 's' : ''}.`
+                  }
                   onToggle={(seatNo) => send({ type: 'TOGGLE_SEAT', seatNo })}
                 />
               )}
@@ -546,7 +560,12 @@ function Booking({
               <Button variant="secondary" disabled={holdingNow} onClick={() => send({ type: 'BACK' })}>
                 Back
               </Button>
-              <Button className="flex-1" busy={holdingNow} disabled={!online} onClick={() => send({ type: 'SUBMIT' })}>
+              <Button
+                className="flex-1"
+                busy={holdingNow}
+                disabled={!online || soldOut}
+                onClick={() => send({ type: 'SUBMIT' })}
+              >
                 {holdingNow
                   ? queueMode
                     ? 'Queuing your booking…'

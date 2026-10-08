@@ -105,7 +105,7 @@ In Swagger: login → Authorize → `Bearer <access_token>`.
 1. `POST /auth/login` as the passenger.
 2. `GET /stations` and note the two station ids.
 3. `GET /schedules/search?origin=Futian&destination=Humen&date=YYYY-MM-DD&passengers=2`
-   — `passengers` is optional. When it is set, a run with fewer free seats on that segment is left out.
+   — `passengers` is optional. When it is set, a run that still has seats but fewer than the party is left out. A sold-out run stays in the list.
 4. `GET /schedules/{id}/seats`
 5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`. Optional `contact_email` and `contact_phone` are stored on the booking. A hold email goes out once (Mailpit in development).
 6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. `pay-mock` remains for tests only. The paid email is sent from confirm and from the webhook, once.

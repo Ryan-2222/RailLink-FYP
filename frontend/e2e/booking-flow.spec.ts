@@ -21,14 +21,33 @@ test('a party of two hides a train that has only one seat left', async ({ page, 
   await expect(page.getByRole('article').filter({ hasText: train.code })).toBeVisible()
   await expect(page.getByText('2 passengers')).toBeVisible()
 
-  await bookSeats(request, train, ['01A', '01B'])
+  await bookSeats(request, train, ['01A'])
   await search(page, day, '2')
-  await expect(page.getByText(/\d+ trains? found/)).toBeVisible()
+  await expect(page.getByText(/\d+ journeys? found/)).toBeVisible()
   await expect(page.getByRole('article').filter({ hasText: train.code })).toHaveCount(0)
 
   await search(page, day, '1')
-  await expect(page.getByText(/\d+ trains? found/)).toBeVisible()
-  await expect(page.getByRole('article').filter({ hasText: train.code })).toHaveCount(0)
+  await expect(page.getByText(/\d+ journeys? found/)).toBeVisible()
+  await expect(page.getByRole('article').filter({ hasText: train.code })).toBeVisible()
+})
+
+test('a sold-out journey stays listed and the seat map says so', async ({ page, request }) => {
+  const day = daysFromToday(6)
+  const train = await tinyTrain(request, day)
+  await bookSeats(request, train, ['01A', '01B'])
+  await signIn(page)
+
+  await search(page, day, '1')
+  const card = page.getByRole('article').filter({ hasText: train.code })
+  await expect(card).toBeVisible()
+  await expect(card).toContainText('Sold out')
+  await expect(card.getByRole('link', { name: 'Select' })).toHaveCount(0)
+
+  await page.goto(`/book/${train.scheduleId}?board=${train.boardId}&alight=${train.alightId}`)
+  await page.getByLabel('Passenger 1 full name').fill('Ryan Tester')
+  await page.getByRole('button', { name: 'Continue to seats' }).click()
+  await expect(page.getByRole('status').filter({ hasText: 'This part of the journey is sold out. Please choose another train.' })).toBeVisible()
+  await expect(page.getByRole('button', { name: /Hold seat/ })).toBeDisabled()
 })
 
 test('contact details are kept and the refund is shown before confirm', async ({ page, request }) => {

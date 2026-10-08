@@ -12,6 +12,7 @@ export {
 } from '../../../shared/src/format'
 export { conflictSeats, checkoutMachine, initialCheckout, initialSelect, MAX_PASSENGERS, passengerProblems, selectMachine } from '../../../shared/src/booking'
 export { journeyFrom, journeyOf, segmentFare } from '../../../shared/src/journey'
+export { SOLD_OUT_SENTENCE, segmentIsSoldOut } from '../../../shared/src/soldOut'
 export { parseServerInstant } from '../../../shared/src/holds'
 export { parseCheckoutReturn, returnBaseFrom } from '../../../shared/src/returnLink'
 export { toWalletTickets } from '../../../shared/src/wallet'

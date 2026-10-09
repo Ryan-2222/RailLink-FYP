@@ -3,14 +3,19 @@ import { expect, test } from '@playwright/test'
 /**
  * Books a one-change journey through the real pages.
  * Tomorrow is used so a morning train has not already left.
+ *
+ * Futian is the destination so the result is G6581 + G6532, changing at
+ * ShenZhenbei. That pair is on the core timetable. XiJiuLong → GuangZhouNan
+ * is only the G6531 direct unless the extra feeder trains are loaded, and
+ * that direct can be sold out.
  */
 test('book a transfer, pay, and open the ticket', async ({ page }) => {
   await page.goto('/')
 
   await page.getByRole('combobox', { name: 'From' }).fill('XiJiu')
   await page.getByRole('option', { name: /XiJiuLong/ }).click()
-  await page.getByRole('combobox', { name: 'To' }).fill('GuangZhou')
-  await page.getByRole('option', { name: /GuangZhouNan/ }).click()
+  await page.getByRole('combobox', { name: 'To' }).fill('Futian')
+  await page.getByRole('option', { name: /Futian/ }).click()
   // The radio itself is visually hidden. Click the day label the way a person would.
   await page.locator('label').filter({ hasText: /^Tomorrow/ }).click()
   await expect(page.getByRole('radio', { name: /Tomorrow/ })).toBeChecked()

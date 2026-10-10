@@ -12,7 +12,7 @@ from app.models import (
     ScheduleStop,
     Station,
     User,
-    seat_labels,
+    seat_plan,
     segment_fare,
 )
 from app.schemas import ScheduleOut, SeatMapOut, SeatOut, SegmentOut
@@ -42,13 +42,7 @@ def search(
     destination: str = Query(min_length=1),
     date: date_type = Query(),
     db: Session = Depends(get_db),
-    _: User = Depends(get_current_user),
 ) -> list[SegmentOut]:
-    """Find runs that call at `origin` before `destination` on that date.
-
-    A run counts as a match when the boarding stop comes earlier in the path
-    than the alighting stop, so mid-route stations are bookable too.
-    """
     expire_reserved(db)
     board_stop = aliased(ScheduleStop)
     alight_stop = aliased(ScheduleStop)
@@ -121,7 +115,6 @@ def seat_map(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> SeatMapOut:
-    """Seat map for a journey, or for the whole run when no stations are given."""
     expire_reserved(db)
     schedule = _load_schedule(db, schedule_id)
     board_seq = alight_seq = None
@@ -143,8 +136,8 @@ def seat_map(
 
     taken = taken_seats(db, schedule.id, board_seq, alight_seq)
     seats = [
-        SeatOut(seat_no=label, taken=label in taken)
-        for label in seat_labels(schedule.train.capacity)
+        SeatOut(seat_no=label, taken=label in taken, seat_class=seat_class)
+        for label, seat_class in seat_plan(schedule.train.capacity, schedule.train.business_rows)
     ]
     return SeatMapOut(
         schedule_id=schedule.id,

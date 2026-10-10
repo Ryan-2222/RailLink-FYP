@@ -1,9 +1,11 @@
 import secrets
+from datetime import timedelta, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session, joinedload
 
+from app.config import settings
 from app.db import get_db
 from app.deps import get_current_user
 from app.inventory import expire_reserved, overlaps_segment
@@ -34,7 +36,17 @@ def _group(tickets: list[Ticket]) -> BookingOut:
         status=status_value,
         total_fare=sum((Decimal(t.fare) for t in tickets), Decimal("0.00")),
         tickets=[ticket_out(t) for t in tickets],
+        hold_expires_at=_hold_expires(tickets),
     )
+
+
+def _hold_expires(tickets: list[Ticket]):
+    if any(ticket.status != "reserved" for ticket in tickets):
+        return None
+    created = min(ticket.created_at for ticket in tickets)
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return created + timedelta(minutes=settings.hold_minutes)
 
 
 def _owned_group(db: Session, booking_ref: str, user: User) -> list[Ticket]:

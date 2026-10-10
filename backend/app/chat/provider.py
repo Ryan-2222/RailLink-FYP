@@ -252,9 +252,9 @@ def _hold_question(chinese: bool, hold: dict) -> str:
 def _pay_question(chinese: bool, checkout: dict) -> str:
     lines = "\n".join(checkout.get("summary") or [])
     if chinese:
-        return f"座位已鎖定。回覆「好」就會前往 Stripe 付款。請不要在聊天裡輸入卡號。\n{lines}"
+        return f"座位已鎖定。回覆「好」就會前往結帳付款。請不要在聊天裡輸入卡號。\n{lines}"
     return (
-        "The seats are held. Reply yes to continue to Stripe. "
+        "The seats are held. Reply yes to review and pay. "
         "I will never ask for your card number here.\n" + lines
     )
 

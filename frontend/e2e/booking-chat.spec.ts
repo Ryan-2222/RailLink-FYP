@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 
 const API = 'http://127.0.0.1:8000'
 
-test('a passenger types a booking and is sent to Stripe', async ({ page, request }) => {
+test('a passenger types a booking and opens checkout for that hold', async ({ page, request }) => {
   const login = await request.post(`${API}/auth/login`, {
     data: { email: 'user@example.com', password: 'user12345' },
   })
@@ -50,7 +50,8 @@ test('a passenger types a booking and is sent to Stripe', async ({ page, request
 
   await box.pressSequentially('yes', { delay: 40 })
   await page.getByRole('button', { name: 'Send' }).click()
-  await expect(panel.getByText('Continue to Stripe to pay?')).toBeVisible()
+  await expect(panel.getByText('Continue to checkout?')).toBeVisible()
+  await expect(panel.getByRole('button', { name: 'Review and pay' })).toBeVisible()
   await expect(page.getByLabel(/card number/i)).toHaveCount(0)
   await expect(page.locator('input[name="cardnumber"], input[autocomplete="cc-number"]')).toHaveCount(0)
 
@@ -65,9 +66,10 @@ test('a passenger types a booking and is sent to Stripe', async ({ page, request
   )
   expect(created).toHaveLength(1)
 
-  await box.pressSequentially('yes', { delay: 40 })
-  await page.getByRole('button', { name: 'Send' }).click()
-  await page.waitForURL(/\/pay\?ref=RL-/)
-  await expect(page.getByRole('heading', { name: 'Stripe Checkout' })).toBeVisible()
+  await panel.getByRole('button', { name: 'Review and pay' }).click()
+  await page.waitForURL(new RegExp(`/checkout/${created[0].booking_ref}$`))
+  await expect(page.getByRole('heading', { name: 'Review and pay' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Seats held for you' })).toBeVisible()
   await expect(page.getByText(created[0].booking_ref)).toBeVisible()
+  await expect(page.getByLabel(/card number/i)).toHaveCount(0)
 })

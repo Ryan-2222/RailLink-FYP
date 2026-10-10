@@ -151,21 +151,19 @@ def test_chinese_reply_books_a_saved_passenger(run):
     )
     assert held.status_code == 200, held.text
     assert "Stripe" in held.json()["reply"] or "付款" in held.json()["reply"]
+    assert held.json()["card"]["title"] == "前往結帳？"
+    assert held.json()["card"]["confirm_label"] == "查看並付款"
     assert _bookings(run)[0]["tickets"][0]["passenger_name"] == "陳大文"
 
 
-def test_payment_opens_stripe_and_reuses_its_key(run, monkeypatch):
+def test_confirming_checkout_opens_the_booking_page(run, monkeypatch):
     _save(run)
-    keys: list[str | None] = []
 
-    def fake_checkout(tickets, user, key, return_base=None):
-        keys.append(key)
-        assert return_base is None
-        assert user.id == run.user_id
-        assert tickets[0].status == "reserved"
-        return "https://checkout.stripe.com/c/pay/cs_test_chat"
+    def fail_checkout(*_args, **_kwargs):
+        raise AssertionError("chat confirm must not open Stripe")
 
-    monkeypatch.setattr("app.routers.bookings.create_checkout", fake_checkout)
+    monkeypatch.setattr("app.routers.bookings.create_checkout", fail_checkout)
+    monkeypatch.setattr("app.payments.create_checkout", fail_checkout)
     asked = _post(run, [{"role": "user", "content": _book_message(run)}]).json()
     held = _post(
         run,
@@ -176,6 +174,10 @@ def test_payment_opens_stripe_and_reuses_its_key(run, monkeypatch):
         ],
     ).json()
     assert held["card"]["kind"] == "checkout"
+    assert held["card"]["title"] == "Continue to checkout?"
+    assert held["card"]["confirm_label"] == "Review and pay"
+    assert held["checkout_url"] is None
+    ref = held["booking_ref"]
     paid = _post(
         run,
         [
@@ -188,16 +190,42 @@ def test_payment_opens_stripe_and_reuses_its_key(run, monkeypatch):
     )
     assert paid.status_code == 200, paid.text
     body = paid.json()
-    assert body["checkout_url"] == "https://checkout.stripe.com/c/pay/cs_test_chat"
+    assert body["checkout_url"] == f"/checkout/{ref}"
+    assert body["booking_ref"] == ref
     assert "card number" not in body["reply"].lower()
     assert _bookings(run)[0]["status"] == "reserved"
 
     action_id = held["card"]["action_id"]
     replay = run.client.post("/chat/confirm", json={"action_id": action_id}, headers=run.headers)
     assert replay.status_code == 200, replay.text
-    assert replay.json()["checkout_url"] == body["checkout_url"]
-    assert keys == [keys[0]]
-    assert keys[0] and len(keys[0]) == 32
+    assert replay.json()["checkout_url"] == f"/checkout/{ref}"
+    assert _bookings(run)[0]["status"] == "reserved"
+
+
+def test_the_checkout_button_opens_the_booking_page(run, monkeypatch):
+    _save(run, "Grace Hopper")
+
+    def fail_checkout(*_args, **_kwargs):
+        raise AssertionError("chat confirm must not open Stripe")
+
+    monkeypatch.setattr("app.routers.bookings.create_checkout", fail_checkout)
+    asked = _post(run, [{"role": "user", "content": _book_message(run, "Grace Hopper")}]).json()
+    held = _post(
+        run,
+        [
+            {"role": "user", "content": _book_message(run, "Grace Hopper")},
+            {"role": "assistant", "content": asked["reply"]},
+            {"role": "user", "content": "yes"},
+        ],
+    ).json()
+    assert held["card"]["confirm_label"] == "Review and pay"
+    ref = held["booking_ref"]
+    opened = run.client.post("/chat/confirm", json={"action_id": held["card"]["action_id"]}, headers=run.headers)
+    assert opened.status_code == 200, opened.text
+    assert opened.json()["checkout_url"] == f"/checkout/{ref}"
+    assert opened.json()["card"] is None
+    assert "card number" not in opened.json()["reply"].lower()
+    assert _bookings(run)[0]["status"] == "reserved"
 
 
 def test_unsaved_names_and_other_users_cannot_book(run, monkeypatch):

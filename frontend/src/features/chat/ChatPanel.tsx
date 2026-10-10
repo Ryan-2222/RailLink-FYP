@@ -1,5 +1,6 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router'
 import { api } from '@/lib/api/endpoints'
 import type { ChatCard, ChatHold, ChatReply, ChatTurn } from '@/lib/api/types'
 import { errorMessage } from '@/lib/api/client'
@@ -10,10 +11,12 @@ import { Button } from '@/components/ui'
 
 /**
  * The assistant can search and book, but only as the person who is signed in.
- * Paying leaves this panel and opens Stripe, the same way the checkout page does.
+ * Confirming payment leaves this panel for the in-app checkout page.
+ * Card numbers are never collected here.
  */
 export function ChatPanel() {
   const session = useSession()
+  const navigate = useNavigate()
   const qc = useQueryClient()
   const [open, setOpen] = useState(false)
   const [draft, setDraft] = useState('')
@@ -34,13 +37,19 @@ export function ChatPanel() {
 
   if (!session) return null
 
-  const apply = (reply: ChatReply) => {
+  const apply = async (reply: ChatReply) => {
     setMessages((current) => [...current, { role: 'assistant', content: reply.reply }])
     setCard(reply.card)
     if (reply.hold?.hold_expires_at) rememberHold(session.userId, reply.hold)
-    if (reply.booking_ref) void qc.invalidateQueries({ queryKey: ['bookings'] })
-    if (reply.checkout_url && /^https?:\/\//i.test(reply.checkout_url)) {
-      window.location.assign(reply.checkout_url)
+    const next = checkoutPath(reply)
+    if (reply.booking_ref || next) {
+      // The order list was loaded before this hold existed. Refresh it before
+      // opening checkout, or that page thinks the booking belongs to someone else.
+      await qc.invalidateQueries({ queryKey: ['bookings'] }).catch(() => undefined)
+    }
+    if (next) {
+      setOpen(false)
+      navigate(next)
     }
   }
 
@@ -53,7 +62,7 @@ export function ChatPanel() {
     setBusy(true)
     setError(null)
     try {
-      apply(await api.chat(next))
+      await apply(await api.chat(next))
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {
@@ -66,7 +75,7 @@ export function ChatPanel() {
     setBusy(true)
     setError(null)
     try {
-      apply(await api.confirmChat(card.action_id))
+      await apply(await api.confirmChat(card.action_id))
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {
@@ -79,7 +88,7 @@ export function ChatPanel() {
     setBusy(true)
     setError(null)
     try {
-      apply(await api.declineChat(card.action_id))
+      await apply(await api.declineChat(card.action_id))
     } catch (caught) {
       setError(errorMessage(caught))
     } finally {
@@ -113,7 +122,7 @@ export function ChatPanel() {
           <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3" aria-live="polite">
             {messages.length === 0 && (
               <p className="text-sm text-slate-600">
-                Ask for a train and a saved passenger. I will check with you before holding seats, and payment opens on Stripe, not here.
+                Ask for a train and a saved passenger. I will check with you before holding seats. Payment opens on the checkout page, not here.
               </p>
             )}
             {messages.map((message, index) => (
@@ -190,6 +199,16 @@ export function ChatPanel() {
       </button>
     </div>
   )
+}
+
+/** Confirming a chat checkout opens this app's review page, never hosted Stripe. */
+function checkoutPath(reply: ChatReply): string | null {
+  const url = reply.checkout_url?.trim() ?? ''
+  const onSite = url.match(/^\/checkout\/(RL-[0-9A-F]+)\/?$/)
+  if (onSite) return `/checkout/${onSite[1]}`
+  const ref = reply.booking_ref?.trim() ?? ''
+  if (url && /^RL-[0-9A-F]+$/.test(ref)) return `/checkout/${ref}`
+  return null
 }
 
 function rememberHold(userId: number, hold: ChatHold) {

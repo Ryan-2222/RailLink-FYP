@@ -17,7 +17,7 @@ from app.config import settings
 from app.idempotency import run_once
 from app.inventory import expire_reserved
 from app.models import Station, User, segment_fare
-from app.routers.bookings import _create, _owned_group, checkout
+from app.routers.bookings import _create, _owned_group
 from app.routers.me import list_passengers
 from app.routers.schedules import _load_schedule, seat_map, segments_between
 from app.schemas import BookingIn, ChatCardOut
@@ -275,14 +275,14 @@ def _checkout_lines(tickets, locale: str) -> tuple[str, list[str]]:
             f"訂單 {first.booking_ref}",
             route,
             names,
-            f"HK${total:.2f} · 在 Stripe 付款，聊天不會收集卡號",
+            f"HK${total:.2f} · 在結帳頁付款，聊天不會收集卡號",
         ]
     else:
         lines = [
             f"Booking {first.booking_ref}",
             route,
             names,
-            f"HK${total:.2f} · pay on Stripe, not in this chat",
+            f"HK${total:.2f} · pay on the checkout page, not in this chat",
         ]
     return first.booking_ref, lines
 
@@ -309,7 +309,7 @@ def prepare_checkout(db: Session, user: User, args: CheckoutArgs, locale: str) -
         "action_id": action.action_id,
         "booking_ref": ref,
         "summary": lines,
-        "message": "Do not send the passenger to Stripe until they confirm.",
+        "message": "Do not open the checkout page until the passenger confirms.",
     }
 
 
@@ -333,17 +333,14 @@ def perform_hold(db: Session, user: User, action: PendingAction) -> dict:
 
 
 def perform_checkout(db: Session, user: User, action: PendingAction) -> str:
-    """Open Stripe Checkout for the held booking. The key was chosen when the card was built."""
-    # return_base sits between the booking ref and the session. Passing the
-    # session in that slot makes expire_reserved run on the user row.
-    result = checkout(
-        action.payload["booking_ref"],
-        return_base=None,
-        db=db,
-        user=user,
-        idempotency_key=action.idempotency_key,
-    )
-    return result.url
+    """Open the in-app checkout page for this hold. Pay on that page starts Stripe."""
+    # The card was prepared for this passenger. Stripe starts from the page,
+    # so confirming here must not create a hosted Checkout session.
+    del db, user
+    ref = str(action.payload["booking_ref"]).strip()
+    if not re.fullmatch(r"RL-[0-9A-F]+", ref):
+        raise HTTPException(400, "This booking cannot be paid from the chat.")
+    return f"/checkout/{ref}"
 
 
 def card_for(action: PendingAction) -> ChatCardOut:
@@ -353,9 +350,9 @@ def card_for(action: PendingAction) -> ChatCardOut:
         else:
             title, confirm, cancel = "Hold these seats?", "Hold these seats", "Not now"
     elif action.locale == "zh":
-        title, confirm, cancel = "前往 Stripe 付款？", "前往 Stripe 付款", "稍後再付"
+        title, confirm, cancel = "前往結帳？", "查看並付款", "稍後再付"
     else:
-        title, confirm, cancel = "Continue to Stripe to pay?", "Continue to Stripe", "Not now"
+        title, confirm, cancel = "Continue to checkout?", "Review and pay", "Not now"
     kind = "hold" if action.kind == "hold" else "checkout"
     return ChatCardOut(
         action_id=action.action_id,
@@ -404,7 +401,7 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "prepare_checkout",
-            "description": "Prepare Stripe Checkout for an unpaid hold. Does not open Stripe until the passenger confirms. Never ask for a card number.",
+            "description": "Prepare the in-app checkout page for an unpaid hold. Does not open it until the passenger confirms. Never ask for a card number.",
             "parameters": CheckoutArgs.model_json_schema(),
         },
     },

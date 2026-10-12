@@ -1,4 +1,4 @@
-import { useQueryClient } from '@tanstack/react-query'
+import { useIsRestoring, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { ApiError, errorMessage, isOfflineError } from '@/lib/api/client'
@@ -23,17 +23,41 @@ import { checkoutMachine, initialCheckout } from './machines'
 
 export function CheckoutPage() {
   const { ref = '' } = useParams()
+  const restoring = useIsRestoring()
   const bookings = useBookings()
   const booking = bookings.data?.find((b) => b.booking_ref === ref)
+  const refetchList = useRef(bookings.refetch)
+  refetchList.current = bookings.refetch
   usePageTitle('Pay for your booking')
 
-  // A hold made in chat is not in the list that was cached a moment ago.
-  // Wait for the refetch instead of telling the passenger the booking is missing.
-  if (bookings.isPending || (!booking && bookings.isFetching)) {
+  // Stripe (and the test stub) send the browser back with a full page load.
+  // The order list on disk is whatever was saved before the tab left, and a
+  // fresh cache does not refetch. Wait until that restore finishes, then ask
+  // the server again before telling the passenger the booking is missing.
+  useEffect(() => {
+    if (restoring || booking) return
+    void refetchList.current().catch(() => undefined)
+  }, [booking, ref, restoring])
+
+  const waiting =
+    restoring ||
+    bookings.isPending ||
+    (!booking && (bookings.isFetching || !bookings.isFetchedAfterMount))
+  if (waiting) {
     return (
       <>
         <PageHeader title="Pay" />
         <LoadingList label="Loading booking" rows={2} />
+      </>
+    )
+  }
+  if (!booking && bookings.isError) {
+    return (
+      <>
+        <PageHeader title="Pay" back="/orders" />
+        <Alert kind="error" title="Could not load this booking">
+          {errorMessage(bookings.error)}
+        </Alert>
       </>
     )
   }

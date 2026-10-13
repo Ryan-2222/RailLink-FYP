@@ -48,13 +48,14 @@ export default defineConfig({
         LLM_PROVIDER: 'fake',
         STRIPE_SECRET_KEY: 'sk_test_e2e_chat',
         STRIPE_API_BASE: 'http://127.0.0.1:8099',
+        // Same host as baseURL, so Stripe's return keeps the signed-in tab.
+        PUBLIC_APP_URL: 'http://127.0.0.1:5173',
         DATABASE_URL: 'mysql+pymysql://railway:railway@127.0.0.1:3306/railway',
       }),
     },
     {
       command: 'npm run dev -- --host 127.0.0.1 --port 5173',
       url: 'http://127.0.0.1:5173',
-      port: 5173,
       reuseExistingServer: true,
       timeout: 60_000,
       env: env({ VITE_API_TARGET: api }),

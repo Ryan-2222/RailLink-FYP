@@ -1,14 +1,27 @@
 import { expect, test } from '@playwright/test'
+import { chooseStation, resetAdmission } from './support'
 
-test('a passenger joins the queue, is admitted, and sees the held ticket', async ({ page }) => {
+test('a passenger joins the queue, is admitted, and sees the held ticket', async ({ page, request }) => {
+  await resetAdmission(page)
+  // The queue and the waiting room are both off in the default stack. This
+  // spec is the flash-sale path, so it only runs when those switches are on
+  // and the booking worker is processing the queue.
+  const traffic = await request.get('http://127.0.0.1:8000/traffic')
+  const trafficText = await traffic.text()
+  expect(traffic.ok(), trafficText).toBeTruthy()
+  const flags = JSON.parse(trafficText) as { waiting_room?: boolean; async_booking?: boolean }
+  test.skip(
+    !flags.waiting_room || !flags.async_booking,
+    'Needs WAITING_ROOM_ENABLED and ASYNC_BOOKING_ENABLED, plus the booking worker.',
+  )
   await page.goto('/login')
   await page.getByLabel('Email').fill('user@example.com')
   await page.getByLabel('Password').fill('user12345')
   await page.getByRole('button', { name: 'Sign in' }).click()
 
   await expect(page.getByRole('form', { name: 'Search trains' })).toBeVisible()
-  await page.getByLabel('From', { exact: true }).selectOption('HKW')
-  await page.getByLabel('To', { exact: true }).selectOption('FTN')
+  await chooseStation(page, 'From', 'XiJiu', /XiJiuLong/)
+  await chooseStation(page, 'To', 'Futian', /Futian/)
   // The date control is a radio clipped off screen. A person taps the word Tomorrow.
   await page.getByText('Tomorrow', { exact: true }).click()
   await page.getByRole('button', { name: 'Search trains' }).click()

@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { chooseStation, passWaitingRoom, resetAdmission } from './support'
 
 /**
  * Books a one-change journey through the real pages.
@@ -10,12 +11,11 @@ import { expect, test } from '@playwright/test'
  * that direct can be sold out.
  */
 test('book a transfer, pay, and open the ticket', async ({ page }) => {
+  await resetAdmission(page)
   await page.goto('/')
 
-  await page.getByRole('combobox', { name: 'From' }).fill('XiJiu')
-  await page.getByRole('option', { name: /XiJiuLong/ }).click()
-  await page.getByRole('combobox', { name: 'To' }).fill('Futian')
-  await page.getByRole('option', { name: /Futian/ }).click()
+  await chooseStation(page, 'From', 'XiJiu', /XiJiuLong/)
+  await chooseStation(page, 'To', 'Futian', /Futian/)
   // The radio itself is visually hidden. Click the day label the way a person would.
   await page.locator('label').filter({ hasText: /^Tomorrow/ }).click()
   await expect(page.getByRole('radio', { name: /Tomorrow/ })).toBeChecked()
@@ -30,6 +30,7 @@ test('book a transfer, pay, and open the ticket', async ({ page }) => {
   await page.getByLabel('Email').fill('user@example.com')
   await page.getByLabel('Password').fill('user12345')
   await page.getByRole('button', { name: 'Sign in' }).click()
+  await passWaitingRoom(page)
 
   await page.getByLabel('Passenger 1 full name').fill('Ryan Chan')
   await page.getByRole('button', { name: 'Continue to seats' }).click()
@@ -42,8 +43,14 @@ test('book a transfer, pay, and open the ticket', async ({ page }) => {
   await expect(page.getByRole('heading', { name: 'Review and pay' })).toBeVisible()
   await expect(page.getByText(/Change at ShenZhenbei/)).toBeVisible()
 
-  await page.getByRole('button', { name: /^Pay / }).click()
-  await page.getByRole('button', { name: /test checkout/i }).click()
+  // Pay opens Stripe when a test key is set. The stub sends the browser back.
+  // With no key, the page offers the in-app test checkout instead.
+  await page.getByRole('button', { name: /^Pay HK\$/ }).click()
+  const testCheckout = page.getByRole('button', { name: /test checkout/i })
+  const stubCard = page.getByRole('link', { name: 'Pay with test card' })
+  await expect(testCheckout.or(stubCard)).toBeVisible()
+  if (await stubCard.isVisible()) await stubCard.click()
+  else await testCheckout.click()
 
   await expect(page.getByText(/Payment complete/)).toBeVisible()
   await page.getByRole('link', { name: 'Show QR' }).first().click()

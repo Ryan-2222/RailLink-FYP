@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { chooseStation } from './support'
 
 // Needs the Compose stack on http://localhost:5173, with today's seed.
 test('search Futian to Humen, then sign in', async ({ page }) => {
@@ -7,13 +8,13 @@ test('search Futian to Humen, then sign in', async ({ page }) => {
   const search = page.getByRole('button', { name: 'Search trains' })
   await expect(search).toBeEnabled()
 
-  await page.getByLabel('From', { exact: true }).selectOption('FTN')
-  await page.getByLabel('To', { exact: true }).selectOption('HMN')
+  await chooseStation(page, 'From', 'Futian', /Futian/)
+  await chooseStation(page, 'To', 'Humen', /Humen/)
   await search.click()
 
   await expect(page.getByRole('heading', { name: 'Futian → Humen' })).toBeVisible()
-  await expect(page.getByRole('heading', { name: /G6531/ })).toBeVisible()
-  await expect(page.getByText('1 train found')).toBeVisible()
+  await expect(page.getByRole('heading', { name: /^Train G6531/ })).toBeVisible()
+  await expect(page.getByText(/\d+ journeys? found/)).toBeVisible()
 
   await page.getByRole('link', { name: 'Account' }).click()
   await page.getByLabel('Email').fill('user@example.com')

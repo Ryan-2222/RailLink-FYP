@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { admissionHeaders } from './support'
 
 // One paid seat on a train that does not exist in the seed, so the page
 // numbers belong to this test. The browser then does what an admin does:
@@ -65,7 +66,7 @@ async function sellOneSeat(request: APIRequestContext) {
   const scheduleId = await run(request, admin, trainId, origin, destination)
 
   const booked = await request.post(`${API}/bookings`, {
-    headers: { Authorization: `Bearer ${passenger}` },
+    headers: await admissionHeaders(request, passenger),
     data: {
       schedule_id: scheduleId,
       board_station_id: origin,

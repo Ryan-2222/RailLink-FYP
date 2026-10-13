@@ -11,6 +11,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { expect, test, type Page } from '@playwright/test'
+import { chooseStation, passWaitingRoom, resetAdmission } from './support'
 
 const python = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../backend/.venv/bin/python')
 
@@ -68,15 +69,17 @@ async function signIn(page: Page) {
 
 async function searchTomorrow(page: Page) {
   await page.goto('/')
-  await page.getByLabel('From', { exact: true }).selectOption('HKW')
-  await page.getByLabel('To', { exact: true }).selectOption('GZS')
+  await chooseStation(page, 'From', 'XiJiu', /XiJiuLong/)
+  await chooseStation(page, 'To', 'GuangZhou', /GuangZhouNan/)
   await page.getByText('Tomorrow', { exact: true }).click()
   await page.getByRole('button', { name: 'Search trains' }).click()
-  await expect(page.getByRole('heading', { name: /G6531/ })).toBeVisible()
-  await page.getByRole('link', { name: 'Select' }).click()
+  const direct = page.getByRole('article').filter({ has: page.getByRole('heading', { name: /^Train G6531/ }) })
+  await expect(direct).toBeVisible()
+  await direct.getByRole('link', { name: 'Select' }).click()
 }
 
 async function holdSeat(page: Page, seatNo: string) {
+  await passWaitingRoom(page)
   await page.getByLabel('Passenger 1 full name').fill('Ada Wong')
   await page.getByRole('button', { name: 'Continue to seats' }).click()
   const seat = page.getByRole('checkbox', { name: new RegExp(`Seat ${seatNo},.*available`) })
@@ -88,6 +91,7 @@ async function holdSeat(page: Page, seatNo: string) {
 }
 
 test('a held seat stays on the timer, then goes back on sale after the window', async ({ page }) => {
+  await resetAdmission(page)
   freeDemoHolds()
   await signIn(page)
   await searchTomorrow(page)
@@ -101,14 +105,14 @@ test('a held seat stays on the timer, then goes back on sale after the window', 
 
   ageHold(ref)
   await page.reload()
-  await expect(page.getByRole('alert').getByText('This hold has ended')).toBeVisible()
+  await expect(page.getByRole('alert')).toContainText('This hold has expired')
 
   await searchTomorrow(page)
   const again = await holdSeat(page, '01A')
   await expect(page.getByRole('heading', { name: 'Seats held for you' })).toBeVisible()
   await expect(page.getByText(`Booking reference ${again}`)).toBeVisible()
 
-  await page.getByRole('button', { name: 'Cancel and release seats' }).click()
-  await page.getByRole('button', { name: 'Release seats', exact: true }).click()
-  await expect(page.getByText('Your hold was cancelled and the seats released.')).toBeVisible()
+  await page.getByRole('button', { name: 'Cancel hold' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: 'Cancel hold' }).click()
+  await expect(page.getByText('Hold cancelled. The seats are free for other passengers.')).toBeVisible()
 })

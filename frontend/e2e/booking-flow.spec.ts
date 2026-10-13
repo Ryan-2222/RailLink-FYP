@@ -9,6 +9,7 @@
  */
 import { execSync } from 'node:child_process'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
+import { admissionHeaders, chooseStation, passWaitingRoom, resetAdmission } from './support'
 
 const API = 'http://127.0.0.1:8000'
 
@@ -32,6 +33,7 @@ test('a party of two hides a train that has only one seat left', async ({ page, 
 })
 
 test('a sold-out journey stays listed and the seat map says so', async ({ page, request }) => {
+  await resetAdmission(page)
   const day = daysFromToday(6)
   const train = await tinyTrain(request, day)
   await bookSeats(request, train, ['01A', '01B'])
@@ -44,6 +46,7 @@ test('a sold-out journey stays listed and the seat map says so', async ({ page, 
   await expect(card.getByRole('link', { name: 'Select' })).toHaveCount(0)
 
   await page.goto(`/book/${train.scheduleId}?board=${train.boardId}&alight=${train.alightId}`)
+  await passWaitingRoom(page)
   await page.getByLabel('Passenger 1 full name').fill('Ryan Tester')
   await page.getByRole('button', { name: 'Continue to seats' }).click()
   await expect(page.getByRole('status').filter({ hasText: 'This part of the journey is sold out. Please choose another train.' })).toBeVisible()
@@ -51,6 +54,7 @@ test('a sold-out journey stays listed and the seat map says so', async ({ page, 
 })
 
 test('contact details are kept and the refund is shown before confirm', async ({ page, request }) => {
+  await resetAdmission(page)
   const day = daysFromToday(4)
   const train = await tinyTrain(request, day)
   const email = `rider-${Date.now()}@example.com`
@@ -58,6 +62,7 @@ test('contact details are kept and the refund is shown before confirm', async ({
 
   await search(page, day, '1')
   await page.getByRole('article').filter({ hasText: train.code }).getByRole('link', { name: 'Select' }).click()
+  await passWaitingRoom(page)
 
   await page.getByLabel('Passenger 1 full name').fill('Ada Lovelace')
   await page.getByLabel('Contact email').fill('ada.trip@example.com')
@@ -88,8 +93,16 @@ test('contact details are kept and the refund is shown before confirm', async ({
   const dialog = page.getByRole('alertdialog')
   await expect(dialog).toContainText(amount!)
   await dialog.getByRole('button', { name: 'Confirm refund' }).click()
-  await expect(dialog.getByText(/sandbox|Stripe/i)).toBeVisible()
-  await expect(card.getByText('Paid', { exact: true })).toBeVisible()
+  // A configured test key refunds and cancels the order. With no key, the
+  // dialog says Stripe is not set up and the ticket stays paid.
+  const refunded = card.getByText(/Refunded/)
+  const stripeNote = dialog.getByText(/sandbox|Stripe/i)
+  await expect(refunded.or(stripeNote)).toBeVisible()
+  if (await stripeNote.count()) {
+    await expect(card.getByText('Paid', { exact: true })).toBeVisible()
+  } else {
+    await expect(card.getByText('Cancelled', { exact: true })).toBeVisible()
+  }
 })
 
 async function signIn(page: Page) {
@@ -111,8 +124,8 @@ async function register(page: Page, email: string) {
 
 async function search(page: Page, day: string, passengers: string) {
   await page.goto('/')
-  await page.getByLabel('From', { exact: true }).selectOption('HKW')
-  await page.getByLabel('To', { exact: true }).selectOption('GZS')
+  await chooseStation(page, 'From', 'XiJiu', /XiJiuLong/)
+  await chooseStation(page, 'To', 'GuangZhou', /GuangZhouNan/)
   await page.locator('input[type="date"]').fill(day)
   await page.getByLabel('Passengers', { exact: true }).selectOption(passengers)
   await page.getByRole('button', { name: 'Search trains' }).click()
@@ -161,7 +174,7 @@ async function bookSeats(
   seats: string[],
 ) {
   const booked = await request.post(`${API}/bookings`, {
-    headers: { Authorization: `Bearer ${train.admin}` },
+    headers: await admissionHeaders(request, train.admin),
     data: {
       schedule_id: train.scheduleId,
       board_station_id: train.boardId,

@@ -95,6 +95,15 @@ export interface Booking {
   tickets: Ticket[]
   /** Server time when an unpaid hold ends, or null once paid or cancelled. */
   hold_expires_at: string | null
+  contact_email?: string | null
+  contact_phone?: string | null
+  /** Recorded after a refund is issued. */
+  refund_amount?: Money | null
+  refund_id?: string | null
+  /** What cancel would refund right now, before the passenger confirms. */
+  refund_available?: Money | null
+  refund_percent?: number | null
+  refund_unavailable_reason?: string | null
 }
 
 export interface BookingIn {

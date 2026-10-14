@@ -70,7 +70,10 @@ services:
 
   frontend:
     build:
-      context: ./frontend
+      # Context is the repo root so the image can see frontend/ and shared/.
+      # TypeScript imports shared with relative paths such as ../../../shared/src/...
+      context: .
+      dockerfile: frontend/Dockerfile
       args:
         VITE_API_BASE: /api
         VITE_HOLD_MINUTES: ${HOLD_MINUTES:-10}

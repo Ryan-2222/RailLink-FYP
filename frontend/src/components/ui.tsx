@@ -6,11 +6,15 @@ import {
   type ButtonHTMLAttributes,
   type InputHTMLAttributes,
   type ReactNode,
+  type SelectHTMLAttributes,
 } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { ChevronLeftIcon } from './icons'
 
 export const cx = (...parts: (string | false | null | undefined)[]) => parts.filter(Boolean).join(' ')
+
+/** Content width shared by the top bar, the banners under it, and the page. */
+export const SHELL_WIDTH = 'mx-auto w-full max-w-[90rem] px-4 md:px-6'
 
 /* Button ------------------------------------------------------------- */
 
@@ -23,14 +27,19 @@ const variants: Record<Variant, string> = {
   ghost: 'text-brand-800 hover:bg-brand-50 disabled:text-slate-500',
 }
 
+/** 36px on a fine pointer, 44px wherever a finger might press it. */
+const compact = 'min-h-11 px-3 py-1.5 text-sm pointer-fine:min-h-9'
+
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant
+  /** `sm` is for dense desktop rows. It stays 44px tall on touch screens. */
+  size?: 'md' | 'sm'
   busy?: boolean
   block?: boolean
 }
 
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
-  { variant = 'primary', busy = false, block = false, className, children, disabled, type = 'button', ...rest },
+  { variant = 'primary', size = 'md', busy = false, block = false, className, children, disabled, type = 'button', ...rest },
   ref,
 ) {
   return (
@@ -42,7 +51,8 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       aria-busy={busy || undefined}
       disabled={disabled}
       className={cx(
-        'tap inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-base font-semibold transition-colors',
+        'inline-flex items-center justify-center gap-2 rounded-lg font-semibold transition-colors',
+        size === 'sm' ? compact : 'tap px-4 py-2.5 text-base',
         'disabled:cursor-not-allowed aria-busy:cursor-progress',
         variants[variant],
         block && 'w-full',
@@ -86,7 +96,7 @@ export function PageHeader({
 }) {
   const navigate = useNavigate()
   return (
-    <header className="mb-4 flex items-start gap-2">
+    <header className="mb-4 flex items-start gap-2 lg:mb-5">
       {back &&
         (typeof back === 'string' ? (
           <Link to={back} className="tap -ml-2 inline-flex items-center justify-center rounded-full text-slate-700 hover:bg-slate-200">
@@ -104,7 +114,7 @@ export function PageHeader({
           </button>
         ))}
       <div className="min-w-0 flex-1 pt-1.5">
-        <h1 id="page-title" tabIndex={-1} className="text-2xl font-bold tracking-tight text-slate-900 focus:outline-none">
+        <h1 id="page-title" tabIndex={-1} className="text-2xl font-bold tracking-tight text-slate-900 focus:outline-none lg:text-[1.75rem]">
           {title}
         </h1>
         {subtitle && <div className="mt-1 text-sm text-slate-600">{subtitle}</div>}
@@ -115,7 +125,45 @@ export function PageHeader({
 }
 
 export function Card({ className, children, as: As = 'div' }: { className?: string; children: ReactNode; as?: 'div' | 'section' | 'li' | 'article' }) {
-  return <As className={cx('rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200', className)}>{children}</As>
+  return <As className={cx('rounded-lg border border-slate-200 bg-white p-4', className)}>{children}</As>
+}
+
+/** A titled surface: a header bar with an optional action, then the content. */
+export function Panel({
+  title,
+  titleId,
+  subtitle,
+  action,
+  className,
+  bodyClassName,
+  children,
+  as: As = 'section',
+}: {
+  title: ReactNode
+  titleId?: string
+  subtitle?: ReactNode
+  action?: ReactNode
+  className?: string
+  bodyClassName?: string
+  children: ReactNode
+  as?: 'section' | 'div' | 'aside'
+}) {
+  const autoId = useId()
+  const headingId = titleId ?? autoId
+  return (
+    <As aria-labelledby={headingId} className={cx('rounded-lg border border-slate-200 bg-white', className)}>
+      <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-slate-200 px-4 py-3">
+        <div className="min-w-0">
+          <h2 id={headingId} className="text-base font-semibold text-slate-900">
+            {title}
+          </h2>
+          {subtitle && <p className="text-sm text-slate-600">{subtitle}</p>}
+        </div>
+        {action}
+      </div>
+      <div className={bodyClassName ?? 'p-4'}>{children}</div>
+    </As>
+  )
 }
 
 export function SectionTitle({ id, children, action }: { id?: string; children: ReactNode; action?: ReactNode }) {
@@ -152,7 +200,7 @@ export function Alert({
   return (
     <div
       role={kind === 'error' ? 'alert' : 'status'}
-      className={cx('rounded-xl px-4 py-3 text-sm ring-1 ring-inset', alertStyles[kind])}
+      className={cx('rounded-lg px-4 py-3 text-sm ring-1 ring-inset', alertStyles[kind])}
     >
       {title && <p className="font-semibold">{title}</p>}
       {children && <div className={title ? 'mt-0.5' : ''}>{children}</div>}
@@ -163,7 +211,7 @@ export function Alert({
 
 export function Empty({ title, children, action }: { title: string; children?: ReactNode; action?: ReactNode }) {
   return (
-    <div className="rounded-2xl border-2 border-dashed border-slate-300 px-6 py-10 text-center">
+    <div className="rounded-lg border-2 border-dashed border-slate-300 bg-white/60 px-6 py-10 text-center">
       <p className="font-semibold text-slate-800">{title}</p>
       {children && <div className="mt-1 text-sm text-slate-600">{children}</div>}
       {action && <div className="mt-4">{action}</div>}
@@ -172,7 +220,7 @@ export function Empty({ title, children, action }: { title: string; children?: R
 }
 
 export function Skeleton({ className }: { className?: string }) {
-  return <div aria-hidden="true" className={cx('rounded-xl bg-slate-200 motion-safe:animate-pulse', className)} />
+  return <div aria-hidden="true" className={cx('rounded-lg bg-slate-200 motion-safe:animate-pulse', className)} />
 }
 
 export function LoadingList({ label, rows = 3 }: { label: string; rows?: number }) {
@@ -250,7 +298,7 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field(
         aria-invalid={error ? true : undefined}
         aria-describedby={[hintId, errorId].filter(Boolean).join(' ') || undefined}
         className={cx(
-          'tap block w-full rounded-xl border bg-white px-3 py-2.5 text-base text-slate-900 placeholder:text-slate-500',
+          'tap block w-full rounded-lg border bg-white px-3 py-2.5 text-base text-slate-900 placeholder:text-slate-500',
           error ? 'border-red-600' : 'border-slate-500',
         )}
         {...rest}
@@ -263,6 +311,29 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field(
     </div>
   )
 })
+
+export interface SelectFieldProps extends SelectHTMLAttributes<HTMLSelectElement> {
+  label: string
+}
+
+export function SelectField({ label, className, id, children, ...rest }: SelectFieldProps) {
+  const autoId = useId()
+  const selectId = id ?? autoId
+  return (
+    <div className={className}>
+      <label htmlFor={selectId} className="mb-1 block text-sm font-medium text-slate-800">
+        {label}
+      </label>
+      <select
+        id={selectId}
+        className="tap block w-full rounded-lg border border-slate-500 bg-white px-3 py-2.5 text-base text-slate-900"
+        {...rest}
+      >
+        {children}
+      </select>
+    </div>
+  )
+}
 
 /* Dialog: native <dialog> gives focus trapping, Esc, and inert background */
 
@@ -304,7 +375,7 @@ export function Dialog({
         event.preventDefault()
         if (dismissible) onClose()
       }}
-      className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-2xl bg-white p-0 text-slate-900 shadow-xl"
+      className="m-auto w-[min(28rem,calc(100vw-2rem))] rounded-xl bg-white p-0 text-slate-900 shadow-xl"
     >
       {open && (
         <div className="p-5">

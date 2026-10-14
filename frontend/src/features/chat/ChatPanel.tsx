@@ -6,19 +6,31 @@ import type { ChatCard, ChatHold, ChatReply, ChatTurn } from '@/lib/api/types'
 import { errorMessage } from '@/lib/api/client'
 import { useSession } from '@/lib/auth'
 import { holdStore, parseServerInstant } from '@/lib/holds'
-import { ChatIcon } from '@/components/icons'
-import { Button } from '@/components/ui'
+import { ChatIcon, XIcon } from '@/components/icons'
+import { Button, cx } from '@/components/ui'
 
 /**
  * The assistant can search and book, but only as the person who is signed in.
  * Confirming payment leaves this panel for the in-app checkout page.
  * Card numbers are never collected here.
+ *
+ * The shell owns `open` so the top bar can toggle the panel and make room for
+ * it. From 768px it is a column docked to the right edge; below that it is a
+ * full-height sheet opened from a floating button.
  */
-export function ChatPanel() {
+export function ChatPanel({
+  id,
+  open,
+  onOpenChange,
+}: {
+  id: string
+  open: boolean
+  onOpenChange: (open: boolean) => void
+}) {
   const session = useSession()
   const navigate = useNavigate()
   const qc = useQueryClient()
-  const [open, setOpen] = useState(false)
+  const setOpen = onOpenChange
   const [draft, setDraft] = useState('')
   const [messages, setMessages] = useState<ChatTurn[]>([])
   const [card, setCard] = useState<ChatCard | null>(null)
@@ -104,22 +116,36 @@ export function ChatPanel() {
   const waitingInChinese = /[\u4e00-\u9fff]/.test(messages.findLast((message) => message.role === 'user')?.content ?? '')
 
   return (
-    <div className="fixed right-4 bottom-20 z-40 flex flex-col items-end md:bottom-6">
+    <>
       {open && (
         <section
-          id="booking-assistant"
+          id={id}
           aria-label="Booking assistant"
-          className="mb-3 flex h-[min(32rem,70dvh)] w-[min(24rem,calc(100vw-2rem))] flex-col overflow-hidden rounded-2xl bg-white shadow-xl ring-1 ring-slate-300"
+          className={cx(
+            'fixed inset-0 z-50 flex flex-col bg-white print:hidden',
+            'md:inset-auto md:top-16 md:right-0 md:bottom-0 md:z-40 md:w-[25rem] md:border-l md:border-slate-200 md:shadow-xl',
+            'xl:top-0 xl:shadow-none',
+          )}
         >
-          <header className="flex items-center gap-2 border-b border-slate-200 px-3 py-2">
-            <ChatIcon className="size-5 text-brand-800" />
+          <header className="flex items-center gap-3 border-b border-slate-200 px-4 py-3 xl:h-16 xl:py-0">
+            <span className="rounded-lg bg-brand-50 p-2 text-brand-800">
+              <ChatIcon className="size-5" />
+            </span>
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-slate-900">RailLink assistant</p>
               <p className="text-xs text-slate-600">English or 繁體中文 · confirms before booking</p>
             </div>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              className="tap inline-flex items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+            >
+              <XIcon className="size-5" />
+              <span className="sr-only">Hide panel</span>
+            </button>
           </header>
 
-          <div className="flex-1 space-y-3 overflow-y-auto px-3 py-3" aria-live="polite">
+          <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 px-4 py-4" aria-live="polite">
             {messages.length === 0 && (
               <p className="text-sm text-slate-600">
                 Ask for a train and a saved passenger. I will check with you before holding seats. Payment opens on the checkout page, not here.
@@ -130,15 +156,15 @@ export function ChatPanel() {
                 key={`${message.role}-${index}`}
                 className={
                   message.role === 'user'
-                    ? 'ml-8 rounded-2xl bg-brand-700 px-3 py-2 text-sm whitespace-pre-wrap text-white'
-                    : 'mr-6 rounded-2xl bg-slate-100 px-3 py-2 text-sm whitespace-pre-wrap text-slate-900'
+                    ? 'ml-10 rounded-lg bg-brand-700 px-3 py-2 text-sm whitespace-pre-wrap text-white'
+                    : 'mr-8 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm whitespace-pre-wrap text-slate-900'
                 }
               >
                 {message.content}
               </p>
             ))}
             {card && (
-              <div className="rounded-xl bg-brand-50 p-3 text-sm ring-1 ring-brand-700">
+              <div className="rounded-lg bg-white p-3 text-sm ring-1 ring-brand-700">
                 <p className="font-semibold text-brand-900">{card.title}</p>
                 <ul className="mt-1 space-y-0.5 text-slate-800">
                   {card.lines.map((line) => (
@@ -157,14 +183,14 @@ export function ChatPanel() {
             )}
             {busy && <p className="text-sm text-slate-600">{waitingInChinese ? '請稍等…' : 'One moment…'}</p>}
             {error && (
-              <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800 ring-1 ring-red-300">
+              <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 ring-1 ring-red-300">
                 {error}
               </p>
             )}
             <div ref={bottomRef} />
           </div>
 
-          <form onSubmit={onSubmit} className="flex gap-2 border-t border-slate-200 p-2">
+          <form onSubmit={onSubmit} className="pb-safe flex gap-2 border-t border-slate-200 bg-white p-3">
             <label htmlFor="assistant-message" className="sr-only">
               Message the assistant
             </label>
@@ -177,7 +203,7 @@ export function ChatPanel() {
               autoComplete="off"
               disabled={busy}
               placeholder={waitingInChinese ? '輸入訊息' : 'Message'}
-              className="tap min-w-0 flex-1 rounded-xl border border-slate-500 bg-white px-3 text-base text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100"
+              className="tap min-w-0 flex-1 rounded-lg border border-slate-500 bg-white px-3 text-base text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100"
             />
             <Button type="submit" disabled={busy || !draft.trim()}>
               Send
@@ -186,18 +212,21 @@ export function ChatPanel() {
         </section>
       )}
 
-      <button
-        type="button"
-        className="tap inline-flex items-center gap-2 rounded-full bg-brand-700 px-4 font-semibold text-white shadow-lg hover:bg-brand-800"
-        aria-expanded={open}
-        aria-controls="booking-assistant"
-        aria-label={open ? 'Close booking assistant' : 'Booking assistant'}
-        onClick={() => setOpen((value) => !value)}
-      >
-        <ChatIcon className="size-5" />
-        {open ? 'Close' : 'Chat'}
-      </button>
-    </div>
+      {/* Phones have no top-bar button, so the assistant opens from here. */}
+      {!open && (
+        <button
+          type="button"
+          className="tap fixed right-4 bottom-20 z-40 inline-flex items-center gap-2 rounded-full bg-brand-700 px-4 font-semibold text-white shadow-lg hover:bg-brand-800 md:hidden print:hidden"
+          aria-expanded={false}
+          aria-controls={id}
+          aria-label="Booking assistant"
+          onClick={() => setOpen(true)}
+        >
+          <ChatIcon className="size-5" />
+          Chat
+        </button>
+      )}
+    </>
   )
 }
 

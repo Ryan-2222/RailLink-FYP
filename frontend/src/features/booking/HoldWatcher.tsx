@@ -7,7 +7,7 @@ import { bookingHoldExpiresAt, holdStore, useHolds, type Hold } from '@/lib/hold
 import { useServerNow } from '@/lib/hooks'
 import { useBookings } from '@/lib/queries'
 import { stationLabel } from '@/lib/stations'
-import { Button, Dialog } from '@/components/ui'
+import { Button, cx, Dialog, SHELL_WIDTH } from '@/components/ui'
 import { HoldTimer } from './HoldTimer'
 
 /**
@@ -107,8 +107,8 @@ export function HoldWatcher() {
   return (
     <>
       {soonest && !onCheckout && (
-        <div className="border-b border-amber-300 bg-amber-50">
-          <div className="mx-auto flex max-w-3xl items-center justify-between gap-3 px-4 py-2 text-sm">
+        <div className="border-b border-amber-300 bg-amber-50 print:hidden">
+          <div className={cx(SHELL_WIDTH, 'flex items-center justify-between gap-3 py-2 text-sm')}>
             <p className="text-amber-950">
               <span className="font-semibold">Seats on hold</span> for {soonest.journey.trainCode} ·{' '}
               <HoldTimer expiresAt={soonest.expiresAt} compact />

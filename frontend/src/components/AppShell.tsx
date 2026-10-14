@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, Outlet, useLocation } from 'react-router'
 import { useSession } from '@/lib/auth'
 import { useOnline } from '@/lib/hooks'
@@ -7,21 +7,25 @@ import { syncServerClock } from '@/lib/api/endpoints'
 import { HoldWatcher } from '@/features/booking/HoldWatcher'
 import { ChatPanel } from '@/features/chat/ChatPanel'
 import { useWalletSync } from '@/features/tickets/walletSync'
-import { HomeIcon, ListIcon, OfflineIcon, ShieldIcon, TicketIcon, UserIcon, XIcon } from './icons'
-import { cx } from './ui'
+import { ChatIcon, HomeIcon, ListIcon, OfflineIcon, ShieldIcon, TicketIcon, UserIcon, XIcon } from './icons'
+import { cx, SHELL_WIDTH } from './ui'
 
-const tabs = [
+const journeyLinks = [
   { to: '/', label: 'Search', icon: HomeIcon, end: true },
   { to: '/tickets', label: 'Tickets', icon: TicketIcon },
   { to: '/orders', label: 'Orders', icon: ListIcon },
-  { to: '/account', label: 'Account', icon: UserIcon },
 ]
+const accountLink = { to: '/account', label: 'Account', icon: UserIcon, end: false }
+const adminLink = { to: '/admin', label: 'Admin', icon: ShieldIcon, end: false }
+
+const ASSISTANT_ID = 'booking-assistant'
 
 export function AppShell() {
   const session = useSession()
   const online = useOnline()
   const location = useLocation()
   const first = useRef(true)
+  const [assistantOpen, setAssistantOpen] = useState(false)
   useWalletSync()
 
   // Move focus to the new page's heading so screen readers announce it.
@@ -44,10 +48,14 @@ export function AppShell() {
     }
   }, [])
 
-  const items = session?.isAdmin ? [...tabs, { to: '/admin', label: 'Admin', icon: ShieldIcon }] : tabs
+  const sideLinks = session?.isAdmin ? [adminLink, accountLink] : [accountLink]
+  const tabs = session?.isAdmin ? [...journeyLinks, accountLink, adminLink] : [...journeyLinks, accountLink]
+  const docked = Boolean(session) && assistantOpen
 
   return (
-    <div className="flex min-h-dvh flex-col">
+    // On a wide screen the open assistant is a docked column, so the page
+    // makes room for it instead of sitting underneath.
+    <div className={cx('flex min-h-dvh flex-col', docked && 'xl:pr-[25rem]')}>
       <a
         href="#main"
         className="sr-only z-50 rounded-lg bg-white px-4 py-2 font-semibold text-brand-800 focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
@@ -55,25 +63,44 @@ export function AppShell() {
         Skip to content
       </a>
 
-      <header className="sticky top-0 z-30 bg-brand-800 text-white shadow">
-        <div className="mx-auto flex h-14 max-w-3xl items-center justify-between px-4">
-          <NavLink to="/" className="flex items-center gap-2 text-lg font-bold tracking-tight">
+      <header className="sticky top-0 z-30 border-b border-slate-200 bg-white print:hidden">
+        <div className={cx(SHELL_WIDTH, 'flex h-14 items-center gap-6 md:h-16')}>
+          <NavLink to="/" className="flex items-center gap-2 text-lg font-bold tracking-tight text-brand-900">
             <img src="/favicon.svg" alt="" className="size-7" />
             RailLink
           </NavLink>
-          <nav aria-label="Main" className="hidden md:block">
-            <ul className="flex gap-1">
-              {items.map((item) => (
+          <nav aria-label="Main" className="hidden min-w-0 flex-1 items-center justify-between gap-4 md:flex">
+            <ul className="flex items-center gap-1">
+              {journeyLinks.map((item) => (
                 <li key={item.to}>
-                  <NavLink
-                    to={item.to}
-                    end={item.end}
-                    className={({ isActive }) =>
-                      cx('tap inline-flex items-center rounded-lg px-3 font-medium', isActive ? 'bg-white/20' : 'hover:bg-white/10')
-                    }
+                  <TopLink {...item} />
+                </li>
+              ))}
+            </ul>
+            <ul className="flex items-center gap-1">
+              {session && (
+                <li>
+                  <button
+                    type="button"
+                    aria-expanded={assistantOpen}
+                    aria-controls={ASSISTANT_ID}
+                    aria-label={assistantOpen ? 'Close booking assistant' : 'Booking assistant'}
+                    onClick={() => setAssistantOpen((value) => !value)}
+                    className={cx(
+                      'tap inline-flex items-center gap-2 rounded-lg px-3 text-sm font-semibold ring-1 ring-inset',
+                      assistantOpen
+                        ? 'bg-brand-700 text-white ring-brand-700'
+                        : 'text-brand-800 ring-slate-300 hover:bg-brand-50',
+                    )}
                   >
-                    {item.label}
-                  </NavLink>
+                    <ChatIcon className="size-5" />
+                    Assistant
+                  </button>
+                </li>
+              )}
+              {sideLinks.map((item) => (
+                <li key={item.to}>
+                  <TopLink {...item} />
                 </li>
               ))}
             </ul>
@@ -81,7 +108,7 @@ export function AppShell() {
         </div>
         {!online && (
           <div role="status" className="bg-slate-900 text-white">
-            <p className="mx-auto flex max-w-3xl items-center gap-2 px-4 py-1.5 text-sm">
+            <p className={cx(SHELL_WIDTH, 'flex items-center gap-2 py-1.5 text-sm')}>
               <OfflineIcon className="size-4 shrink-0" />
               You are offline. Showing saved data; your paid tickets still open.
             </p>
@@ -91,13 +118,16 @@ export function AppShell() {
 
       <HoldWatcher />
 
-      <main id="main" className="mx-auto w-full max-w-3xl flex-1 px-4 pt-4 pb-28 md:pb-10">
+      <main id="main" className={cx(SHELL_WIDTH, 'flex-1 pt-5 pb-28 md:pt-6 md:pb-12 print:p-0')}>
         <Outlet />
       </main>
 
-      <nav aria-label="Main" className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-300 bg-white md:hidden">
-        <ul className="mx-auto grid max-w-3xl" style={{ gridTemplateColumns: `repeat(${items.length}, minmax(0, 1fr))` }}>
-          {items.map((item) => (
+      <nav
+        aria-label="Main"
+        className="pb-safe fixed inset-x-0 bottom-0 z-30 border-t border-slate-300 bg-white md:hidden print:hidden"
+      >
+        <ul className="mx-auto grid max-w-3xl" style={{ gridTemplateColumns: `repeat(${tabs.length}, minmax(0, 1fr))` }}>
+          {tabs.map((item) => (
             <li key={item.to}>
               <NavLink
                 to={item.to}
@@ -124,8 +154,26 @@ export function AppShell() {
       </nav>
 
       <Toaster />
-      {session && <ChatPanel />}
+      {session && <ChatPanel id={ASSISTANT_ID} open={assistantOpen} onOpenChange={setAssistantOpen} />}
     </div>
+  )
+}
+
+function TopLink({ to, label, icon: Icon, end }: (typeof journeyLinks)[number]) {
+  return (
+    <NavLink
+      to={to}
+      end={end}
+      className={({ isActive }) =>
+        cx(
+          'tap inline-flex items-center gap-2 rounded-lg px-3 text-sm font-semibold',
+          isActive ? 'bg-brand-50 text-brand-900' : 'text-slate-700 hover:bg-slate-100 hover:text-slate-900',
+        )
+      }
+    >
+      <Icon className="size-5" />
+      {label}
+    </NavLink>
   )
 }
 
@@ -134,14 +182,14 @@ function Toaster() {
   return (
     <div
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-20 z-40 flex flex-col items-center gap-2 px-4 md:bottom-6"
+      className="pointer-events-none fixed inset-x-0 bottom-20 z-50 flex flex-col items-center gap-2 px-4 md:bottom-6 print:hidden"
     >
       {toasts.map((t) => (
         <div
           key={t.id}
           role={t.kind === 'error' ? 'alert' : 'status'}
           className={cx(
-            'pointer-events-auto flex w-full max-w-md items-start gap-2 rounded-xl px-4 py-3 text-sm text-white shadow-lg',
+            'pointer-events-auto flex w-full max-w-md items-start gap-2 rounded-lg px-4 py-3 text-sm text-white shadow-lg',
             t.kind === 'error' ? 'bg-red-700' : t.kind === 'success' ? 'bg-green-800' : 'bg-slate-800',
           )}
         >

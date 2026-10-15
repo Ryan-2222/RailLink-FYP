@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     jwt_expire_minutes: int = 60 * 24
     cors_origins: str = "http://localhost:5173"
     hold_minutes: int = Field(default=10, gt=0, le=1440)
+    # 32-byte Ed25519 seed, base64. Empty means the key is derived from jwt_secret.
+    ticket_signing_key: str = ""
 
 
 settings = Settings()

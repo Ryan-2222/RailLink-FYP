@@ -31,18 +31,20 @@ export function AccountPage() {
   return (
     <>
       <PageHeader title="Account" subtitle={session.email} />
-      <div className="space-y-6">
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_24rem]">
         <SavedPassengers />
 
-        <Card as="section">
-          <SectionTitle>Sign out</SectionTitle>
-          <p className="mb-3 text-sm text-slate-700">Signing out removes your saved tickets and search data from this device.</p>
-          <Button variant="danger" onClick={() => setConfirmOut(true)}>
-            Sign out
-          </Button>
-        </Card>
+        <div className="space-y-4">
+          <Card as="section">
+            <SectionTitle>Sign out</SectionTitle>
+            <p className="mb-3 text-sm text-slate-700">Signing out removes your saved tickets and search data from this device.</p>
+            <Button variant="danger" onClick={() => setConfirmOut(true)}>
+              Sign out
+            </Button>
+          </Card>
 
-        {import.meta.env.DEV && <DeveloperPanel />}
+          {import.meta.env.DEV && <DeveloperPanel />}
+        </div>
       </div>
 
       <Dialog
@@ -88,12 +90,12 @@ function SavedPassengers() {
       {passengers.data?.length ? (
         <ul className="mb-4 divide-y divide-slate-200">
           {passengers.data.map((p) => (
-            <li key={p.id} className="flex items-center justify-between py-1">
-              <span>{p.name}</span>
+            <li key={p.id} className="flex items-center justify-between gap-3 py-1">
+              <span className="min-w-0 break-words">{p.name}</span>
               <button
                 type="button"
                 onClick={() => remove.mutate(p.id)}
-                className="tap inline-flex items-center justify-center rounded-xl text-red-700 hover:bg-red-50"
+                className="tap inline-flex shrink-0 items-center justify-center rounded-lg text-red-700 hover:bg-red-50"
               >
                 <TrashIcon className="size-5" />
                 <span className="sr-only">Remove {p.name}</span>
@@ -104,7 +106,7 @@ function SavedPassengers() {
       ) : (
         <p className="mb-4 text-sm text-slate-600">People you book for are listed here so you can pick them next time.</p>
       )}
-      <form onSubmit={submit} noValidate className="flex items-end gap-2">
+      <form onSubmit={submit} noValidate className="flex max-w-xl items-end gap-2">
         <Field className="flex-1" label="Add a passenger" value={name} onChange={(e) => setName(e.target.value)} error={error} maxLength={128} />
         <Button type="submit" variant="secondary">
           Add

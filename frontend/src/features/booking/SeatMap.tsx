@@ -12,9 +12,11 @@ export interface SeatMapProps {
   disabled?: boolean
   label: string
   onToggle: (seatNo: string) => void
+  /** The seat under the pointer or keyboard focus, as its spoken description. Null when there is none. */
+  onInspect?: (description: string | null) => void
 }
 
-export function SeatMap({ seats, selected, conflicts = [], disabled = false, label, onToggle }: SeatMapProps) {
+export function SeatMap({ seats, selected, conflicts = [], disabled = false, label, onToggle, onInspect }: SeatMapProps) {
   const rawId = useId()
   const uid = rawId.replace(/[^a-zA-Z0-9_-]/g, '')
   const layout = useMemo(() => buildLayout(seats), [seats])
@@ -185,8 +187,13 @@ export function SeatMap({ seats, selected, conflicts = [], disabled = false, lab
             onFocus={(el) => {
               setActive(no)
               setFocusRing(el.matches(':focus-visible') ? no : null)
+              onInspect?.(describeSeat(p.seat, isSelected))
             }}
-            onBlur={() => setFocusRing((f) => (f === no ? null : f))}
+            onBlur={() => {
+              setFocusRing((f) => (f === no ? null : f))
+              onInspect?.(null)
+            }}
+            onHover={(over) => onInspect?.(over ? describeSeat(p.seat, isSelected) : null)}
           />
         )
       })}
@@ -208,6 +215,7 @@ function SeatGlyph({
   onKeyDown,
   onFocus,
   onBlur,
+  onHover,
 }: {
   placed: Placed
   selected: boolean
@@ -222,6 +230,7 @@ function SeatGlyph({
   onKeyDown: (event: KeyboardEvent<SVGGElement>) => void
   onFocus: (el: SVGGElement) => void
   onBlur: () => void
+  onHover: (over: boolean) => void
 }) {
   const { seat, x, y } = placed
   const sold = seat.taken
@@ -253,6 +262,8 @@ function SeatGlyph({
       onKeyDown={onKeyDown}
       onFocus={(e) => onFocus(e.currentTarget)}
       onBlur={onBlur}
+      onMouseEnter={() => onHover(true)}
+      onMouseLeave={() => onHover(false)}
     >
       {/* Invisible hit area covering the whole cell. */}
       <rect x={x - 3} y={y - 3} width={SEAT + 6} height={SEAT + 6} fill="transparent" />

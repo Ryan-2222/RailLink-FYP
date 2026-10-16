@@ -184,103 +184,111 @@ function Checkout({ booking }: { booking: Booking }) {
       <PageHeader title="Review and pay" />
       <Steps current={3} />
 
-      <div className="space-y-4">
-        {value === 'expired' ? (
-          <Alert kind="error" title="Hold expired">
-            This hold has expired. The seats may be gone.{' '}
-            <Link to="/" className="font-semibold underline">
-              Search again
-            </Link>
-          </Alert>
-        ) : (
-          expiresAt !== undefined && <HoldTimer expiresAt={expiresAt} />
-        )}
-
-        <JourneySummary journey={journeyFromTickets(booking.tickets)} />
-
-        <Card>
-          <SectionTitle>Passengers</SectionTitle>
-          <ul className="divide-y divide-slate-200">
-            {booking.tickets.map((t) => (
-              <li key={t.id} className="flex justify-between gap-3 py-2">
-                <span>
-                  <span className="font-medium">{t.passenger_name}</span>
-                  <span className="block text-sm text-slate-600">
-                    {t.train_code} · {stationLabel(t.origin)} → {stationLabel(t.destination)}
-                  </span>
-                </span>
-                <span className="text-right">
-                  <span className="block font-semibold">Seat {t.seat_no}</span>
-                  <span className="text-sm text-slate-600">{formatMoney(t.fare)}</span>
-                </span>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-2 flex justify-between border-t border-slate-300 pt-3 text-lg font-bold">
-            <span>Total</span>
-            <span>{formatMoney(booking.total_fare)}</span>
-          </div>
-          <p className="mt-1 text-sm text-slate-600">Booking reference {booking.booking_ref}</p>
-          {(booking.contact_email || booking.contact_phone) && (
-            <p className="mt-1 text-sm text-slate-600">
-              {[booking.contact_email, booking.contact_phone].filter(Boolean).join(' · ')}
-            </p>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="min-w-0 space-y-4">
+          {value === 'expired' ? (
+            <Alert kind="error" title="Hold expired">
+              This hold has expired. The seats may be gone.{' '}
+              <Link to="/" className="font-semibold underline">
+                Search again
+              </Link>
+            </Alert>
+          ) : (
+            expiresAt !== undefined && <HoldTimer expiresAt={expiresAt} />
           )}
-        </Card>
 
-        {context.error && value !== 'expired' && <Alert kind="error">{context.error}</Alert>}
+          <JourneySummary journey={journeyFromTickets(booking.tickets)} />
 
-        {value !== 'expired' && (
           <Card>
-            <div className="flex items-start gap-3">
-              <ShieldIcon className="mt-0.5 shrink-0 text-brand-700" />
-              <p className="text-sm text-slate-700">
-                Sandbox only. Stripe’s test page asks for a card. Use 4242 4242 4242 4242, any future date, and any
-                CVC. No real charge is made.
-              </p>
+            <SectionTitle>Passengers</SectionTitle>
+            <ul className="divide-y divide-slate-200">
+              {booking.tickets.map((t) => (
+                <li key={t.id} className="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 py-2.5 sm:grid-cols-[minmax(0,1fr)_7rem_6rem] sm:items-center">
+                  <span className="min-w-0">
+                    <span className="font-medium">{t.passenger_name}</span>
+                    <span className="block text-sm text-slate-600">
+                      {t.train_code} · {stationLabel(t.origin)} → {stationLabel(t.destination)}
+                    </span>
+                  </span>
+                  <span className="text-right font-semibold sm:text-left">Seat {t.seat_no}</span>
+                  <span className="col-start-2 text-right text-sm text-slate-600 tabular-nums sm:col-start-3 sm:text-base sm:text-slate-900">
+                    {formatMoney(t.fare)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+            <div className="flex justify-between border-t border-slate-300 pt-3 text-lg font-bold">
+              <span>Total</span>
+              <span className="tabular-nums">{formatMoney(booking.total_fare)}</span>
             </div>
-            <Button
-              className="mt-4"
-              block
-              busy={value === 'paying' && !mockReady}
-              disabled={!online || cancelling}
-              onClick={() => {
-                payKind.current = 'stripe'
-                send({ type: 'PAY' })
-              }}
-            >
-              {paying
-                ? sessionId
-                  ? 'Confirming payment…'
-                  : 'Opening Stripe…'
-                : `Pay ${formatMoney(booking.total_fare)}`}
-            </Button>
-            {mockReady && (
+            <p className="mt-1 text-sm text-slate-600">Booking reference {booking.booking_ref}</p>
+            {(booking.contact_email || booking.contact_phone) && (
+              <p className="mt-1 text-sm text-slate-600">
+                {[booking.contact_email, booking.contact_phone].filter(Boolean).join(' · ')}
+              </p>
+            )}
+          </Card>
+        </div>
+
+        <aside className="space-y-4 lg:sticky lg:top-24">
+          {context.error && value !== 'expired' && <Alert kind="error">{context.error}</Alert>}
+
+          {value !== 'expired' && (
+            <Card>
+              <div className="mb-4 hidden items-baseline justify-between border-b border-slate-200 pb-3 lg:flex">
+                <span className="text-sm text-slate-600">Amount due</span>
+                <span className="text-2xl font-bold tabular-nums">{formatMoney(booking.total_fare)}</span>
+              </div>
+              <div className="flex items-start gap-3">
+                <ShieldIcon className="mt-0.5 shrink-0 text-brand-700" />
+                <p className="text-sm text-slate-700">
+                  Sandbox only. Stripe’s test page asks for a card. Use 4242 4242 4242 4242, any future date, and any
+                  CVC. No real charge is made.
+                </p>
+              </div>
               <Button
-                className="mt-2"
+                className="mt-4"
                 block
-                variant="secondary"
-                busy={value === 'paying'}
+                busy={value === 'paying' && !mockReady}
                 disabled={!online || cancelling}
                 onClick={() => {
-                  payKind.current = 'mock'
+                  payKind.current = 'stripe'
                   send({ type: 'PAY' })
                 }}
               >
-                {value === 'paying' ? 'Finishing test checkout…' : `Pay ${formatMoney(booking.total_fare)} with test checkout`}
+                {paying
+                  ? sessionId
+                    ? 'Confirming payment…'
+                    : 'Opening Stripe…'
+                  : `Pay ${formatMoney(booking.total_fare)}`}
               </Button>
-            )}
-            {!online && <p className="mt-2 text-sm text-slate-700">Connect to the internet to pay.</p>}
-            <CancelHoldButton
-              className="mt-2"
-              block
-              bookingRef={booking.booking_ref}
-              disabled={paying}
-              onBusyChange={setCancelling}
-              onDone={() => navigate('/orders', { replace: true })}
-            />
-          </Card>
-        )}
+              {mockReady && (
+                <Button
+                  className="mt-2"
+                  block
+                  variant="secondary"
+                  busy={value === 'paying'}
+                  disabled={!online || cancelling}
+                  onClick={() => {
+                    payKind.current = 'mock'
+                    send({ type: 'PAY' })
+                  }}
+                >
+                  {value === 'paying' ? 'Finishing test checkout…' : `Pay ${formatMoney(booking.total_fare)} with test checkout`}
+                </Button>
+              )}
+              {!online && <p className="mt-2 text-sm text-slate-700">Connect to the internet to pay.</p>}
+              <CancelHoldButton
+                className="mt-2"
+                block
+                bookingRef={booking.booking_ref}
+                disabled={paying}
+                onBusyChange={setCancelling}
+                onDone={() => navigate('/orders', { replace: true })}
+              />
+            </Card>
+          )}
+        </aside>
       </div>
     </>
   )
@@ -290,10 +298,10 @@ function Paid({ booking }: { booking: Booking }) {
   const paidTickets = [...booking.tickets].sort((a, b) => a.id - b.id)
   const trip = journeyFromTickets(paidTickets)
   return (
-    <>
+    <div className="mx-auto max-w-3xl">
       <PageHeader title="You’re booked" />
       <div className="space-y-4">
-        <div role="status" className="flex items-start gap-3 rounded-2xl bg-green-50 p-4 ring-1 ring-green-300">
+        <div role="status" className="flex items-start gap-3 rounded-lg bg-green-50 p-4 ring-1 ring-green-300">
           <span className="rounded-full bg-green-700 p-1.5 text-white">
             <CheckIcon />
           </span>
@@ -305,12 +313,12 @@ function Paid({ booking }: { booking: Booking }) {
             </p>
           </div>
         </div>
-        <ul className="space-y-2">
+        <ul className="divide-y divide-slate-200 overflow-hidden rounded-lg border border-slate-200 bg-white">
           {paidTickets.map((t) => (
             <li key={t.id}>
               <Link
                 to={`/tickets/${t.id}`}
-                className="flex items-center justify-between rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200 hover:ring-brand-600"
+                className="flex items-center justify-between gap-3 px-4 py-3 hover:bg-slate-50"
               >
                 <span>
                   <span className="font-semibold">{t.passenger_name}</span>
@@ -325,11 +333,11 @@ function Paid({ booking }: { booking: Booking }) {
         </ul>
         <Link
           to="/"
-          className="tap flex items-center justify-center rounded-xl font-semibold text-brand-800 underline underline-offset-2"
+          className="tap flex items-center justify-center rounded-lg font-semibold text-brand-800 underline underline-offset-2"
         >
           Book another trip
         </Link>
       </div>
-    </>
+    </div>
   )
 }

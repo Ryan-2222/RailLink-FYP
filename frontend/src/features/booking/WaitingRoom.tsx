@@ -57,7 +57,7 @@ export function WaitingRoom({ journey, onAdmitted }: { journey: Journey; onAdmit
         : `You are number ${place} in the queue. ${status?.ahead ?? place - 1} people are ahead of you.`
 
   return (
-    <>
+    <div className="mx-auto max-w-3xl">
       <PageHeader title="Waiting room" subtitle="We'll let you in when it is your turn to book." back />
       <div className="mb-4">
         <JourneySummary journey={journey} />
@@ -97,6 +97,6 @@ export function WaitingRoom({ journey, onAdmitted }: { journey: Journey; onAdmit
           </>
         )}
       </Card>
-    </>
+    </div>
   )
 }

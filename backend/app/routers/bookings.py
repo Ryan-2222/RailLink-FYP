@@ -1,13 +1,12 @@
 import secrets
-from datetime import timedelta, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy.orm import Session, joinedload
 
-from app.config import settings
 from app.db import get_db
 from app.deps import get_current_user
+from app.idempotency import KEY_HEADER, run_once
 from app.inventory import expire_reserved, overlaps_segment
 from app.models import (
     ACTIVE_TICKET_STATUSES,
@@ -18,10 +17,19 @@ from app.models import (
     seat_labels,
     segment_fare,
 )
-from app.schemas import BookingIn, BookingOut
-from app.serializers import ticket_out
+from app.payments import CheckoutPayment, amount_cents, create_checkout, refund_payment, retrieve_payment
+from app.schemas import BookingIn, BookingOut, CheckoutOut, ConfirmIn
+from app.serializers import hold_expires_at, ticket_out
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
+
+
+def _ticket_options():
+    return (
+        joinedload(Ticket.schedule).joinedload(Schedule.train),
+        joinedload(Ticket.board_stop).joinedload(ScheduleStop.station),
+        joinedload(Ticket.alight_stop).joinedload(ScheduleStop.station),
+    )
 
 
 def _booking_ref() -> str:
@@ -36,24 +44,17 @@ def _group(tickets: list[Ticket]) -> BookingOut:
         status=status_value,
         total_fare=sum((Decimal(t.fare) for t in tickets), Decimal("0.00")),
         tickets=[ticket_out(t) for t in tickets],
-        hold_expires_at=_hold_expires(tickets),
+        hold_expires_at=hold_expires_at(tickets),
     )
-
-
-def _hold_expires(tickets: list[Ticket]):
-    if any(ticket.status != "reserved" for ticket in tickets):
-        return None
-    created = min(ticket.created_at for ticket in tickets)
-    if created.tzinfo is None:
-        created = created.replace(tzinfo=timezone.utc)
-    return created + timedelta(minutes=settings.hold_minutes)
 
 
 def _owned_group(db: Session, booking_ref: str, user: User) -> list[Ticket]:
     tickets = (
         db.query(Ticket)
+        .options(*_ticket_options())
         .filter(Ticket.booking_ref == booking_ref, Ticket.user_id == user.id)
         .order_by(Ticket.id)
+        .with_for_update()
         .all()
     )
     if not tickets:
@@ -66,13 +67,28 @@ def create_booking(
     body: BookingIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> BookingOut:
+    idempotency_key: str | None = Header(default=None, alias=KEY_HEADER),
+) -> Response:
+    # expire_reserved commits, so it must run before the idempotency claim,
+    # which needs to be the transaction that the work then continues.
+    expire_reserved(db)
+    return run_once(
+        db,
+        user,
+        idempotency_key,
+        "POST",
+        "/bookings",
+        body.model_dump(),
+        lambda: (status.HTTP_201_CREATED, _create(body, db, user).model_dump(mode="json")),
+    )
+
+
+def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
     if len(body.seat_nos) != len(body.passenger_names):
         raise HTTPException(
             status.HTTP_400_BAD_REQUEST,
             "seat_nos and passenger_names must be the same length",
         )
-    expire_reserved(db)
     schedule = (
         db.query(Schedule)
         .options(
@@ -103,13 +119,14 @@ def create_booking(
     wanted = [s.strip().upper() for s in body.seat_nos]
     if len(set(wanted)) != len(wanted):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Duplicate seats in request")
-    valid = set(seat_labels(schedule.train.capacity))
+    valid = set(seat_labels(schedule.train.capacity, schedule.train.business_rows))
     unknown = [s for s in wanted if s not in valid]
     if unknown:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown seats: {unknown}")
 
-    # Phase 1: naive check-then-insert (no row lock). Phase 2 will add a
-    # transaction so two users cannot take the same seat at the same moment.
+    # Bookings on one run take turns from here until commit. The overlap
+    # check must run after this lock, or two requests can both see a seat free.
+    db.query(Schedule.id).filter(Schedule.id == schedule.id).with_for_update().one()
     taken = {
         row[0]
         for row in db.query(Ticket.seat_no)
@@ -143,7 +160,7 @@ def create_booking(
         )
         db.add(ticket)
         tickets.append(ticket)
-    db.commit()
+    db.flush()
     for ticket in tickets:
         db.refresh(ticket)
     return _group(tickets)
@@ -157,6 +174,7 @@ def list_bookings(
     expire_reserved(db)
     tickets = (
         db.query(Ticket)
+        .options(*_ticket_options())
         .filter(Ticket.user_id == user.id)
         .order_by(Ticket.id.desc())
         .all()
@@ -172,8 +190,79 @@ def pay_mock(
     booking_ref: str,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> BookingOut:
+    idempotency_key: str | None = Header(default=None, alias=KEY_HEADER),
+) -> Response:
     expire_reserved(db)
+    return run_once(
+        db,
+        user,
+        idempotency_key,
+        "POST",
+        f"/bookings/{booking_ref}/pay-mock",
+        {"booking_ref": booking_ref},
+        lambda: (status.HTTP_200_OK, _pay(booking_ref, db, user).model_dump(mode="json")),
+    )
+
+
+def fulfill_checkout(db: Session, payment: CheckoutPayment) -> BookingOut:
+    """Mark the booking paid from a Stripe session, or refund if the hold is gone."""
+    if payment.payment_status != "paid":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Payment is not complete")
+    if payment.currency != "hkd":
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is not in HKD")
+    user = db.get(User, payment.user_id)
+    if user is None or not payment.booking_ref:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is not for a known booking")
+    expire_reserved(db)
+    tickets = _owned_group(db, payment.booking_ref, user)
+    if amount_cents(tickets) != payment.amount_total:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The amount paid does not match this booking")
+    if any(ticket.status == "cancelled" for ticket in tickets):
+        if payment.payment_intent:
+            refund_payment(payment.payment_intent)
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "The hold ended before payment finished, so the test charge was refunded.",
+        )
+    result = _pay(payment.booking_ref, db, user)
+    db.commit()
+    return result
+
+
+@router.post("/{booking_ref}/checkout", response_model=CheckoutOut)
+def checkout(
+    booking_ref: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias=KEY_HEADER),
+) -> CheckoutOut:
+    expire_reserved(db)
+    tickets = _owned_group(db, booking_ref, user)
+    if any(ticket.status == "cancelled" for ticket in tickets):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot pay a cancelled booking")
+    if all(ticket.status == "paid" for ticket in tickets):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This booking is already paid")
+    if any(ticket.status != "reserved" for ticket in tickets):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This booking cannot be paid")
+    url = create_checkout(tickets, user, idempotency_key)
+    db.rollback()
+    return CheckoutOut(url=url)
+
+
+@router.post("/{booking_ref}/confirm", response_model=BookingOut)
+def confirm(
+    booking_ref: str,
+    body: ConfirmIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> BookingOut:
+    payment = retrieve_payment(body.session_id)
+    if payment.booking_ref != booking_ref or payment.user_id != user.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is for a different booking")
+    return fulfill_checkout(db, payment)
+
+
+def _pay(booking_ref: str, db: Session, user: User) -> BookingOut:
     tickets = _owned_group(db, booking_ref, user)
     if any(t.status == "cancelled" for t in tickets):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot pay a cancelled booking")
@@ -182,7 +271,7 @@ def pay_mock(
     for ticket in tickets:
         if ticket.status == "reserved":
             ticket.status = "paid"
-    db.commit()
+    db.flush()
     for ticket in tickets:
         db.refresh(ticket)
     return _group(tickets)

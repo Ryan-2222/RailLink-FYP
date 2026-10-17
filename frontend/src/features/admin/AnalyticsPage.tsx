@@ -6,7 +6,7 @@ import { errorMessage } from '@/lib/api/client'
 import type { AnalyticsRun, AnalyticsSegment } from '@/lib/api/types'
 import { addDays, formatDate, formatMoney, todayIso } from '@/lib/format'
 import { usePageTitle } from '@/lib/hooks'
-import { Alert, Button, Card, Empty, Field, LoadingList, PageHeader, SectionTitle, StatusChip } from '@/components/ui'
+import { Alert, Button, Card, Empty, Field, LoadingList, PageHeader, Panel, SectionTitle, StatusChip } from '@/components/ui'
 
 const loadText = new Intl.NumberFormat('en-HK', { maximumFractionDigits: 1 })
 
@@ -40,31 +40,31 @@ export function AnalyticsPage() {
         subtitle="Paid and checked-in tickets on trains running in these dates. A ticket counts as a seat sold on every hop the passenger rides. Load factor is the busiest hop."
       />
 
-      <div className="mb-3 grid gap-3 sm:grid-cols-2">
-        <Field label="From" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
-        <Field label="To" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
-      </div>
-      <div className="mb-4 flex flex-wrap gap-2">
-        <Button
-          variant="secondary"
-          onClick={() => {
-            const start = todayIso()
-            setFromDate(start)
-            setToDate(addDays(start, 6))
-          }}
-        >
-          Next 7 days
-        </Button>
-        <Button
-          variant="secondary"
-          onClick={() => {
-            const start = todayIso()
-            setFromDate(start)
-            setToDate(start)
-          }}
-        >
-          Today
-        </Button>
+      <div className="mb-4 flex flex-wrap items-end gap-3">
+        <Field className="min-w-40 flex-1 sm:max-w-52" label="From" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
+        <Field className="min-w-40 flex-1 sm:max-w-52" label="To" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+        <div className="flex flex-wrap gap-2">
+          <Button
+            variant="secondary"
+            onClick={() => {
+              const start = todayIso()
+              setFromDate(start)
+              setToDate(addDays(start, 6))
+            }}
+          >
+            Next 7 days
+          </Button>
+          <Button
+            variant="secondary"
+            onClick={() => {
+              const start = todayIso()
+              setFromDate(start)
+              setToDate(start)
+            }}
+          >
+            Today
+          </Button>
+        </div>
       </div>
 
       {reversed ? (
@@ -74,39 +74,38 @@ export function AnalyticsPage() {
       ) : report.isError ? (
         <Alert kind="error">{errorMessage(report.error)}</Alert>
       ) : summary ? (
-        <div className="space-y-6">
+        <div className="space-y-4">
           <section aria-label="Summary">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2 lg:grid-cols-4 lg:gap-4">
               <Card>
                 <p className="text-sm text-slate-600">Revenue</p>
-                <p className="mt-1 text-xl font-bold tabular-nums">{formatMoney(summary.revenue)}</p>
+                <p className="mt-1 text-xl font-bold tabular-nums lg:text-2xl">{formatMoney(summary.revenue)}</p>
               </Card>
               <Card>
                 <p className="text-sm text-slate-600">Seats sold</p>
-                <p className="mt-1 text-xl font-bold tabular-nums">{summary.seats_sold}</p>
+                <p className="mt-1 text-xl font-bold tabular-nums lg:text-2xl">{summary.seats_sold}</p>
               </Card>
               <Card>
                 <p className="text-sm text-slate-600">Load factor</p>
-                <p className="mt-1 text-xl font-bold tabular-nums">{loadLabel(summary.load_factor)}</p>
+                <p className="mt-1 text-xl font-bold tabular-nums lg:text-2xl">{loadLabel(summary.load_factor)}</p>
               </Card>
               <Card>
                 <p className="text-sm text-slate-600">Runs</p>
-                <p className="mt-1 text-xl font-bold tabular-nums">{summary.run_count}</p>
+                <p className="mt-1 text-xl font-bold tabular-nums lg:text-2xl">{summary.run_count}</p>
               </Card>
             </div>
-            <ul className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+            <ul className="mt-2 flex flex-wrap gap-2 lg:mt-4">
               {summary.tickets_by_status.map((row) => (
-                <li key={row.status} className="rounded-xl bg-white px-3 py-2 ring-1 ring-slate-200">
+                <li key={row.status} className="flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2">
                   <StatusChip status={row.status} />
-                  <p className="mt-1 text-lg font-semibold tabular-nums">{row.count}</p>
+                  <p className="font-semibold tabular-nums">{row.count}</p>
                 </li>
               ))}
             </ul>
           </section>
 
-          <section aria-labelledby="revenue-heading">
-            <SectionTitle id="revenue-heading">Revenue by day</SectionTitle>
-            <Card>
+          <div className="grid items-start gap-4 lg:grid-cols-2">
+            <Panel title="Revenue by day" titleId="revenue-heading">
               <ul className="space-y-3" aria-label="Revenue by service date">
                 {report.data.revenue_by_day.map((day) => (
                   <li key={day.service_date}>
@@ -119,39 +118,42 @@ export function AnalyticsPage() {
                   </li>
                 ))}
               </ul>
-            </Card>
-          </section>
+            </Panel>
+
+            <Panel title="Revenue by journey" titleId="pairs-heading" bodyClassName="">
+              {report.data.revenue_by_station_pair.length === 0 ? (
+                <div className="p-4">
+                  <Empty title="No paid tickets in this range" />
+                </div>
+              ) : (
+                <ul className="divide-y divide-slate-200">
+                  {report.data.revenue_by_station_pair.map((pair) => (
+                    <li
+                      key={`${pair.origin_code}-${pair.destination_code}`}
+                      className="flex flex-wrap items-baseline justify-between gap-x-4 px-4 py-2.5"
+                    >
+                      <p>
+                        <span className="font-medium">{pair.origin}</span>{' '}
+                        <span className="text-sm text-slate-600">to {pair.destination}</span>
+                      </p>
+                      <p className="text-sm tabular-nums">
+                        {pair.tickets} {pair.tickets === 1 ? 'ticket' : 'tickets'} · {formatMoney(pair.revenue)}
+                      </p>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </Panel>
+          </div>
 
           <section aria-labelledby="runs-heading">
             <SectionTitle id="runs-heading">Runs</SectionTitle>
             {report.data.runs.length === 0 ? (
               <Empty title="No trains in this range" />
             ) : (
-              <ul className="space-y-3">
+              <ul className="grid items-start gap-3 lg:grid-cols-2 lg:gap-4">
                 {report.data.runs.map((run) => (
                   <RunCard key={run.schedule_id} run={run} />
-                ))}
-              </ul>
-            )}
-          </section>
-
-          <section aria-labelledby="pairs-heading">
-            <SectionTitle id="pairs-heading">Revenue by journey</SectionTitle>
-            {report.data.revenue_by_station_pair.length === 0 ? (
-              <Empty title="No paid tickets in this range" />
-            ) : (
-              <ul className="space-y-2">
-                {report.data.revenue_by_station_pair.map((pair) => (
-                  <li
-                    key={`${pair.origin_code}-${pair.destination_code}`}
-                    className="rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200"
-                  >
-                    <p className="font-medium">{pair.origin}</p>
-                    <p className="text-sm text-slate-600">to {pair.destination}</p>
-                    <p className="mt-1 text-sm tabular-nums">
-                      {pair.tickets} {pair.tickets === 1 ? 'ticket' : 'tickets'} · {formatMoney(pair.revenue)}
-                    </p>
-                  </li>
                 ))}
               </ul>
             )}

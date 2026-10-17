@@ -436,7 +436,7 @@ function Booking({
                       <button
                         type="button"
                         onClick={() => send({ type: 'REMOVE_PASSENGER', index })}
-                        className="tap mb-0.5 inline-flex items-center justify-center rounded-xl text-red-700 hover:bg-red-50"
+                        className="tap mb-0.5 inline-flex items-center justify-center rounded-lg text-red-700 hover:bg-red-50"
                       >
                         <TrashIcon />
                         <span className="sr-only">Remove passenger {index + 1}</span>

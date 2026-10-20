@@ -102,7 +102,7 @@ export function LoginPage() {
         </Link>
       </p>
       {import.meta.env.DEV && (
-        <p className="mt-6 rounded-xl bg-slate-100 p-3 text-center text-sm text-slate-700">
+        <p className="mt-6 rounded-lg border border-slate-300 p-3 text-center text-sm text-slate-700">
           Demo: <code>user@example.com</code> / <code>user12345</code> · admin: <code>admin@example.com</code> /{' '}
           <code>admin123</code>
         </p>

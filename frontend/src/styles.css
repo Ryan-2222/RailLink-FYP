@@ -31,7 +31,7 @@
   }
 
   body {
-    @apply bg-slate-50 text-slate-900 antialiased;
+    @apply bg-slate-100 text-slate-900 antialiased;
   }
 
   :focus-visible {
@@ -52,6 +52,62 @@
 
   dialog::backdrop {
     background: rgb(15 23 42 / 0.6);
+  }
+
+  @media print {
+    body {
+      background: #ffffff;
+    }
+  }
+}
+
+@layer components {
+  /*
+   * One table style for the operations console and the departures board.
+   * With `stack`, a narrow screen shows each row as a labelled block, read
+   * from each cell's data-label, instead of scrolling sideways.
+   */
+  .data-table {
+    @apply w-full border-collapse text-left text-sm;
+  }
+
+  .data-table th {
+    @apply border-b border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold tracking-wide whitespace-nowrap text-slate-600 uppercase;
+  }
+
+  .data-table td {
+    @apply border-b border-slate-200 px-3 py-2.5 align-middle;
+  }
+
+  .data-table tbody tr:last-child td {
+    border-bottom-width: 0;
+  }
+
+  .data-table tbody tr:hover {
+    @apply bg-slate-50;
+  }
+
+  @media (width < 48rem) {
+    .data-table.stack thead {
+      @apply sr-only;
+    }
+
+    .data-table.stack tbody tr {
+      @apply block border-b border-slate-200 py-2;
+    }
+
+    .data-table.stack tbody tr:last-child {
+      border-bottom-width: 0;
+    }
+
+    .data-table.stack td {
+      @apply flex items-center justify-between gap-4 border-0 px-4 py-1 text-right;
+    }
+
+    .data-table.stack td[data-label]::before {
+      content: attr(data-label);
+      @apply shrink-0 text-left text-xs font-semibold tracking-wide text-slate-600 uppercase;
+    }
   }
 }
 

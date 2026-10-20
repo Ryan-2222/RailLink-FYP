@@ -56,7 +56,7 @@ export function HoldTimer({ expiresAt, compact = false }: { expiresAt: number; c
       )
     }
     return (
-      <section aria-labelledby="hold-timer-title" className="rounded-2xl bg-red-50 p-4 ring-1 ring-inset ring-red-300">
+      <section aria-labelledby="hold-timer-title" className="rounded-lg bg-red-50 p-4 ring-1 ring-inset ring-red-300">
         <h2 id="hold-timer-title" className="text-sm font-semibold text-red-800">
           Hold expired
         </h2>
@@ -89,7 +89,7 @@ export function HoldTimer({ expiresAt, compact = false }: { expiresAt: number; c
   return (
     <section
       aria-labelledby="hold-timer-title"
-      className={cx('rounded-2xl p-4 ring-1 ring-inset', urgent ? 'bg-red-50 ring-red-300' : 'bg-amber-50 ring-amber-300')}
+      className={cx('rounded-lg p-4 ring-1 ring-inset', urgent ? 'bg-red-50 ring-red-300' : 'bg-amber-50 ring-amber-300')}
     >
       <div className="flex items-center justify-between gap-3">
         <div>

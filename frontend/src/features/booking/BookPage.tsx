@@ -10,8 +10,9 @@ import { useMachine } from '@/lib/fsm'
 import { holdDeadline, holdStore, HOLD_MINUTES, type Journey } from '@/lib/holds'
 import { useOnline, usePageTitle } from '@/lib/hooks'
 import { keys, useAddPassenger, useSavedPassengers, useSchedule, useSeatMap, useTraffic } from '@/lib/queries'
+import { stationLabel } from '@/lib/stations'
 import { PlusIcon, TrashIcon } from '@/components/icons'
-import { Alert, Button, Card, Field, LoadingList, PageHeader, SectionTitle, Skeleton } from '@/components/ui'
+import { Alert, Button, Card, cx, Field, LoadingList, PageHeader, Panel, SectionTitle, Skeleton } from '@/components/ui'
 import { JourneySummary, journeyFrom, segmentFare, Steps } from './JourneySummary'
 import { initialSelect, MAX_PASSENGERS, passengerProblems, selectMachine } from './machines'
 import { SeatLegend, SeatMap } from './SeatMap'
@@ -206,6 +207,7 @@ function Booking({
   const [contactPhone, setContactPhone] = useState('')
   const nameRefs = useRef<(HTMLInputElement | null)[]>([])
   const [showErrors, setShowErrors] = useState(false)
+  const [inspected, setInspected] = useState<string | null>(null)
 
   const [state, send] = useMachine(selectMachine, () => initialSelect([''], twoLegs), {
     holding: (ctx, send) => {
@@ -345,6 +347,10 @@ function Booking({
     }
   }
 
+  const editingPassengers = value === 'passengers'
+  const party = context.passengers.length
+  const contactLine = [contactEmail.trim(), contactPhone.trim()].filter(Boolean).join(' · ')
+
   return (
     <>
       <PageHeader
@@ -356,149 +362,196 @@ function Booking({
         <JourneySummary journey={journey} />
       </div>
 
-      {value === 'passengers' && (
-        <form
-          noValidate
-          onSubmit={(e) => {
-            e.preventDefault()
-            next()
-          }}
-          className="space-y-4"
-        >
-          {context.error && showErrors && <Alert kind="error">{context.error}</Alert>}
+      {/*
+        One workspace. On a wide screen the passengers, the seat map, and the
+        price sit side by side; the state machine still decides which of them
+        can be edited. Narrower screens show the active step and the price.
+      */}
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[22rem_minmax(0,1fr)_20rem]">
+        {editingPassengers ? (
+          <form
+            noValidate
+            onSubmit={(e) => {
+              e.preventDefault()
+              next()
+            }}
+            className="space-y-4"
+          >
+            {context.error && showErrors && <Alert kind="error">{context.error}</Alert>}
 
-          {saved.data && saved.data.length > 0 && (
-            <section aria-labelledby="saved-title">
-              <SectionTitle id="saved-title">Saved passengers</SectionTitle>
-              <ul className="flex flex-wrap gap-2">
-                {saved.data.map((p) => {
-                  const added = context.passengers.some((n) => n.trim().toLowerCase() === p.name.toLowerCase())
-                  return (
-                    <li key={p.id}>
+            {saved.data && saved.data.length > 0 && (
+              <section aria-labelledby="saved-title">
+                <SectionTitle id="saved-title">Saved passengers</SectionTitle>
+                <ul className="flex flex-wrap gap-2">
+                  {saved.data.map((p) => {
+                    const added = context.passengers.some((n) => n.trim().toLowerCase() === p.name.toLowerCase())
+                    return (
+                      <li key={p.id}>
+                        <button
+                          type="button"
+                          aria-pressed={added}
+                          disabled={!added && context.passengers.filter((n) => n.trim()).length >= MAX_PASSENGERS}
+                          onClick={() => {
+                            if (added) {
+                              const index = context.passengers.findIndex((n) => n.trim().toLowerCase() === p.name.toLowerCase())
+                              if (context.passengers.length > 1) send({ type: 'REMOVE_PASSENGER', index })
+                              else send({ type: 'SET_NAME', index, name: '' })
+                            } else {
+                              send({ type: 'ADD_PASSENGER', name: p.name })
+                            }
+                          }}
+                          className={
+                            added
+                              ? 'tap rounded-full bg-brand-700 px-4 font-medium text-white'
+                              : 'tap rounded-full bg-white px-4 font-medium text-slate-800 ring-1 ring-slate-400 disabled:text-slate-400'
+                          }
+                        >
+                          <span aria-hidden="true">{added ? '✓ ' : '+ '}</span>
+                          {p.name}
+                        </button>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </section>
+            )}
+
+            <Card>
+              <ul className="space-y-4">
+                {context.passengers.map((name, index) => (
+                  <li key={index} className="flex items-end gap-2">
+                    <Field
+                      ref={(el) => {
+                        nameRefs.current[index] = el
+                      }}
+                      className="flex-1"
+                      label={`Passenger ${index + 1} full name`}
+                      autoComplete={index === 0 ? 'name' : 'off'}
+                      value={name}
+                      maxLength={128}
+                      onChange={(e) => send({ type: 'SET_NAME', index, name: e.target.value })}
+                      error={showErrors ? problems[index] || undefined : undefined}
+                    />
+                    {context.passengers.length > 1 && (
                       <button
                         type="button"
-                        aria-pressed={added}
-                        disabled={!added && context.passengers.filter((n) => n.trim()).length >= MAX_PASSENGERS}
-                        onClick={() => {
-                          if (added) {
-                            const index = context.passengers.findIndex((n) => n.trim().toLowerCase() === p.name.toLowerCase())
-                            if (context.passengers.length > 1) send({ type: 'REMOVE_PASSENGER', index })
-                            else send({ type: 'SET_NAME', index, name: '' })
-                          } else {
-                            send({ type: 'ADD_PASSENGER', name: p.name })
-                          }
-                        }}
-                        className={
-                          added
-                            ? 'tap rounded-full bg-brand-700 px-4 font-medium text-white'
-                            : 'tap rounded-full bg-white px-4 font-medium text-slate-800 ring-1 ring-slate-400 disabled:text-slate-400'
-                        }
+                        onClick={() => send({ type: 'REMOVE_PASSENGER', index })}
+                        className="tap mb-0.5 inline-flex items-center justify-center rounded-lg text-red-700 hover:bg-red-50"
                       >
-                        <span aria-hidden="true">{added ? '✓ ' : '+ '}</span>
-                        {p.name}
+                        <TrashIcon />
+                        <span className="sr-only">Remove passenger {index + 1}</span>
                       </button>
-                    </li>
-                  )
-                })}
+                    )}
+                  </li>
+                ))}
               </ul>
-            </section>
-          )}
+              <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
+                <Button
+                  variant="secondary"
+                  disabled={context.passengers.length >= MAX_PASSENGERS}
+                  onClick={() => {
+                    setShowErrors(false)
+                    focusNewRow.current = true
+                    send({ type: 'ADD_PASSENGER' })
+                  }}
+                >
+                  <PlusIcon className="size-5" />
+                  Add passenger
+                </Button>
+                <span className="text-sm text-slate-600">Up to {MAX_PASSENGERS} per booking</span>
+              </div>
+              <div className="mt-4 grid gap-4 sm:grid-cols-2">
+                <Field
+                  label="Contact email"
+                  type="email"
+                  autoComplete="email"
+                  value={contactEmail}
+                  onChange={(e) => setContactEmail(e.target.value)}
+                  error={showErrors ? contact.email : undefined}
+                />
+                <Field
+                  label="Contact phone"
+                  type="tel"
+                  autoComplete="tel"
+                  value={contactPhone}
+                  onChange={(e) => setContactPhone(e.target.value)}
+                  error={showErrors ? contact.phone : undefined}
+                />
+              </div>
+              <label className="mt-4 flex min-h-11 items-center gap-3 text-slate-800">
+                <input
+                  type="checkbox"
+                  checked={rememberNames}
+                  onChange={(e) => setRememberNames(e.target.checked)}
+                  className="size-5 accent-brand-700"
+                />
+                Save these passengers for next time
+              </label>
+            </Card>
 
-          <Card>
-            <ul className="space-y-4">
-              {context.passengers.map((name, index) => (
-                <li key={index} className="flex items-end gap-2">
-                  <Field
-                    ref={(el) => {
-                      nameRefs.current[index] = el
-                    }}
-                    className="flex-1"
-                    label={`Passenger ${index + 1} full name`}
-                    autoComplete={index === 0 ? 'name' : 'off'}
-                    value={name}
-                    maxLength={128}
-                    onChange={(e) => send({ type: 'SET_NAME', index, name: e.target.value })}
-                    error={showErrors ? problems[index] || undefined : undefined}
-                  />
-                  {context.passengers.length > 1 && (
-                    <button
-                      type="button"
-                      onClick={() => send({ type: 'REMOVE_PASSENGER', index })}
-                      className="tap mb-0.5 inline-flex items-center justify-center rounded-xl text-red-700 hover:bg-red-50"
-                    >
-                      <TrashIcon />
-                      <span className="sr-only">Remove passenger {index + 1}</span>
-                    </button>
-                  )}
+            <div className="sticky bottom-20 z-10 md:bottom-4 lg:static">
+              <Button type="submit" block>
+                Continue to seats
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <Panel
+            title="Passengers"
+            className="hidden xl:block"
+            action={
+              value === 'seats' && (
+                <Button variant="ghost" size="sm" onClick={() => send({ type: 'BACK' })}>
+                  Edit<span className="sr-only"> passengers</span>
+                </Button>
+              )
+            }
+          >
+            <ol className="space-y-1">
+              {context.passengers.map((name, i) => (
+                <li key={i} className="flex gap-2">
+                  <span className="w-5 shrink-0 text-slate-500 tabular-nums">{i + 1}.</span>
+                  <span className="min-w-0 break-words font-medium">{name}</span>
                 </li>
               ))}
-            </ul>
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-2">
-              <Button
-                variant="secondary"
-                disabled={context.passengers.length >= MAX_PASSENGERS}
-                onClick={() => {
-                  setShowErrors(false)
-                  focusNewRow.current = true
-                  send({ type: 'ADD_PASSENGER' })
-                }}
-              >
-                <PlusIcon className="size-5" />
-                Add passenger
-              </Button>
-              <span className="text-sm text-slate-600">Up to {MAX_PASSENGERS} per booking</span>
-            </div>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              <Field
-                label="Contact email"
-                type="email"
-                autoComplete="email"
-                value={contactEmail}
-                onChange={(e) => setContactEmail(e.target.value)}
-                error={showErrors ? contact.email : undefined}
-              />
-              <Field
-                label="Contact phone"
-                type="tel"
-                autoComplete="tel"
-                value={contactPhone}
-                onChange={(e) => setContactPhone(e.target.value)}
-                error={showErrors ? contact.phone : undefined}
-              />
-            </div>
-            <label className="mt-4 flex min-h-11 items-center gap-3 text-slate-800">
-              <input
-                type="checkbox"
-                checked={rememberNames}
-                onChange={(e) => setRememberNames(e.target.checked)}
-                className="size-5 accent-brand-700"
-              />
-              Save these passengers for next time
-            </label>
-          </Card>
+            </ol>
+            {contactLine && <p className="mt-3 break-words text-sm text-slate-600">{contactLine}</p>}
+          </Panel>
+        )}
 
-          <div className="sticky bottom-20 z-10 md:bottom-4">
-            <Button type="submit" block>
-              Continue to seats
-            </Button>
-          </div>
-        </form>
-      )}
-
-      {choosingSeats && (
-        <div className="space-y-4">
-          {context.error && <Alert kind="error">{context.error}</Alert>}
-          {!online && (
+        <div className={cx('min-w-0 space-y-4', editingPassengers && 'hidden xl:block')}>
+          {choosingSeats && context.error && <Alert kind="error">{context.error}</Alert>}
+          {choosingSeats && !online && (
             <Alert kind="warning" title="You are offline">
               Seats cannot be held without a connection. The map may be out of date.
             </Alert>
           )}
 
           <Card>
+            {twoLegs && (
+              <ol aria-label="Trains on this journey" className="mb-4 grid grid-cols-2 gap-2 text-sm">
+                {legs.map((leg, i) => {
+                  const current = (i === 1) === onSecond
+                  return (
+                    <li
+                      key={leg.scheduleId}
+                      aria-current={current ? 'step' : undefined}
+                      className={cx(
+                        'rounded-lg px-3 py-2 ring-1 ring-inset',
+                        current ? 'bg-brand-50 text-brand-900 ring-brand-700' : 'text-slate-600 ring-slate-300',
+                      )}
+                    >
+                      <span className="block text-xs">Train {i + 1}</span>
+                      <span className="font-semibold">{leg.trainCode}</span> {stationLabel(leg.origin)} → {stationLabel(leg.destination)}
+                    </li>
+                  )
+                })}
+              </ol>
+            )}
             {soldOut && (
               <p
                 role="status"
-                className="mb-3 rounded-xl bg-red-50 px-4 py-3 text-sm font-semibold text-red-800 ring-1 ring-inset ring-red-300"
+                className="mb-3 rounded-lg bg-red-50 px-4 py-3 text-sm font-semibold text-red-800 ring-1 ring-inset ring-red-300"
               >
                 {SOLD_OUT_SENTENCE}
               </p>
@@ -519,65 +572,94 @@ function Booking({
                   seats={seatMap.data?.seats ?? []}
                   selected={chosenSeats}
                   conflicts={context.conflicts}
-                  disabled={holdingNow || soldOut}
+                  disabled={holdingNow || soldOut || editingPassengers}
                   label={
                     soldOut
                       ? `Seat map for ${active.trainCode}. ${SOLD_OUT_SENTENCE}`
-                      : `Seat map for ${active.trainCode}. Choose ${context.passengers.length} seat${context.passengers.length > 1 ? 's' : ''}.`
+                      : editingPassengers
+                        ? `Seat map for ${active.trainCode}. Seats can be chosen after the passengers are entered.`
+                        : `Seat map for ${active.trainCode}. Choose ${party} seat${party > 1 ? 's' : ''}.`
                   }
                   onToggle={(seatNo) => send({ type: 'TOGGLE_SEAT', seatNo })}
+                  onInspect={setInspected}
                 />
               )}
             </div>
+            {/* Sighted pointer users only: the same words are each seat's accessible name. */}
+            <p aria-hidden="true" className="mt-3 hidden min-h-5 text-center text-sm text-slate-600 lg:block">
+              {inspected ??
+                (editingPassengers
+                  ? 'Seats can be chosen after the passengers are entered.'
+                  : 'Point at a seat to see where it is.')}
+            </p>
           </Card>
+        </div>
 
+        {/* Below the desktop width its two boxes join the page flow, so the action bar can stay in view over the map. */}
+        <aside className={cx('lg:sticky lg:top-24 lg:block lg:space-y-4', editingPassengers ? 'hidden' : 'contents')}>
           <Card>
             <SectionTitle>Seat for each passenger</SectionTitle>
             <ol className="space-y-1">
               {context.passengers.map((name, i) => (
-                <li key={i} className="flex justify-between gap-2">
-                  <span>{name}</span>
-                  <span className={chosenSeats[i] ? 'font-semibold' : 'text-slate-600'}>
-                    {chosenSeats[i] ? `Seat ${chosenSeats[i]}` : 'Not chosen'}
-                  </span>
+                <li key={i} className="flex justify-between gap-3">
+                  <span className="min-w-0 break-words">{name.trim() || `Passenger ${i + 1}`}</span>
+                  {twoLegs ? (
+                    <span className="shrink-0 text-right text-sm">
+                      {[context.seats[i], context.seats2[i]].map((seat, leg) => (
+                        <span key={leg} className={cx('block', seat ? 'font-semibold' : 'text-slate-600')}>
+                          {legs[leg].trainCode} · {seat ? `Seat ${seat}` : 'Not chosen'}
+                        </span>
+                      ))}
+                    </span>
+                  ) : (
+                    <span className={cx('shrink-0', chosenSeats[i] ? 'font-semibold' : 'text-slate-600')}>
+                      {chosenSeats[i] ? `Seat ${chosenSeats[i]}` : 'Not chosen'}
+                    </span>
+                  )}
                 </li>
               ))}
             </ol>
           </Card>
 
-          <div className="sticky bottom-20 z-10 rounded-2xl bg-white p-3 shadow-lg ring-1 ring-slate-200 md:bottom-4">
-            <p role="status" className="mb-2 text-sm font-medium text-amber-900 empty:hidden">
-              {context.notice}
-            </p>
+          <div className="sticky bottom-20 z-10 rounded-lg bg-white p-3 shadow-lg ring-1 ring-slate-200 md:bottom-4 lg:static lg:p-4 lg:shadow-none">
+            {choosingSeats && (
+              <p role="status" className="mb-2 text-sm font-medium text-amber-900 empty:hidden">
+                {context.notice}
+              </p>
+            )}
             <div className="mb-2 flex items-baseline justify-between">
               <span className="text-sm text-slate-700">
-                {context.passengers.length} × {formatMoney(fare)}
+                {party} × {formatMoney(fare)}
                 {twoLegs ? ' for both trains' : ''}
               </span>
-              <span className="text-xl font-bold">{formatMoney(fare * context.passengers.length)}</span>
+              <span className="text-xl font-bold tabular-nums">{formatMoney(fare * party)}</span>
             </div>
-            <div className="flex gap-2">
-              <Button variant="secondary" disabled={holdingNow} onClick={() => send({ type: 'BACK' })}>
-                Back
-              </Button>
-              <Button
-                className="flex-1"
-                busy={holdingNow}
-                disabled={!online || soldOut}
-                onClick={() => send({ type: 'SUBMIT' })}
-              >
-                {holdingNow
-                  ? queueMode
-                    ? 'Queuing your booking…'
-                    : 'Holding seats…'
-                  : twoLegs && value === 'seats'
-                    ? 'Continue to the next train'
-                    : `Hold ${context.passengers.length > 1 ? `${context.passengers.length} seats` : 'seat'} for ${HOLD_MINUTES} min`}
-              </Button>
-            </div>
+            {choosingSeats ? (
+              <div className="flex gap-2">
+                <Button variant="secondary" disabled={holdingNow} onClick={() => send({ type: 'BACK' })}>
+                  Back
+                </Button>
+                <Button
+                  className="flex-1"
+                  busy={holdingNow}
+                  disabled={!online || soldOut}
+                  onClick={() => send({ type: 'SUBMIT' })}
+                >
+                  {holdingNow
+                    ? queueMode
+                      ? 'Queuing your booking…'
+                      : 'Holding seats…'
+                    : twoLegs && value === 'seats'
+                      ? 'Continue to the next train'
+                      : `Hold ${party > 1 ? `${party} seats` : 'seat'} for ${HOLD_MINUTES} min`}
+                </Button>
+              </div>
+            ) : (
+              <p className="text-sm text-slate-600">Nothing is held until you choose seats and press hold.</p>
+            )}
           </div>
-        </div>
-      )}
+        </aside>
+      </div>
     </>
   )
 }

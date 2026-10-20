@@ -5,7 +5,7 @@ import { Empty, PageHeader } from '@/components/ui'
 export function NotFoundPage() {
   usePageTitle('Page not found')
   return (
-    <>
+    <div className="mx-auto max-w-3xl">
       <PageHeader title="Page not found" />
       <Empty
         title="There is nothing at this address"
@@ -15,6 +15,6 @@ export function NotFoundPage() {
           </Link>
         }
       />
-    </>
+    </div>
   )
 }

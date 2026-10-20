@@ -14,6 +14,20 @@ export function useOnline() {
   return useSyncExternalStore(subscribeOnline, () => navigator.onLine)
 }
 
+/** True while the CSS media query matches. Used where a layout needs different content, not only different styles. */
+export function useMediaQuery(query: string) {
+  return useSyncExternalStore(
+    (listener) => {
+      const list = window.matchMedia(query)
+      list.addEventListener('change', listener)
+      return () => list.removeEventListener('change', listener)
+    },
+    () => window.matchMedia(query).matches,
+  )
+}
+
+export const DESKTOP = '(min-width: 64rem)'
+
 export function usePageTitle(title: string) {
   useEffect(() => {
     document.title = `${title} · RailLink`

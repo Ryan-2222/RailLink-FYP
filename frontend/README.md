@@ -1,7 +1,7 @@
 # RailLink web client
 
-React 19 + TypeScript + Vite + Tailwind CSS v4. Phone-first, installable (PWA),
-and usable offline for paid tickets. The client calls `/api` on its own origin.
+React 19 + TypeScript + Vite + Tailwind CSS v4. Desktop-first and responsive
+down to a phone browser, installable (PWA), and usable offline for paid tickets. The client calls `/api` on its own origin.
 The Vite dev server proxies that to the API. The Docker image does the same
 with nginx.
 
@@ -46,6 +46,21 @@ npm run build && npm run preview   # http://localhost:4173
 
 To try it on a phone on the same Wi-Fi: `npm run dev -- --host`, then open the
 printed LAN address.
+
+## Layout
+
+The same routes and the same markup serve every width. Only the arrangement changes.
+
+| Width | Arrangement |
+| --- | --- |
+| Under 768px | One column, bottom tab bar, assistant as a full-screen sheet |
+| 768px and up | Top navigation, assistant as a panel over the right edge |
+| 1024px and up | Two panes: results with a filter rail, booking with a price column, tickets as list and pass, admin with a sidebar |
+| 1280px and up | Three panes on results and booking. The results list uses timetable columns once its pane is wide enough; otherwise each journey keeps its train and change on the card. The assistant docks beside the page instead of covering it |
+
+Shared pieces are in `src/components/ui.tsx` (`Panel`, `SHELL_WIDTH`) and the
+`data-table` class in `src/styles.css`, which turns table rows into labelled
+blocks on a phone.
 
 ## Where each requirement lives
 

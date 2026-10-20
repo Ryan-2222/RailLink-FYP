@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useId, useMemo, useState, type FormEvent } from 'react'
+import { useId, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, NavLink, Route, Routes, useNavigate, useParams } from 'react-router'
 import { api } from '@/lib/api/endpoints'
 import { errorMessage } from '@/lib/api/client'
@@ -9,7 +9,9 @@ import { stationLabel } from '@/lib/stations'
 import { usePageTitle } from '@/lib/hooks'
 import { toast } from '@/lib/toast'
 import { PlusIcon, TrashIcon } from '@/components/icons'
-import { Alert, Button, Card, cx, Dialog, Empty, Field, LoadingList, PageHeader, StatusChip } from '@/components/ui'
+import { Alert, Button, Card, cx, Dialog, Empty, Field, LoadingList, PageHeader, SelectField, StatusChip } from '@/components/ui'
+
+const TABLE_FRAME = 'overflow-x-auto rounded-lg border border-slate-200 bg-white'
 import { AnalyticsPage } from './AnalyticsPage'
 import { GatePage } from './GatePage'
 
@@ -33,17 +35,25 @@ const sections = [
 
 export default function AdminRoutes() {
   return (
-    <>
-      <nav aria-label="Admin sections" className="-mx-4 mb-4 overflow-x-auto px-4">
-        <ul className="flex gap-2">
+    <div className="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:items-start lg:gap-6">
+      <nav
+        aria-label="Admin sections"
+        className="-mx-4 mb-4 overflow-x-auto px-4 lg:sticky lg:top-24 lg:mx-0 lg:mb-0 lg:overflow-visible lg:rounded-lg lg:border lg:border-slate-200 lg:bg-white lg:p-2"
+      >
+        <p aria-hidden="true" className="hidden px-3 pt-1 pb-2 text-xs font-semibold tracking-wide text-slate-600 uppercase lg:block">
+          Operations
+        </p>
+        <ul className="flex gap-2 lg:flex-col lg:gap-0.5">
           {sections.map((s) => (
             <li key={s.to}>
               <NavLink
                 to={`/admin/${s.to}`}
                 className={({ isActive }) =>
                   cx(
-                    'tap inline-flex items-center rounded-full px-4 font-medium ring-1',
-                    isActive ? 'bg-brand-700 text-white ring-brand-700' : 'bg-white text-slate-800 ring-slate-400',
+                    'tap inline-flex items-center rounded-full px-4 font-medium ring-1 lg:flex lg:min-h-10 lg:rounded-md lg:px-3 lg:ring-0',
+                    isActive
+                      ? 'bg-brand-700 text-white ring-brand-700 lg:bg-brand-50 lg:font-semibold lg:text-brand-900'
+                      : 'bg-white text-slate-800 ring-slate-400 lg:hover:bg-slate-100',
                   )
                 }
               >
@@ -53,19 +63,21 @@ export default function AdminRoutes() {
           ))}
         </ul>
       </nav>
-      <Routes>
-        <Route index element={<Navigate to="gate" replace />} />
-        <Route path="gate" element={<GatePage />} />
-        <Route path="analytics" element={<AnalyticsPage />} />
-        <Route path="stations" element={<StationsAdmin />} />
-        <Route path="trains" element={<TrainsAdmin />} />
-        <Route path="runs" element={<RunsAdmin />} />
-        <Route path="runs/new" element={<RunForm />} />
-        <Route path="runs/:id" element={<RunForm />} />
-        <Route path="tickets" element={<TicketsAdmin />} />
-        <Route path="audit" element={<AuditAdmin />} />
-      </Routes>
-    </>
+      <div className="min-w-0">
+        <Routes>
+          <Route index element={<Navigate to="gate" replace />} />
+          <Route path="gate" element={<GatePage />} />
+          <Route path="analytics" element={<AnalyticsPage />} />
+          <Route path="stations" element={<StationsAdmin />} />
+          <Route path="trains" element={<TrainsAdmin />} />
+          <Route path="runs" element={<RunsAdmin />} />
+          <Route path="runs/new" element={<RunForm />} />
+          <Route path="runs/:id" element={<RunForm />} />
+          <Route path="tickets" element={<TicketsAdmin />} />
+          <Route path="audit" element={<AuditAdmin />} />
+        </Routes>
+      </div>
+    </div>
   )
 }
 
@@ -75,6 +87,9 @@ interface Column<T> {
   key: keyof T & string
   label: string
   type?: 'text' | 'number'
+  /** Column heading in the table, when the form label is too long for one. */
+  heading?: string
+  render?: (item: T) => ReactNode
 }
 
 function EditableList<T extends { id: number }>({
@@ -152,34 +167,59 @@ function EditableList<T extends { id: number }>({
       ) : list.data.length === 0 ? (
         <Empty title={`No ${title.toLowerCase()} yet`} />
       ) : (
-        <ul className="divide-y divide-slate-200 rounded-2xl bg-white ring-1 ring-slate-200">
-          {list.data.map((item) => (
-            <li key={item.id} className="flex items-center gap-2 px-4 py-2">
-              <span className="flex-1">{describe(item)}</span>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  save.reset()
-                  const { id, ...values } = item
-                  setEditing({ id, values: values as Omit<T, 'id'> })
-                }}
-              >
-                Edit<span className="sr-only"> {describe(item)}</span>
-              </Button>
-              <button
-                type="button"
-                onClick={() => {
-                  del.reset()
-                  setDeleting(item)
-                }}
-                className="tap inline-flex items-center justify-center rounded-xl text-red-700 hover:bg-red-50"
-              >
-                <TrashIcon className="size-5" />
-                <span className="sr-only">Delete {describe(item)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className={TABLE_FRAME}>
+          <table className="data-table">
+            <thead>
+              <tr>
+                {columns.map((c) => (
+                  <th key={c.key} scope="col" className={c.type === 'number' ? 'text-right' : undefined}>
+                    {c.heading ?? c.label}
+                  </th>
+                ))}
+                <th scope="col" className="text-right">
+                  Actions
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.data.map((item) => (
+                <tr key={item.id}>
+                  {columns.map((c, i) => (
+                    <td key={c.key} className={cx(c.type === 'number' && 'text-right tabular-nums', i === 0 && 'font-semibold')}>
+                      {c.render ? c.render(item) : String(item[c.key])}
+                    </td>
+                  ))}
+                  <td>
+                    <div className="flex items-center justify-end gap-1">
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => {
+                          save.reset()
+                          const { id, ...values } = item
+                          setEditing({ id, values: values as Omit<T, 'id'> })
+                        }}
+                      >
+                        Edit<span className="sr-only"> {describe(item)}</span>
+                      </Button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          del.reset()
+                          setDeleting(item)
+                        }}
+                        className="inline-flex size-11 items-center justify-center rounded-lg text-red-700 hover:bg-red-50 pointer-fine:size-9"
+                      >
+                        <TrashIcon className="size-5" />
+                        <span className="sr-only">Delete {describe(item)}</span>
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
 
       <Dialog
@@ -251,7 +291,7 @@ function StationsAdmin() {
       remove={api.admin.deleteStation}
       columns={[
         { key: 'code', label: 'Code' },
-        { key: 'name', label: 'Name' },
+        { key: 'name', label: 'Name', render: (s) => stationLabel(s.name) },
       ]}
       blank={{ code: '', name: '' }}
       describe={(s) => `${stationLabel(s.name)} (${s.code})`}
@@ -272,7 +312,7 @@ function TrainsAdmin() {
       columns={[
         { key: 'code', label: 'Train code' },
         { key: 'capacity', label: 'Seats', type: 'number' },
-        { key: 'business_rows', label: 'Business rows (2+1, at the front)', type: 'number' },
+        { key: 'business_rows', label: 'Business rows (2+1, at the front)', heading: 'Business rows', type: 'number' },
       ]}
       blank={{ code: '', capacity: 16, business_rows: 0 }}
       describe={(t) => `${t.code} · ${t.capacity} seats${t.business_rows ? `, ${t.business_rows} business rows` : ''}`}
@@ -305,22 +345,54 @@ function RunsAdmin() {
       ) : runs.data.length === 0 ? (
         <Empty title="No runs on this date" />
       ) : (
-        <ul className="space-y-2">
-          {[...runs.data].sort((a, b) => (a.depart_at ?? '').localeCompare(b.depart_at ?? '')).map((r) => (
-            <li key={r.id}>
-              <NavLink
-                to={`/admin/runs/${r.id}`}
-                className="block rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200 hover:ring-brand-600"
-              >
-                <span className="font-semibold">{r.train_code}</span> · {hhmm(r.depart_at)} {stationLabel(r.origin)} →{' '}
-                {hhmm(r.arrive_at)} {stationLabel(r.destination)}
-                <span className="block text-sm text-slate-600">
-                  {formatDate(r.service_date)} · {r.stops.length} stops
-                </span>
-              </NavLink>
-            </li>
-          ))}
-        </ul>
+        <div className={TABLE_FRAME}>
+          <table className="data-table stack">
+            <thead>
+              <tr>
+                <th scope="col">Train</th>
+                <th scope="col">Departs</th>
+                <th scope="col">First stop</th>
+                <th scope="col">Arrives</th>
+                <th scope="col">Last stop</th>
+                <th scope="col" className="text-right">
+                  Stops
+                </th>
+                <th scope="col">
+                  <span className="sr-only">Actions</span>
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {[...runs.data].sort((a, b) => (a.depart_at ?? '').localeCompare(b.depart_at ?? '')).map((r) => (
+                <tr key={r.id}>
+                  <td data-label="Train" className="font-semibold">
+                    {r.train_code}
+                  </td>
+                  <td data-label="Departs" className="tabular-nums">
+                    {hhmm(r.depart_at)}
+                  </td>
+                  <td data-label="First stop">{stationLabel(r.origin)}</td>
+                  <td data-label="Arrives" className="tabular-nums">
+                    {hhmm(r.arrive_at)}
+                  </td>
+                  <td data-label="Last stop">{stationLabel(r.destination)}</td>
+                  <td data-label="Stops" className="tabular-nums md:text-right">
+                    {r.stops.length}
+                  </td>
+                  <td className="md:text-right">
+                    <NavLink to={`/admin/runs/${r.id}`} className="tap inline-flex items-center font-semibold text-brand-800 underline-offset-2 hover:underline pointer-fine:min-h-9">
+                      Edit
+                      <span className="sr-only">
+                        {' '}
+                        {r.train_code}, {formatDate(r.service_date)} {hhmm(r.depart_at)}
+                      </span>
+                    </NavLink>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   )
@@ -356,6 +428,42 @@ function RunForm() {
     return <Alert kind="error">{errorMessage(stations.error ?? trains.error ?? existing.error)}</Alert>
   }
   return <RunEditor stations={stations.data} trains={trains.data} existing={existing.data ?? null} />
+}
+
+const STOP_GRID = 'md:grid-cols-[2rem_minmax(0,1fr)_8.5rem_8.5rem_minmax(0,14rem)_2.75rem] md:gap-x-3'
+const STOP_INPUT = 'tap block w-full rounded-lg border border-slate-500 bg-white px-3 py-2 text-base text-slate-900'
+
+function StopCell({
+  label,
+  stop,
+  id,
+  className,
+  children,
+}: {
+  label: string
+  stop: number
+  id: string
+  className?: string
+  children: ReactNode
+}) {
+  return (
+    <div className={className}>
+      <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-800 md:sr-only">
+        <span className="sr-only">Stop {stop} </span>
+        {label}
+      </label>
+      {children}
+    </div>
+  )
+}
+
+/** Keeps the columns lined up where a stop has no such value: no arrival at the first stop, no departure at the last. */
+function NoValue() {
+  return (
+    <span aria-hidden="true" className="hidden text-slate-400 md:block">
+      –
+    </span>
+  )
 }
 
 let draftCounter = 0
@@ -434,92 +542,119 @@ function RunEditor({ stations, trains, existing }: { stations: Station[]; trains
         className="space-y-4"
       >
         {save.isError && <Alert kind="error" title="The server rejected this run">{errorMessage(save.error)}</Alert>}
-        <Card className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label htmlFor={`${formId}-train`} className="mb-1 block text-sm font-medium">
-              Train
-            </label>
-            <select
-              id={`${formId}-train`}
-              value={trainId}
-              onChange={(e) => setTrainId(Number(e.target.value))}
-              className="tap block w-full rounded-xl border border-slate-500 bg-white px-3"
-            >
-              {trains.map((t) => (
-                <option key={t.id} value={t.id}>
-                  {t.code} ({t.capacity} seats)
-                </option>
-              ))}
-            </select>
-          </div>
+        <Card className="grid gap-3 sm:grid-cols-2 lg:max-w-3xl">
+          <SelectField label="Train" id={`${formId}-train`} value={trainId} onChange={(e) => setTrainId(Number(e.target.value))}>
+            {trains.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.code} ({t.capacity} seats)
+              </option>
+            ))}
+          </SelectField>
           <Field label="Service date" type="date" value={date} onChange={(e) => setDate(e.target.value)} />
         </Card>
 
-        <fieldset className="space-y-3">
+        <fieldset>
           <legend className="mb-2 text-lg font-semibold">Stops in order</legend>
-          {stops.map((s, i) => {
-            const first = i === 0
-            const last = i === stops.length - 1
-            return (
-              <Card key={s.key}>
-                <div className="mb-2 flex items-center justify-between">
-                  <p className="font-semibold">Stop {i + 1}</p>
-                  {stops.length > 2 && (
-                    <button
-                      type="button"
-                      onClick={() => setStops((list) => list.filter((_, j) => j !== i))}
-                      className="tap inline-flex items-center justify-center rounded-xl text-red-700 hover:bg-red-50"
-                    >
-                      <TrashIcon className="size-5" />
-                      <span className="sr-only">Remove stop {i + 1}</span>
-                    </button>
-                  )}
-                </div>
-                <div className="grid gap-3 sm:grid-cols-4">
-                  <div className="sm:col-span-4">
-                    <label htmlFor={`${s.key}-station`} className="mb-1 block text-sm font-medium">
-                      Station
-                    </label>
-                    <select
-                      id={`${s.key}-station`}
-                      required
-                      value={s.station_id}
-                      onChange={(e) => patch(i, { station_id: Number(e.target.value) })}
-                      className="tap block w-full rounded-xl border border-slate-500 bg-white px-3"
-                    >
-                      <option value="">Choose a station</option>
-                      {stations.map((st) => (
-                        <option key={st.id} value={st.id}>
-                          {stationLabel(st.name)} ({st.code})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  {!first && (
-                    <Field id={`${s.key}-arrive`} label="Arrives" type="time" required value={s.arrive} onChange={(e) => patch(i, { arrive: e.target.value })} />
-                  )}
-                  {!last && (
-                    <Field id={`${s.key}-depart`} label="Departs" type="time" required value={s.depart} onChange={(e) => patch(i, { depart: e.target.value })} />
-                  )}
-                  {!first && (
-                    <Field
-                      id={`${s.key}-fare`}
-                      label="Fare from first stop (HKD)"
-                      type="number"
-                      min={0}
-                      step="0.5"
-                      inputMode="decimal"
-                      required
-                      value={s.fare}
-                      onChange={(e) => patch(i, { fare: e.target.value })}
-                      className="sm:col-span-2"
-                    />
-                  )}
-                </div>
-              </Card>
-            )
-          })}
+          {/* One row per stop. From the tablet width up the column header names the inputs and each input keeps its own label for screen readers. */}
+          <div className="rounded-lg border border-slate-200 bg-white">
+            <div aria-hidden="true" className={cx('hidden border-b border-slate-200 bg-slate-50 px-4 py-2 text-xs font-semibold tracking-wide text-slate-600 uppercase md:grid', STOP_GRID)}>
+              <span>#</span>
+              <span>Station</span>
+              <span>Arrives</span>
+              <span>Departs</span>
+              <span>Fare from first stop (HKD)</span>
+              <span />
+            </div>
+            <ol className="divide-y divide-slate-200">
+              {stops.map((s, i) => {
+                const first = i === 0
+                const last = i === stops.length - 1
+                return (
+                  <li key={s.key} className={cx('grid grid-cols-2 gap-3 px-4 py-3 md:items-center', STOP_GRID)}>
+                    <p className="col-span-2 font-semibold md:col-span-1 md:font-medium md:text-slate-600 md:tabular-nums">
+                      <span className="md:hidden">Stop </span>
+                      {i + 1}
+                    </p>
+                    <StopCell label="Station" stop={i + 1} id={`${s.key}-station`} className="col-span-2 md:col-span-1">
+                      <select
+                        id={`${s.key}-station`}
+                        required
+                        value={s.station_id}
+                        onChange={(e) => patch(i, { station_id: Number(e.target.value) })}
+                        className={STOP_INPUT}
+                      >
+                        <option value="">Choose a station</option>
+                        {stations.map((st) => (
+                          <option key={st.id} value={st.id}>
+                            {stationLabel(st.name)} ({st.code})
+                          </option>
+                        ))}
+                      </select>
+                    </StopCell>
+                    {first ? (
+                      <NoValue />
+                    ) : (
+                      <StopCell label="Arrives" stop={i + 1} id={`${s.key}-arrive`}>
+                        <input
+                          id={`${s.key}-arrive`}
+                          type="time"
+                          required
+                          value={s.arrive}
+                          onChange={(e) => patch(i, { arrive: e.target.value })}
+                          className={STOP_INPUT}
+                        />
+                      </StopCell>
+                    )}
+                    {last ? (
+                      <NoValue />
+                    ) : (
+                      <StopCell label="Departs" stop={i + 1} id={`${s.key}-depart`}>
+                        <input
+                          id={`${s.key}-depart`}
+                          type="time"
+                          required
+                          value={s.depart}
+                          onChange={(e) => patch(i, { depart: e.target.value })}
+                          className={STOP_INPUT}
+                        />
+                      </StopCell>
+                    )}
+                    {first ? (
+                      <NoValue />
+                    ) : (
+                      <StopCell label="Fare from first stop (HKD)" stop={i + 1} id={`${s.key}-fare`} className="col-span-2 md:col-span-1">
+                        <input
+                          id={`${s.key}-fare`}
+                          type="number"
+                          min={0}
+                          step="0.5"
+                          inputMode="decimal"
+                          required
+                          value={s.fare}
+                          onChange={(e) => patch(i, { fare: e.target.value })}
+                          className={STOP_INPUT}
+                        />
+                      </StopCell>
+                    )}
+                    <div className="col-span-2 flex justify-end md:col-span-1">
+                      {stops.length > 2 && (
+                        <button
+                          type="button"
+                          onClick={() => setStops((list) => list.filter((_, j) => j !== i))}
+                          className="inline-flex size-11 items-center justify-center rounded-lg text-red-700 hover:bg-red-50 pointer-fine:size-9"
+                        >
+                          <TrashIcon className="size-5" />
+                          <span className="sr-only">Remove stop {i + 1}</span>
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                )
+              })}
+            </ol>
+          </div>
           <Button
+            className="mt-3"
             variant="secondary"
             onClick={() =>
               setStops((list) => {
@@ -584,25 +719,15 @@ function TicketsAdmin() {
   return (
     <>
       <PageHeader title="Tickets" subtitle={tickets.data ? `${filtered.length} of ${tickets.data.length}` : undefined} />
-      <div className="mb-4 grid gap-3 sm:grid-cols-[1fr_auto]">
+      <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,28rem)_12rem]">
         <Field label="Search" type="search" placeholder="Reference, name, email, seat" value={query} onChange={(e) => setQuery(e.target.value)} />
-        <div>
-          <label htmlFor={statusId} className="mb-1 block text-sm font-medium">
-            Status
-          </label>
-          <select
-            id={statusId}
-            value={status}
-            onChange={(e) => setStatus(e.target.value)}
-            className="tap block w-full rounded-xl border border-slate-500 bg-white px-3"
-          >
-            <option value="">All</option>
-            <option value="reserved">On hold</option>
-            <option value="paid">Paid</option>
-            <option value="cancelled">Cancelled</option>
-            <option value="used">Checked in</option>
-          </select>
-        </div>
+        <SelectField label="Status" id={statusId} value={status} onChange={(e) => setStatus(e.target.value)}>
+          <option value="">All</option>
+          <option value="reserved">On hold</option>
+          <option value="paid">Paid</option>
+          <option value="cancelled">Cancelled</option>
+          <option value="used">Checked in</option>
+        </SelectField>
       </div>
       {tickets.isPending ? (
         <LoadingList label="Loading tickets" />
@@ -611,22 +736,50 @@ function TicketsAdmin() {
       ) : filtered.length === 0 ? (
         <Empty title="No matching tickets" />
       ) : (
-        <ul className="space-y-2">
-          {filtered.map((t) => (
-            <li key={t.id} className="rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono font-semibold">{t.booking_ref}</span>
-                <StatusChip status={t.status} />
-              </div>
-              <p className="text-sm">
-                {t.passenger_name} · seat {t.seat_no} · {stationLabel(t.origin)} → {stationLabel(t.destination)} · {formatMoney(t.fare)}
-              </p>
-              <p className="text-xs text-slate-600">
-                {t.user_email} · {new Date(t.created_at.replace(' ', 'T')).toLocaleString()}
-              </p>
-            </li>
-          ))}
-        </ul>
+        <div className={TABLE_FRAME}>
+          <table className="data-table stack">
+            <thead>
+              <tr>
+                <th scope="col">Reference</th>
+                <th scope="col">Passenger</th>
+                <th scope="col">Seat</th>
+                <th scope="col">Journey</th>
+                <th scope="col" className="text-right">
+                  Fare
+                </th>
+                <th scope="col">Status</th>
+                <th scope="col">Account</th>
+                <th scope="col">Booked</th>
+              </tr>
+            </thead>
+            <tbody>
+              {filtered.map((t) => (
+                <tr key={t.id}>
+                  <td data-label="Reference" className="font-mono font-semibold whitespace-nowrap">
+                    {t.booking_ref}
+                  </td>
+                  <td data-label="Passenger">{t.passenger_name}</td>
+                  <td data-label="Seat">{t.seat_no}</td>
+                  <td data-label="Journey">
+                    {stationLabel(t.origin)} → {stationLabel(t.destination)}
+                  </td>
+                  <td data-label="Fare" className="tabular-nums md:text-right">
+                    {formatMoney(t.fare)}
+                  </td>
+                  <td data-label="Status">
+                    <StatusChip status={t.status} />
+                  </td>
+                  <td data-label="Account" className="break-all text-slate-600">
+                    {t.user_email}
+                  </td>
+                  <td data-label="Booked" className="text-slate-600 md:whitespace-nowrap">
+                    {new Date(t.created_at.replace(' ', 'T')).toLocaleString()}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   )
@@ -654,7 +807,7 @@ function AuditAdmin() {
         title="Audit"
         subtitle={events.data ? `${rows.length} shown, oldest first` : 'Held, paid, cancelled, hold expired, checked in'}
       />
-      <div className="mb-4 grid gap-3 sm:grid-cols-2">
+      <div className="mb-4 grid gap-3 sm:grid-cols-[minmax(0,20rem)_12rem]">
         <Field
           label="Booking reference"
           type="search"
@@ -674,20 +827,38 @@ function AuditAdmin() {
       ) : rows.length === 0 ? (
         <Empty title="No events" />
       ) : (
-        <ul className="space-y-2">
-          {rows.map((event) => (
-            <li key={event.id} className="rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200">
-              <div className="flex items-center justify-between gap-2">
-                <span className="font-mono font-semibold">{event.booking_ref}</span>
-                <StatusChip status={event.event} />
-              </div>
-              <p className="text-sm">{event.detail}</p>
-              <p className="text-xs text-slate-600">
-                {event.actor_email ?? 'Automatic'} · {eventWhen(event.created_at)}
-              </p>
-            </li>
-          ))}
-        </ul>
+        <div className={TABLE_FRAME}>
+          <table className="data-table stack">
+            <thead>
+              <tr>
+                <th scope="col">When</th>
+                <th scope="col">Reference</th>
+                <th scope="col">Event</th>
+                <th scope="col">Detail</th>
+                <th scope="col">Actor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((event) => (
+                <tr key={event.id}>
+                  <td data-label="When" className="text-slate-600 md:whitespace-nowrap">
+                    {eventWhen(event.created_at)}
+                  </td>
+                  <td data-label="Reference" className="font-mono font-semibold whitespace-nowrap">
+                    {event.booking_ref}
+                  </td>
+                  <td data-label="Event">
+                    <StatusChip status={event.event} />
+                  </td>
+                  <td data-label="Detail">{event.detail}</td>
+                  <td data-label="Actor" className="break-all text-slate-600">
+                    {event.actor_email ?? 'Automatic'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
     </>
   )

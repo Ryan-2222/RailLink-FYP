@@ -34,9 +34,14 @@ interface Filters {
 
 const NO_FILTERS: Filters = { sort: 'depart', directOnly: false, hideDeparted: false, hideSoldOut: false, after: '' }
 
-/** One grid for the column headings and every row, so the timetable lines up. */
-const ROW_GRID =
-  'lg:grid lg:grid-cols-[4rem_4rem_5.5rem_minmax(0,1fr)_5.5rem_6rem_auto] lg:items-center lg:gap-x-4 lg:px-4'
+/**
+ * Column timetable only when the middle pane is at least 50rem. At 1280 the
+ * filter, list and details panes leave less than that, and a seven-column
+ * grid then crushes the train name to nothing. Below 50rem each journey stays
+ * a full-width card, so the train and the change stay readable.
+ */
+const BOARD = '@min-[50rem]/board:'
+const ROW_GRID = `${BOARD}grid ${BOARD}grid-cols-[4rem_4rem_5.5rem_minmax(10rem,1.4fr)_5.5rem_6rem_auto] ${BOARD}items-center ${BOARD}gap-x-3 ${BOARD}px-4`
 
 const offerId = (offer: JourneyOffer) => offer.legs.map((leg) => leg.schedule_id).join('-')
 const seatsLeft = (offer: JourneyOffer) => Math.min(...offer.legs.map((leg) => leg.remaining_seats))
@@ -153,7 +158,7 @@ export function ResultsPage() {
           <FilterPanel filters={filters} onChange={setFilters} />
         </div>
 
-        <div className="min-w-0">
+        <div className="@container/board min-w-0">
           <div aria-live="polite" className="mb-2 min-h-5 text-sm text-slate-600">
             {results.isSuccess &&
               (results.isFetching
@@ -193,7 +198,7 @@ export function ResultsPage() {
               }
             />
           ) : (
-            <div className="lg:overflow-hidden lg:rounded-lg lg:border lg:border-slate-200 lg:bg-white">
+            <div className="lg:overflow-x-auto lg:rounded-lg lg:border lg:border-slate-200 lg:bg-white">
               <div
                 aria-hidden="true"
                 className={cx(
@@ -499,7 +504,7 @@ function JourneyRow({
           !highlighted && !inspected && 'lg:hover:bg-slate-50',
         )}
       >
-        <div className="col-span-2 flex items-start justify-between gap-2 lg:col-span-1 lg:col-start-4 lg:row-start-1 lg:items-center lg:justify-start">
+        <div className="col-span-2 flex items-start justify-between gap-2 @min-[50rem]/board:col-span-1 @min-[50rem]/board:col-start-4 @min-[50rem]/board:row-start-1 @min-[50rem]/board:items-center @min-[50rem]/board:justify-start">
           <div className="min-w-0">
             <h2 id={headingId} className="text-sm font-semibold text-slate-800">
               {transfer && (
@@ -541,35 +546,35 @@ function JourneyRow({
           )}
         </div>
 
-        <div aria-hidden="true" className="lg:col-start-1 lg:row-start-1">
+        <div aria-hidden="true" className="@min-[50rem]/board:col-start-1 @min-[50rem]/board:row-start-1">
           <p className="text-2xl font-bold tabular-nums lg:text-lg">{hhmm(offer.depart_at)}</p>
-          <p className="truncate text-sm text-slate-700 lg:hidden">{stationLabel(offer.origin)}</p>
+          <p className="truncate text-sm text-slate-700 @min-[50rem]/board:hidden">{stationLabel(offer.origin)}</p>
         </div>
-        <div aria-hidden="true" className="text-right lg:col-start-2 lg:row-start-1 lg:text-left">
+        <div aria-hidden="true" className="text-right @min-[50rem]/board:col-start-2 @min-[50rem]/board:row-start-1 @min-[50rem]/board:text-left">
           <p className="text-2xl font-bold tabular-nums lg:text-lg lg:font-semibold">{hhmm(offer.arrive_at)}</p>
-          <p className="truncate text-sm text-slate-700 lg:hidden">{stationLabel(offer.destination)}</p>
+          <p className="truncate text-sm text-slate-700 @min-[50rem]/board:hidden">{stationLabel(offer.destination)}</p>
         </div>
-        <div aria-hidden="true" className="col-span-2 text-sm text-slate-600 lg:col-span-1 lg:col-start-3 lg:row-start-1">
+        <div aria-hidden="true" className="col-span-2 text-sm text-slate-600 @min-[50rem]/board:col-span-1 @min-[50rem]/board:col-start-3 @min-[50rem]/board:row-start-1">
           <span className="text-slate-800">{formatDuration(minutes)}</span>
-          <span className="lg:hidden"> · </span>
-          <span className="lg:block lg:text-xs">{transfer ? `${offer.changes} change` : 'Direct'}</span>
-          {fastest && <span className="ml-2 text-xs font-semibold text-brand-800 lg:ml-0 lg:block">Fastest</span>}
+          <span className="@min-[50rem]/board:hidden"> · </span>
+          <span className="@min-[50rem]/board:block @min-[50rem]/board:text-xs">{transfer ? `${offer.changes} change` : 'Direct'}</span>
+          {fastest && <span className="ml-2 text-xs font-semibold text-brand-800 @min-[50rem]/board:ml-0 @min-[50rem]/board:block">Fastest</span>}
         </div>
 
         <p
           className={cx(
-            'text-sm lg:col-start-5 lg:row-start-1',
+            'text-sm @min-[50rem]/board:col-start-5 @min-[50rem]/board:row-start-1',
             soldOut ? 'text-red-700' : few ? 'font-semibold text-amber-800' : 'text-slate-600',
           )}
         >
           {soldOut ? 'Sold out' : `${remaining} seats left`}
         </p>
-        <div className="text-right lg:col-start-6 lg:row-start-1">
+        <div className="text-right @min-[50rem]/board:col-start-6 @min-[50rem]/board:row-start-1">
           <p className="text-xl font-bold text-slate-900 tabular-nums lg:text-base">{formatMoney(offer.fare)}</p>
           {cheapest && <p className="text-xs font-semibold text-brand-800">Lowest fare</p>}
         </div>
 
-        <div className="col-span-2 flex items-center justify-end gap-2 border-t border-slate-200 pt-3 lg:col-span-1 lg:col-start-7 lg:row-start-1 lg:w-[9.5rem] lg:border-0 lg:pt-0">
+        <div className="col-span-2 flex items-center justify-end gap-2 border-t border-slate-200 pt-3 @min-[50rem]/board:col-span-1 @min-[50rem]/board:col-start-7 @min-[50rem]/board:row-start-1 @min-[50rem]/board:w-[9.5rem] @min-[50rem]/board:border-0 @min-[50rem]/board:pt-0">
           <button
             type="button"
             aria-expanded={open}
@@ -596,7 +601,7 @@ function JourneyRow({
         </div>
 
         {/* On a wide screen the details column shows this instead. */}
-        <div id={detailsId} className={cx('col-span-2 lg:col-span-full xl:hidden', !open && 'hidden')}>
+        <div id={detailsId} className={cx('col-span-2 @min-[50rem]/board:col-span-full xl:hidden', !open && 'hidden')}>
           {open && (
             <div className="mt-1 rounded-lg bg-slate-50 p-4 ring-1 ring-slate-200 ring-inset">
               <JourneyDetails offer={offer} passengers={passengers} />

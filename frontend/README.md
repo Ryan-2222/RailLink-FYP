@@ -56,7 +56,7 @@ The same routes and the same markup serve every width. Only the arrangement chan
 | Under 768px | One column, bottom tab bar, assistant as a full-screen sheet |
 | 768px and up | Top navigation, assistant as a panel over the right edge |
 | 1024px and up | Two panes: results with a filter rail, booking with a price column, tickets as list and pass, admin with a sidebar |
-| 1280px and up | Three panes on results and booking. The assistant docks beside the page instead of covering it |
+| 1280px and up | Three panes on results and booking. The results list uses timetable columns once its pane is wide enough; otherwise each journey keeps its train and change on the card. The assistant docks beside the page instead of covering it |
 
 Shared pieces are in `src/components/ui.tsx` (`Panel`, `SHELL_WIDTH`) and the
 `data-table` class in `src/styles.css`, which turns table rows into labelled

@@ -66,7 +66,7 @@ export function HomePage() {
         Search trains
       </h1>
 
-      <section className="mb-6 rounded-lg border border-slate-200 bg-white">
+      <section className="mb-6 min-w-0 rounded-lg border border-slate-200 bg-white">
         <div className="border-b border-slate-200 px-4 py-4 lg:px-6">
           <p className="text-2xl font-bold tracking-tight text-slate-900">Where to today?</p>
           <p className="text-slate-600">High-speed rail across the Greater Bay Area</p>
@@ -75,7 +75,7 @@ export function HomePage() {
           onSubmit={submit}
           noValidate
           aria-label="Search trains"
-          className="grid gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_8rem_auto] lg:items-end lg:gap-x-4 lg:p-6"
+          className="grid min-w-0 grid-cols-1 gap-4 p-4 lg:grid-cols-[minmax(0,1fr)_8rem_auto] lg:items-end lg:gap-x-4 lg:p-6"
         >
           {stations.isPending ? (
             <div role="status" className="grid gap-3 lg:grid-cols-2">
@@ -131,11 +131,16 @@ function DatePicker({ value, onChange, className }: { value: string; onChange: (
   const days = Array.from({ length: DAYS_AHEAD }, (_, i) => addDays(today, i))
   const custom = !days.includes(value)
   const name = useId()
+  const legendId = useId()
   return (
-    <fieldset className={cx('min-w-0', className)}>
-      <legend className="mb-1 text-sm font-medium text-slate-700">Travel date</legend>
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-        <div className="-mx-1 flex min-w-0 snap-x gap-2 overflow-x-auto px-1 pt-1 pb-2">
+    // The day chips wrap onto another line when the row is narrower than all
+    // seven. A horizontal scroller here widened the whole page.
+    <div className={cx('w-full min-w-0', className)}>
+      <div role="group" aria-labelledby={legendId} className="min-w-0">
+      <div id={legendId} className="mb-1 text-sm font-medium text-slate-700">
+        Travel date
+      </div>
+      <div className="flex min-w-0 flex-wrap items-center gap-2">
           {days.map((day, i) => {
             const [weekday, ...rest] = formatDate(day).split(' ')
             return (
@@ -161,8 +166,7 @@ function DatePicker({ value, onChange, className }: { value: string; onChange: (
               </label>
             )
           })}
-        </div>
-        <label className="flex items-center gap-2 pb-1 text-sm text-slate-700">
+        <label className="flex items-center gap-2 text-sm text-slate-700">
           Other date
           <input
             type="date"
@@ -173,7 +177,8 @@ function DatePicker({ value, onChange, className }: { value: string; onChange: (
           />
         </label>
       </div>
-    </fieldset>
+      </div>
+    </div>
   )
 }
 

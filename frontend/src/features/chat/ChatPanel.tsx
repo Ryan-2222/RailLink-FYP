@@ -15,8 +15,9 @@ import { Button, cx } from '@/components/ui'
  * Card numbers are never collected here.
  *
  * The shell owns `open` so the top bar can toggle the panel and make room for
- * it. From 768px it is a column docked to the right edge; below that it is a
- * full-height sheet opened from a floating button.
+ * it. From 1280px the panel docks beside the page. Below that it covers the
+ * right edge, and on a phone it is a full-height sheet. The launcher stays in
+ * the top bar, including on a phone, so it does not cover the hold button.
  */
 export function ChatPanel({
   id,
@@ -212,20 +213,6 @@ export function ChatPanel({
         </section>
       )}
 
-      {/* Phones have no top-bar button, so the assistant opens from here. */}
-      {!open && (
-        <button
-          type="button"
-          className="tap fixed right-4 bottom-20 z-40 inline-flex items-center gap-2 rounded-full bg-brand-700 px-4 font-semibold text-white shadow-lg hover:bg-brand-800 md:hidden print:hidden"
-          aria-expanded={false}
-          aria-controls={id}
-          aria-label="Booking assistant"
-          onClick={() => setOpen(true)}
-        >
-          <ChatIcon className="size-5" />
-          Chat
-        </button>
-      )}
     </>
   )
 }

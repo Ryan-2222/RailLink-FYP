@@ -64,11 +64,27 @@ export function AppShell() {
       </a>
 
       <header className="sticky top-0 z-30 border-b border-slate-200 bg-white print:hidden">
-        <div className={cx(SHELL_WIDTH, 'flex h-14 items-center gap-6 md:h-16')}>
+        <div className={cx(SHELL_WIDTH, 'flex h-14 items-center gap-3 md:h-16 md:gap-6')}>
           <NavLink to="/" className="flex items-center gap-2 text-lg font-bold tracking-tight text-brand-900">
             <img src="/favicon.svg" alt="" className="size-7" />
             RailLink
           </NavLink>
+          {session && (
+            <button
+              type="button"
+              aria-expanded={assistantOpen}
+              aria-controls={ASSISTANT_ID}
+              aria-label={assistantOpen ? 'Close booking assistant' : 'Booking assistant'}
+              onClick={() => setAssistantOpen((value) => !value)}
+              className={cx(
+                'tap ml-auto inline-flex items-center gap-2 rounded-lg px-3 text-sm font-semibold ring-1 ring-inset md:hidden',
+                assistantOpen ? 'bg-brand-700 text-white ring-brand-700' : 'text-brand-800 ring-slate-300 hover:bg-brand-50',
+              )}
+            >
+              <ChatIcon className="size-5" />
+              Assistant
+            </button>
+          )}
           <nav aria-label="Main" className="hidden min-w-0 flex-1 items-center justify-between gap-4 md:flex">
             <ul className="flex items-center gap-1">
               {journeyLinks.map((item) => (
@@ -118,7 +134,7 @@ export function AppShell() {
 
       <HoldWatcher />
 
-      <main id="main" className={cx(SHELL_WIDTH, 'flex-1 pt-5 pb-28 md:pt-6 md:pb-12 print:p-0')}>
+      <main id="main" className={cx(SHELL_WIDTH, 'min-w-0 flex-1 pt-5 pb-28 md:pt-6 md:pb-12 print:p-0')}>
         <Outlet />
       </main>
 

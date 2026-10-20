@@ -25,6 +25,7 @@ On Windows PowerShell, copy the file with `Copy-Item .env.example .env`.
 | API | http://localhost:8000 |
 | Swagger | http://localhost:8000/docs |
 | Health | `curl http://localhost:8000/health` |
+| Mailpit | http://localhost:8025 |
 
 The UI calls `/api` on port 5173. The frontend container forwards that to the API. `CORS_ORIGINS` and `PUBLIC_APP_URL` both stay `http://localhost:5173`, so a direct call to port 8000 and Stripe's return URL use the same origin as the page.
 
@@ -40,6 +41,8 @@ Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `
 | `STRIPE_WEBHOOK_SECRET` | The `whsec_...` signing secret printed by `stripe listen --forward-to localhost:8000/stripe/webhook`. The API refuses `POST /stripe/webhook` when this is empty. |
 | `PUBLIC_APP_URL` | Where the passenger's browser loads the site. With Compose that is `http://localhost:5173`. Stripe's success and cancel URLs are built from it. Keep it the same as `CORS_ORIGINS`. |
 | `TICKET_SIGNING_KEY` | Optional. A 32-byte Ed25519 seed, base64. Empty derives the boarding-pass key from `JWT_SECRET`, which is enough to develop and to run the tests. Set it when you want the key to stay put even if `JWT_SECRET` changes. Changing the key invalidates codes already saved on phones. |
+| `SMTP_HOST` / `SMTP_PORT` | Where hold and paid emails are sent. Compose points these at Mailpit (`127.0.0.1:1025` from the host, inbox at http://localhost:8025). Nothing is delivered for real. |
+| `REFUND_TIERS` | Hours before departure, then the percent refunded. The first threshold still met wins. `48:100,24:80,2:50,0:20` is a full refund at 48 hours, then 80%, 50%, and 20% up to departure. |
 
 After editing `.env`, recreate the API container: `docker compose up -d --force-recreate api`. `HOLD_MINUTES` is also baked into the web build, so a change there needs `docker compose up -d --build`.
 
@@ -96,11 +99,12 @@ In Swagger: login → Authorize → `Bearer <access_token>`.
 
 1. `POST /auth/login` as the passenger.
 2. `GET /stations` and note the two station ids.
-3. `GET /schedules/search?origin=Futian&destination=Humen&date=YYYY-MM-DD`
+3. `GET /schedules/search?origin=Futian&destination=Humen&date=YYYY-MM-DD&passengers=2`
+   — `passengers` is optional. When it is set, a run with fewer free seats on that segment is left out.
 4. `GET /schedules/{id}/seats`
-5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`.
-6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`.
-7. `POST /bookings/{booking_ref}/cancel` only while the booking is still `reserved`.
+5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`. Optional `contact_email` and `contact_phone` are stored on the booking. A hold email goes out once (Mailpit in development).
+6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. `pay-mock` remains for tests only. The paid email is sent from confirm and from the webhook, once.
+7. `POST /bookings/{booking_ref}/cancel` releases a hold. A paid, unused booking before departure is refunded through Stripe test mode. The percent comes from `REFUND_TIERS`. The orders page shows that amount before confirm.
 
 An admin uses `/admin/stations`, `/admin/trains`, `/admin/schedules`, and `/admin/tickets`. A normal user receives 403. Check-in is `POST /admin/tickets/{ticket_id}/check-in`.
 
@@ -132,7 +136,7 @@ npm run build
 
 Node 22.12 or newer is required for Vite 8. `npm run dev` serves http://localhost:5173 and proxies `/api` to http://localhost:8000. Stop the Compose frontend first if port 5173 is already taken, or run only the database and API (`docker compose up -d db api`).
 
-With Compose already serving http://localhost:5173, one browser test searches Futian to Humen and signs in as the demo passenger. The seed has to include today.
+With Compose already serving http://localhost:5173, one browser test searches Futian to Humen and signs in as the demo passenger. The seed has to include today. `frontend/e2e/booking-flow.spec.ts` clicks through search, contact details, and the refund confirmation. Mailpit's inbox is http://localhost:8025 when Compose is running.
 
 ```bash
 cd frontend
@@ -195,13 +199,15 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 
 | File | Role |
 |------|------|
-| `docker-compose.yml` | MySQL, API, and web UI. The API waits for a healthy database |
-| `database/*.sql` | Schema, demo seed, and per-user tables. Run once on an empty volume |
+| `docker-compose.yml` | MySQL, API, web UI, and Mailpit. The API waits for a healthy database |
+| `database/*.sql` | Schema, demo seed, booking-flow columns, and per-user tables. Run once on an empty volume |
 | `backend/app/main.py` | App, CORS, `/health`, create tables on boot |
-| `backend/app/models.py` | Tables. A run has stops. A ticket stores the boarding and alighting stop |
+| `backend/app/models.py` | Tables. A run has stops. A ticket stores the boarding and alighting stop. A booking stores contact details |
 | `backend/app/inventory.py` | Which seats are free on a segment, and hold expiry |
-| `backend/app/routers/bookings.py` | Lock the schedule row, recheck the overlap, insert in one transaction. Checkout calls Stripe |
+| `backend/app/routers/bookings.py` | Lock the schedule row, recheck the overlap, insert in one transaction. Checkout calls Stripe. Cancel refunds a paid unused booking |
 | `backend/app/payments.py` | Stripe Checkout in test mode, refund if the hold has already lapsed |
+| `backend/app/mailer.py` | Hold and paid emails through SMTP (Mailpit in development) |
+| `backend/app/refunds.py` | Refund percent from `REFUND_TIERS` |
 | `backend/app/routers/admin.py` | Stations, trains, schedules, ticket list, and check-in |
 | `frontend/` | React client. Production image proxies `/api` to the API |
 | `.github/workflows/ci.yml` | pytest on MySQL 8.4, and the frontend type-check and build |

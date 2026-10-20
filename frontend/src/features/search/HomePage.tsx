@@ -28,6 +28,7 @@ export function HomePage() {
   const savePrefs = useSaveStationPrefs()
   const addRecent = useAddRecentSearch()
   const [date, setDate] = useState(todayIso())
+  const [passengers, setPassengers] = useState(1)
   const [error, setError] = useState<string | null>(null)
 
   const list = stations.data ?? []
@@ -47,7 +48,9 @@ export function HomePage() {
     if (!origin || !destination) return setError('Choose where you are leaving from and going to.')
     if (origin === destination) return setError('The two stations must be different.')
     addRecent.mutate({ origin, destination, date, at: Date.now() })
-    navigate(`/results?${new URLSearchParams({ from: origin, to: destination, date })}`)
+    navigate(
+      `/results?${new URLSearchParams({ from: origin, to: destination, date, passengers: String(passengers) })}`,
+    )
   }
 
   return (
@@ -98,6 +101,7 @@ export function HomePage() {
           )}
 
           <DatePicker value={date} onChange={setDate} />
+          <PassengerCount value={passengers} onChange={setPassengers} />
 
           {error && <Alert kind="error">{error}</Alert>}
           <Button type="submit" block disabled={list.length === 0}>
@@ -109,8 +113,8 @@ export function HomePage() {
       <NextTrip />
       {session && (
         <>
-          <Favourites date={date} stations={list} />
-          <RecentSearches stations={list} />
+          <Favourites date={date} passengers={passengers} stations={list} />
+          <RecentSearches passengers={passengers} stations={list} />
         </>
       )}
       {!session && <SignInHint />}
@@ -144,6 +148,29 @@ function StationSelect({
         {stations.map((s) => (
           <option key={s.id} value={s.code}>
             {s.name} ({s.code})
+          </option>
+        ))}
+      </select>
+    </div>
+  )
+}
+
+function PassengerCount({ value, onChange }: { value: number; onChange: (count: number) => void }) {
+  const id = useId()
+  return (
+    <div>
+      <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-700">
+        Passengers
+      </label>
+      <select
+        id={id}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="tap block w-full appearance-none rounded-xl border border-slate-500 bg-white px-3 py-3 text-lg font-semibold text-slate-900"
+      >
+        {[1, 2, 3, 4, 5].map((count) => (
+          <option key={count} value={count}>
+            {count}
           </option>
         ))}
       </select>
@@ -231,7 +258,7 @@ function NextTrip() {
   )
 }
 
-function Favourites({ date, stations }: { date: string; stations: Station[] }) {
+function Favourites({ date, passengers, stations }: { date: string; passengers: number; stations: Station[] }) {
   const favourites = useFavourites()
   if (!favourites.data?.length) return null
   return (
@@ -241,7 +268,13 @@ function Favourites({ date, stations }: { date: string; stations: Station[] }) {
         {favourites.data.map((f) => (
           <li key={f.key}>
             <Link
-              to={`/results?${new URLSearchParams({ from: f.origin, to: f.destination, date, train: f.trainCode })}`}
+              to={`/results?${new URLSearchParams({
+                from: f.origin,
+                to: f.destination,
+                date,
+                passengers: String(passengers),
+                train: f.trainCode,
+              })}`}
               className="flex items-center gap-3 rounded-xl bg-white px-4 py-3 ring-1 ring-slate-200 hover:ring-brand-600"
             >
               <StarIcon filled className="text-amber-600" />
@@ -271,7 +304,7 @@ function SignInHint() {
   )
 }
 
-function RecentSearches({ stations }: { stations: Station[] }) {
+function RecentSearches({ passengers, stations }: { passengers: number; stations: Station[] }) {
   const recent = useRecentSearches()
   const clear = useClearRecentSearches()
   const today = todayIso()
@@ -294,7 +327,12 @@ function RecentSearches({ stations }: { stations: Station[] }) {
           return (
             <li key={`${r.origin}-${r.destination}`}>
               <Link
-                to={`/results?${new URLSearchParams({ from: r.origin, to: r.destination, date })}`}
+                to={`/results?${new URLSearchParams({
+                  from: r.origin,
+                  to: r.destination,
+                  date,
+                  passengers: String(passengers),
+                })}`}
                 className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50"
               >
                 <span className="flex-1">

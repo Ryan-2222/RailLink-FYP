@@ -1,12 +1,17 @@
+import { useQueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { Link } from 'react-router'
+import { api } from '@/lib/api/endpoints'
 import type { Booking } from '@/lib/api/types'
 import { errorMessage } from '@/lib/api/client'
+import { useSession } from '@/lib/auth'
 import { formatDate, formatMoney, hhmm } from '@/lib/format'
 import { useHold } from '@/lib/holds'
 import { useOnline, usePageTitle } from '@/lib/hooks'
-import { useBookings } from '@/lib/queries'
+import { keys, useBookings } from '@/lib/queries'
+import { toast } from '@/lib/toast'
 import { HoldTimer } from '@/features/booking/HoldTimer'
-import { Alert, Button, Empty, LoadingList, PageHeader, SectionTitle, StatusChip } from '@/components/ui'
+import { Alert, Button, Dialog, Empty, LoadingList, PageHeader, SectionTitle, StatusChip } from '@/components/ui'
 
 export function OrdersPage() {
   usePageTitle('My orders')
@@ -70,9 +75,36 @@ export function OrdersPage() {
 }
 
 function OrderCard({ booking }: { booking: Booking }) {
+  const session = useSession()!
+  const qc = useQueryClient()
   const first = booking.tickets[0]
   const hold = useHold(booking.booking_ref)
   const headingId = `order-${booking.booking_ref}`
+  const [confirmRefund, setConfirmRefund] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const refundable = booking.status === 'paid' && booking.refund_available != null
+  const contact = [booking.contact_email, booking.contact_phone].filter(Boolean).join(' · ')
+
+  const requestRefund = () => {
+    setBusy(true)
+    setError(null)
+    api
+      .cancel(booking.booking_ref)
+      .then((updated) => {
+        qc.setQueryData<Booking[]>(keys.bookings(session.userId), (list) =>
+          list?.map((item) => (item.booking_ref === updated.booking_ref ? updated : item)),
+        )
+        void qc.invalidateQueries({ queryKey: ['search'] })
+        void qc.invalidateQueries({ queryKey: ['seats'] })
+        setConfirmRefund(false)
+        toast.success(
+          updated.refund_amount != null ? `Refunded ${formatMoney(updated.refund_amount)}` : 'Booking cancelled',
+        )
+      })
+      .catch((err: unknown) => setError(errorMessage(err)))
+      .finally(() => setBusy(false))
+  }
 
   return (
     <li>
@@ -85,6 +117,7 @@ function OrderCard({ booking }: { booking: Booking }) {
             <p className="text-sm text-slate-600">
               {first.train_code} · {formatDate(first.service_date)} · {hhmm(first.depart_at)}
             </p>
+            {contact && <p className="text-sm text-slate-600">{contact}</p>}
           </div>
           <StatusChip status={booking.status} />
         </div>
@@ -122,7 +155,51 @@ function OrderCard({ booking }: { booking: Booking }) {
             </Link>
           )}
         </div>
+        {booking.refund_amount != null && (
+          <p className="mt-2 text-sm text-slate-700">
+            Refunded {formatMoney(booking.refund_amount)}
+            {booking.refund_id ? ` · ${booking.refund_id}` : ''}
+          </p>
+        )}
+        {refundable && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+            <p className="text-sm text-slate-700">
+              Cancelling now refunds {formatMoney(booking.refund_available ?? 0)}
+              {booking.refund_percent != null ? ` (${booking.refund_percent}%)` : ''}.
+            </p>
+            <Button variant="danger" onClick={() => setConfirmRefund(true)}>
+              Cancel and refund
+            </Button>
+          </div>
+        )}
+        {booking.status === 'paid' && booking.refund_unavailable_reason && (
+          <p className="mt-2 text-sm text-slate-600">{booking.refund_unavailable_reason}</p>
+        )}
       </article>
+      <Dialog
+        open={confirmRefund}
+        role="alertdialog"
+        title="Cancel and refund this booking?"
+        onClose={() => {
+          if (!busy) setConfirmRefund(false)
+        }}
+        actions={
+          <>
+            <Button variant="secondary" disabled={busy} onClick={() => setConfirmRefund(false)}>
+              Keep my booking
+            </Button>
+            <Button variant="danger" busy={busy} onClick={requestRefund}>
+              Confirm refund
+            </Button>
+          </>
+        }
+      >
+        <p>
+          You will receive {formatMoney(booking.refund_available ?? 0)} back. The seats on this part of the journey
+          will be released.
+        </p>
+        {error && <p className="mt-2 text-sm font-medium text-red-700">{error}</p>}
+      </Dialog>
     </li>
   )
 }

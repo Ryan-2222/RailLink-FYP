@@ -1,15 +1,21 @@
+import json
+import logging
 import secrets
+from datetime import datetime, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from sqlalchemy.orm import Session, joinedload
 
+from app.clock import db_now
+from app.config import settings
 from app.db import get_db
 from app.deps import get_current_user
 from app.idempotency import KEY_HEADER, run_once
 from app.inventory import expire_reserved, overlaps_segment
 from app.models import (
     ACTIVE_TICKET_STATUSES,
+    Booking,
     Schedule,
     ScheduleStop,
     Ticket,
@@ -17,9 +23,13 @@ from app.models import (
     seat_labels,
     segment_fare,
 )
+from app.notify import deliver_booking_email
 from app.payments import CheckoutPayment, amount_cents, create_checkout, refund_payment, retrieve_payment
+from app.refunds import hours_until, money_percent, parse_refund_tiers, select_percent, to_cents
 from app.schemas import BookingIn, BookingOut, CheckoutOut, ConfirmIn
 from app.serializers import hold_expires_at, ticket_out
+
+log = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/bookings", tags=["bookings"])
 
@@ -36,16 +46,93 @@ def _booking_ref() -> str:
     return "RL-" + secrets.token_hex(3).upper()
 
 
-def _group(tickets: list[Ticket]) -> BookingOut:
+def _as_utc_naive(moment: datetime) -> datetime:
+    """MySQL DATETIME has no zone. This database clock is UTC."""
+    if moment.tzinfo is None:
+        return moment
+    return moment.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _departure(tickets: list[Ticket]) -> datetime | None:
+    moments: list[datetime] = []
+    for ticket in tickets:
+        depart = ticket.board_stop.depart_at
+        if depart is None:
+            return None
+        moments.append(_as_utc_naive(depart))
+    return min(moments) if moments else None
+
+
+def _preview(
+    tickets: list[Ticket],
+    booking: Booking | None,
+    now: datetime,
+) -> tuple[Decimal | None, int | None, str | None]:
+    """Amount and percent a cancellation would refund, or a reason, or nothing.
+
+    Nothing means this is not a paid booking. A reason means it is paid (or
+    already used) and cannot be refunded. Used tickets are never rewritten.
+    """
+    if any(ticket.status == "used" for ticket in tickets):
+        return None, None, "Used tickets cannot be refunded"
+    if not tickets or any(ticket.status != "paid" for ticket in tickets):
+        return None, None, None
+    if booking is None or not booking.payment_intent_id:
+        return None, None, "This booking has no Stripe payment to refund"
+    depart = _departure(tickets)
+    if depart is None:
+        return None, None, "This booking has no departure time"
+    if depart <= now:
+        return None, None, "This train has already departed"
+    try:
+        tiers = parse_refund_tiers(settings.refund_tiers)
+    except ValueError as error:
+        raise HTTPException(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            f"REFUND_TIERS is invalid: {error}",
+        ) from error
+    percent = select_percent(hours_until(depart, now), tiers)
+    total = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
+    amount = money_percent(total, percent)
+    if percent <= 0 or amount <= 0:
+        return None, None, "This booking is too close to departure to refund"
+    return amount, percent, None
+
+
+def _group(
+    tickets: list[Ticket],
+    booking: Booking | None,
+    preview: tuple[Decimal | None, int | None, str | None] = (None, None, None),
+) -> BookingOut:
     statuses = {t.status for t in tickets}
     status_value = tickets[0].status if len(statuses) == 1 else "mixed"
+    amount, percent, reason = preview
     return BookingOut(
         booking_ref=tickets[0].booking_ref,
         status=status_value,
         total_fare=sum((Decimal(t.fare) for t in tickets), Decimal("0.00")),
         tickets=[ticket_out(t) for t in tickets],
         hold_expires_at=hold_expires_at(tickets),
+        contact_email=None if booking is None else booking.contact_email,
+        contact_phone=None if booking is None else booking.contact_phone,
+        refund_amount=None if booking is None else booking.refund_amount,
+        refund_id=None if booking is None else booking.refund_id,
+        refund_available=amount,
+        refund_percent=percent,
+        refund_unavailable_reason=reason,
     )
+
+
+def _with_preview(db: Session, tickets: list[Ticket], booking: Booking | None) -> BookingOut:
+    now = _as_utc_naive(db_now(db))
+    return _group(tickets, booking, _preview(tickets, booking, now))
+
+
+def _load_booking(db: Session, booking_ref: str, user: User, *, lock: bool) -> Booking | None:
+    query = db.query(Booking).filter(Booking.booking_ref == booking_ref, Booking.user_id == user.id)
+    if lock:
+        query = query.with_for_update()
+    return query.one_or_none()
 
 
 def _owned_group(db: Session, booking_ref: str, user: User) -> list[Ticket]:
@@ -62,6 +149,15 @@ def _owned_group(db: Session, booking_ref: str, user: User) -> list[Ticket]:
     return tickets
 
 
+def _ref_from(response: Response) -> str | None:
+    try:
+        payload = json.loads(response.body)
+    except (TypeError, ValueError):
+        return None
+    ref = payload.get("booking_ref") if isinstance(payload, dict) else None
+    return ref if isinstance(ref, str) else None
+
+
 @router.post("", response_model=BookingOut, status_code=status.HTTP_201_CREATED)
 def create_booking(
     body: BookingIn,
@@ -72,7 +168,7 @@ def create_booking(
     # expire_reserved commits, so it must run before the idempotency claim,
     # which needs to be the transaction that the work then continues.
     expire_reserved(db)
-    return run_once(
+    response = run_once(
         db,
         user,
         idempotency_key,
@@ -81,6 +177,12 @@ def create_booking(
         body.model_dump(),
         lambda: (status.HTTP_201_CREATED, _create(body, db, user).model_dump(mode="json")),
     )
+    # The booking is already committed. A mail failure must not undo it.
+    if response.status_code == 201:
+        ref = _ref_from(response)
+        if ref:
+            deliver_booking_email(ref, "reserved")
+    return response
 
 
 def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
@@ -145,6 +247,13 @@ def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
         )
 
     ref = _booking_ref()
+    booking = Booking(
+        booking_ref=ref,
+        user_id=user.id,
+        contact_email=body.contact_email,
+        contact_phone=body.contact_phone,
+    )
+    db.add(booking)
     tickets: list[Ticket] = []
     for seat_no, name in zip(wanted, body.passenger_names, strict=True):
         ticket = Ticket(
@@ -163,7 +272,7 @@ def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
     db.flush()
     for ticket in tickets:
         db.refresh(ticket)
-    return _group(tickets)
+    return _group(tickets, booking)
 
 
 @router.get("", response_model=list[BookingOut])
@@ -182,7 +291,13 @@ def list_bookings(
     grouped: dict[str, list[Ticket]] = {}
     for ticket in tickets:
         grouped.setdefault(ticket.booking_ref, []).append(ticket)
-    return [_group(group) for group in grouped.values()]
+    rows = db.query(Booking).filter(Booking.user_id == user.id).all()
+    by_ref = {row.booking_ref: row for row in rows}
+    now = _as_utc_naive(db_now(db))
+    return [
+        _group(group, by_ref.get(ref), _preview(group, by_ref.get(ref), now))
+        for ref, group in grouped.items()
+    ]
 
 
 @router.post("/{booking_ref}/pay-mock", response_model=BookingOut)
@@ -193,6 +308,8 @@ def pay_mock(
     idempotency_key: str | None = Header(default=None, alias=KEY_HEADER),
 ) -> Response:
     expire_reserved(db)
+    # pay-mock is the seat-test stand-in. It does not confirm a Stripe payment,
+    # so it does not send the paid email.
     return run_once(
         db,
         user,
@@ -205,7 +322,11 @@ def pay_mock(
 
 
 def fulfill_checkout(db: Session, payment: CheckoutPayment) -> BookingOut:
-    """Mark the booking paid from a Stripe session, or refund if the hold is gone."""
+    """Mark the booking paid from a Stripe session, or refund if the hold is gone.
+
+    The browser return and the webhook both come through here. The paid email
+    is sent after the commit, and only once.
+    """
     if payment.payment_status != "paid":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Payment is not complete")
     if payment.currency != "hkd":
@@ -215,6 +336,8 @@ def fulfill_checkout(db: Session, payment: CheckoutPayment) -> BookingOut:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is not for a known booking")
     expire_reserved(db)
     tickets = _owned_group(db, payment.booking_ref, user)
+    # Tickets first, then the booking row. Cancel locks in the same order.
+    booking = _load_booking(db, payment.booking_ref, user, lock=True)
     if amount_cents(tickets) != payment.amount_total:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "The amount paid does not match this booking")
     if any(ticket.status == "cancelled" for ticket in tickets):
@@ -224,8 +347,12 @@ def fulfill_checkout(db: Session, payment: CheckoutPayment) -> BookingOut:
             status.HTTP_409_CONFLICT,
             "The hold ended before payment finished, so the test charge was refunded.",
         )
+    if booking is not None and payment.payment_intent and not booking.payment_intent_id:
+        booking.payment_intent_id = payment.payment_intent
     result = _pay(payment.booking_ref, db, user)
     db.commit()
+    if result.status == "paid":
+        deliver_booking_email(payment.booking_ref, "paid")
     return result
 
 
@@ -266,15 +393,26 @@ def _pay(booking_ref: str, db: Session, user: User) -> BookingOut:
     tickets = _owned_group(db, booking_ref, user)
     if any(t.status == "cancelled" for t in tickets):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot pay a cancelled booking")
-    if all(t.status == "paid" for t in tickets):
-        return _group(tickets)
+    if not all(t.status == "paid" for t in tickets):
+        for ticket in tickets:
+            if ticket.status == "reserved":
+                ticket.status = "paid"
+        db.flush()
+        for ticket in tickets:
+            db.refresh(ticket)
+    booking = _load_booking(db, booking_ref, user, lock=False)
+    return _with_preview(db, tickets, booking)
+
+
+def _release_paid(tickets: list[Ticket]) -> None:
+    """Cancel only the paid seats on this booking.
+
+    A cancelled ticket drops out of the segment overlap, so just this journey
+    is freed. A used ticket is left as it is; check-in keeps the seat.
+    """
     for ticket in tickets:
-        if ticket.status == "reserved":
-            ticket.status = "paid"
-    db.flush()
-    for ticket in tickets:
-        db.refresh(ticket)
-    return _group(tickets)
+        if ticket.status == "paid":
+            ticket.status = "cancelled"
 
 
 @router.post("/{booking_ref}/cancel", response_model=BookingOut)
@@ -284,14 +422,56 @@ def cancel(
     user: User = Depends(get_current_user),
 ) -> BookingOut:
     tickets = _owned_group(db, booking_ref, user)
-    if any(t.status == "paid" for t in tickets):
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Paid bookings cannot be cancelled in Phase 1")
-    if all(t.status == "cancelled" for t in tickets):
-        return _group(tickets)
+    booking = _load_booking(db, booking_ref, user, lock=True)
+    if any(ticket.status == "used" for ticket in tickets):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Used tickets cannot be refunded")
+    if all(ticket.status == "cancelled" for ticket in tickets):
+        return _with_preview(db, tickets, booking)
+    if any(ticket.status == "paid" for ticket in tickets):
+        return _refund_paid(db, tickets, booking)
     for ticket in tickets:
         if ticket.status == "reserved":
             ticket.status = "cancelled"
     db.commit()
     for ticket in tickets:
         db.refresh(ticket)
-    return _group(tickets)
+    return _with_preview(db, tickets, booking)
+
+
+def _refund_paid(db: Session, tickets: list[Ticket], booking: Booking | None) -> BookingOut:
+    now = _as_utc_naive(db_now(db))
+    amount, _percent, reason = _preview(tickets, booking, now)
+    if amount is None or booking is None:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, reason or "This booking cannot be refunded")
+    # A retry after a crash finds the id already stored and does not charge Stripe again.
+    if not booking.refund_id:
+        try:
+            refund_id = refund_payment(
+                booking.payment_intent_id or "",
+                amount_cents=to_cents(amount),
+                idempotency_key=f"refund-{booking.booking_ref}",
+            )
+        except HTTPException:
+            db.rollback()
+            raise
+        except Exception:
+            db.rollback()
+            log.exception("Refund failed for %s", booking.booking_ref)
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                "The refund could not be issued. The booking is still paid.",
+            ) from None
+        if not refund_id:
+            db.rollback()
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                "The refund could not be issued. The booking is still paid.",
+            )
+        booking.refund_id = refund_id
+        booking.refund_amount = amount
+    _release_paid(tickets)
+    db.commit()
+    for ticket in tickets:
+        db.refresh(ticket)
+    db.refresh(booking)
+    return _with_preview(db, tickets, booking)

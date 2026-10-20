@@ -43,6 +43,21 @@ class Settings(BaseSettings):
     # Empty uses the machine's hostname. Set this when several replicas sit
     # behind one address, so /health shows which process answered.
     instance_name: str = ""
+    redis_url: str = "redis://127.0.0.1:6379/0"
+    # Short answers for train search. Turn off to always read MySQL.
+    search_cache_enabled: bool = True
+    search_cache_ttl_seconds: int = Field(default=15, gt=0, le=300)
+    # Flash-sale path. Off means POST /bookings still books in the request.
+    async_booking_enabled: bool = False
+    # Cap on people choosing seats at the same time. Off means no queue.
+    waiting_room_enabled: bool = False
+    waiting_room_max_active: int = Field(default=50, gt=0, le=100000)
+    waiting_room_admit_seconds: int = Field(default=180, gt=0, le=3600)
+    # Redis down: True lets people book anyway (the room fails open).
+    # False answers 503, so a flash sale cannot skip the cap while Redis is blind.
+    waiting_room_fail_open: bool = True
+    # A worker that dies mid-job is given this long before another claims it.
+    booking_claim_idle_ms: int = Field(default=15000, gt=0, le=600000)
 
     @field_validator("refund_tiers")
     @classmethod

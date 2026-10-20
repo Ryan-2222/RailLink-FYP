@@ -62,15 +62,15 @@ G6531, 22 Sep 2026:
 
 | seq | station | arrive | depart | fare from origin |
 |-----|---------|--------|--------|------------------|
-| 0 | Hong Kong West Kowloon | | 08:15 | 0 |
+| 0 | XiJiuLong | | 08:15 | 0 |
 | 1 | Futian | 08:29 | 08:31 | 68 |
-| 2 | Shenzhen North | 08:38 | 08:40 | 75 |
+| 2 | ShenZhenbei | 08:38 | 08:40 | 75 |
 | 3 | Humen | 08:58 | 09:00 | 207 |
-| 4 | Guangzhou South | 09:22 | | 247 |
+| 4 | GuangZhouNan | 09:22 | | 247 |
 
-G6532 is the same stations in reverse, departing Guangzhou South at 10:05.
-G6581 is only Hong Kong West Kowloon 09:00 → Shenzhen North 09:18, fare 75.
-G6551 is only Hong Kong West Kowloon 12:30 → Humen 13:10, fare 207, with no rows in between.
+G6532 is the same stations in reverse, departing GuangZhouNan at 10:05.
+G6581 is only XiJiuLong 09:00 → ShenZhenbei 09:18, fare 75.
+G6551 is only XiJiuLong 12:30 → Humen 13:10, fare 207, with no rows in between.
 The evening return that used to share the G6581 code was removed, because one
 train code cannot have two runs on the same date.
 
@@ -78,7 +78,7 @@ train code cannot have two runs on the same date.
 
 A seat is occupied only between the stop where a passenger boards and the stop
 where they alight. On G6531 (0 HKW, 1 FTN, 2 SZN, 3 HMN, 4 GZS) seat `01A` can
-be sold twice: Hong Kong → Shenzhen North and Shenzhen North → Guangzhou South.
+be sold twice: XiJiuLong → ShenZhenbei and ShenZhenbei → GuangZhouNan.
 Futian → Humen overlaps both and is refused.
 
 Two journeys clash when

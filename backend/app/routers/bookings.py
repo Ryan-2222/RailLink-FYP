@@ -5,8 +5,10 @@ from datetime import datetime, timezone
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, joinedload
 
+from app.booking_queue import enqueue, load_job
 from app.clock import db_now
 from app.config import settings
 from app.db import get_db
@@ -25,9 +27,12 @@ from app.models import (
 )
 from app.notify import deliver_booking_email
 from app.payments import CheckoutPayment, amount_cents, create_checkout, refund_payment, retrieve_payment
+from app.redis_client import RedisDown
 from app.refunds import hours_until, money_percent, parse_refund_tiers, select_percent, to_cents
-from app.schemas import BookingIn, BookingOut, CheckoutOut, ConfirmIn
+from app.schemas import BookingIn, BookingJobOut, BookingOut, CheckoutOut, ConfirmIn, QueueBookingOut
+from app.search_cache import invalidate_schedules
 from app.serializers import hold_expires_at, ticket_out
+from app.waiting_room import release, require_admission
 
 log = logging.getLogger(__name__)
 
@@ -158,16 +163,38 @@ def _ref_from(response: Response) -> str | None:
     return ref if isinstance(ref, str) else None
 
 
+def _send_hold_email(response: Response) -> None:
+    # The booking is already committed. A mail failure must not undo it.
+    if response.status_code != 201:
+        return
+    ref = _ref_from(response)
+    if ref:
+        deliver_booking_email(ref, "reserved")
+
+
+def _open_for_booking(db: Session, user: User, admission_token: str | None) -> None:
+    # expire_reserved commits, so it must run before the idempotency claim,
+    # which needs to be the transaction that the work then continues.
+    expire_reserved(db)
+    require_admission(user.id, admission_token)
+
+
+def _remember_sale(response: Response, schedule_id: int, user_id: int) -> Response:
+    if response.status_code == 201:
+        invalidate_schedules([schedule_id])
+        release(user_id)
+    return response
+
+
 @router.post("", response_model=BookingOut, status_code=status.HTTP_201_CREATED)
 def create_booking(
     body: BookingIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
     idempotency_key: str | None = Header(default=None, alias=KEY_HEADER),
+    admission_token: str | None = Header(default=None, alias="X-Admission-Token"),
 ) -> Response:
-    # expire_reserved commits, so it must run before the idempotency claim,
-    # which needs to be the transaction that the work then continues.
-    expire_reserved(db)
+    _open_for_booking(db, user, admission_token)
     response = run_once(
         db,
         user,
@@ -177,12 +204,93 @@ def create_booking(
         body.model_dump(),
         lambda: (status.HTTP_201_CREATED, _create(body, db, user).model_dump(mode="json")),
     )
-    # The booking is already committed. A mail failure must not undo it.
-    if response.status_code == 201:
-        ref = _ref_from(response)
-        if ref:
-            deliver_booking_email(ref, "reserved")
-    return response
+    _send_hold_email(response)
+    return _remember_sale(response, body.schedule_id, user.id)
+
+
+@router.post("/queue", response_model=QueueBookingOut)
+def queue_booking(
+    body: BookingIn,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+    idempotency_key: str | None = Header(default=None, alias=KEY_HEADER),
+    admission_token: str | None = Header(default=None, alias="X-Admission-Token"),
+):
+    """Park a flash-sale booking on the Redis queue. MySQL books it in the worker.
+
+    If Redis is down, this books in MySQL immediately and says so with mode=sync.
+    """
+    if not settings.async_booking_enabled:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Queued booking is turned off")
+    if idempotency_key is not None and (not idempotency_key.strip() or len(idempotency_key) > 64):
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            f"{KEY_HEADER} must be 1 to 64 characters",
+        )
+    _open_for_booking(db, user, admission_token)
+    payload = body.model_dump(mode="json")
+    try:
+        fields = enqueue(user.id, payload, idempotency_key)
+    except RedisDown:
+        response = run_once(
+            db,
+            user,
+            idempotency_key,
+            "POST",
+            "/bookings",
+            payload,
+            lambda: (status.HTTP_201_CREATED, _create(body, db, user).model_dump(mode="json")),
+        )
+        _send_hold_email(response)
+        _remember_sale(response, body.schedule_id, user.id)
+        raw = response.body
+        if not isinstance(raw, (bytes, str)):
+            raw = bytes(raw)
+        parsed = json.loads(raw)
+        if response.status_code != 201:
+            return JSONResponse(parsed, status_code=response.status_code)
+        return JSONResponse(
+            {
+                "mode": "sync",
+                "job_id": None,
+                "status": "confirmed",
+                "booking": parsed,
+                "detail": None,
+            },
+            status_code=status.HTTP_201_CREATED,
+        )
+    return JSONResponse(
+        {
+            "mode": "queued",
+            "job_id": fields["job_id"],
+            "status": "queued",
+            "booking": None,
+            "detail": None,
+        },
+        status_code=status.HTTP_202_ACCEPTED,
+    )
+
+
+@router.get("/jobs/{job_id}", response_model=BookingJobOut)
+def booking_job(
+    job_id: str,
+    user: User = Depends(get_current_user),
+) -> BookingJobOut:
+    try:
+        job = load_job(job_id)
+    except RedisDown:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "The booking queue is unavailable")
+    if job is None or str(job.get("user_id")) != str(user.id):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Booking job not found")
+    raw_booking = job.get("booking") or ""
+    http_status = job.get("http_status") or ""
+    return BookingJobOut(
+        job_id=job_id,
+        status=job.get("status") or "queued",
+        booking=json.loads(raw_booking) if raw_booking else None,
+        detail=job.get("detail") or None,
+        http_status=int(http_status) if http_status else None,
+    )
 
 
 def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
@@ -427,12 +535,19 @@ def cancel(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Used tickets cannot be refunded")
     if all(ticket.status == "cancelled" for ticket in tickets):
         return _with_preview(db, tickets, booking)
+    schedule_ids = [ticket.schedule_id for ticket in tickets]
     if any(ticket.status == "paid" for ticket in tickets):
-        return _refund_paid(db, tickets, booking)
+        result = _refund_paid(db, tickets, booking)
+        invalidate_schedules(schedule_ids)
+        return result
+    changed = False
     for ticket in tickets:
         if ticket.status == "reserved":
             ticket.status = "cancelled"
+            changed = True
     db.commit()
+    if changed:
+        invalidate_schedules(schedule_ids)
     for ticket in tickets:
         db.refresh(ticket)
     return _with_preview(db, tickets, booking)

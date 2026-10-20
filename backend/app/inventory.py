@@ -6,9 +6,9 @@ only when those ranges overlap:
 
     existing.board_seq < wanted.alight_seq AND wanted.board_seq < existing.alight_seq
 
-On a run stopping at 0 Hong Kong, 1 Futian, 2 Shenzhen North, 3 Humen,
-4 Guangzhou South, seat 01A can be sold twice: Hong Kong to Shenzhen North
-(0-2) and Shenzhen North to Guangzhou South (2-4). Futian to Humen (1-3)
+On a run stopping at 0 XiJiuLong, 1 Futian, 2 ShenZhenbei, 3 Humen,
+4 GuangZhouNan, seat 01A can be sold twice: XiJiuLong to ShenZhenbei
+(0-2) and ShenZhenbei to GuangZhouNan (2-4). Futian to Humen (1-3)
 overlaps both and is refused.
 """
 
@@ -19,6 +19,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.config import settings
 from app.models import ACTIVE_TICKET_STATUSES, ScheduleStop, Ticket
+from app.search_cache import invalidate_schedules
 
 
 def overlaps_segment(board_seq: int, alight_seq: int):
@@ -44,10 +45,18 @@ def expire_reserved(db: Session, *, skip_locked: bool = False) -> int:
     id order so two replicas running this together, one of them the background
     sweeper, don't deadlock. The sweeper passes skip_locked so it leaves a row
     a payment is already holding; a booking request waits, then sees whatever
-    that payment committed.
+    that payment committed. Schedules that lose a hold are dropped from the
+    search cache.
     """
     # created_at is set by MySQL, whose clock can be in a different time zone.
     cutoff = db.scalar(select(func.now())) - timedelta(minutes=settings.hold_minutes)
+    due = [
+        row[0]
+        for row in db.query(Ticket.schedule_id)
+        .filter(Ticket.status == "reserved", Ticket.created_at < cutoff)
+        .distinct()
+        .all()
+    ]
     ids = list(
         db.scalars(
             select(Ticket.id)
@@ -65,6 +74,8 @@ def expire_reserved(db: Session, *, skip_locked: bool = False) -> int:
         .update({Ticket.status: "cancelled"}, synchronize_session=False)
     )
     db.commit()
+    if expired:
+        invalidate_schedules(due)
     return expired
 
 

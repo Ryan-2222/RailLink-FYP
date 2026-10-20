@@ -272,3 +272,40 @@ class PreferenceIn(BaseModel):
 
 class PreferenceOut(PreferenceIn):
     pass
+
+
+class QueueBookingOut(BaseModel):
+    """A flash-sale booking. `sync` means Redis was down and MySQL booked it now."""
+
+    mode: str
+    job_id: str | None = None
+    status: str
+    booking: BookingOut | None = None
+    detail: str | None = None
+
+
+class BookingJobOut(BaseModel):
+    job_id: str
+    status: str
+    booking: BookingOut | None = None
+    detail: str | None = None
+    http_status: int | None = None
+
+
+class TrafficOut(BaseModel):
+    search_cache: bool
+    async_booking: bool
+    waiting_room: bool
+    waiting_room_max_active: int
+    waiting_room_fail_open: bool
+    redis_ok: bool
+
+
+class WaitingRoomOut(BaseModel):
+    admitted: bool
+    position: int | None = None
+    ahead: int | None = None
+    token: str | None = None
+    expires_at: datetime | None = None
+    # True when Redis is down and the room is set to let people through.
+    bypass: bool = False

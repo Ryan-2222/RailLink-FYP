@@ -1,14 +1,17 @@
 # Backend
 
-FastAPI + MySQL. From the FYP root, see [../README.md](../README.md) for how to start the database.
+FastAPI + MySQL. From the repository root, [../README.md](../README.md) is the setup guide. `docker compose up --build` starts MySQL and this API. Swagger is http://localhost:8000/docs.
+
+To run uvicorn on the host against the Compose database:
 
 ```bash
+docker compose up -d db
 cd backend
+python3.12 -m venv .venv
 source .venv/bin/activate
+pip install -r requirements.txt
 uvicorn app.main:app --reload
 ```
-
-Swagger: http://localhost:8000/docs
 
 ## What the API adds for the web client
 
@@ -34,7 +37,7 @@ A paid ticket carries `ticket_code`, an Ed25519 signature over its booking refer
 
 ```bash
 cd backend
-.venv/bin/python -m pytest
+python -m pytest
 ```
 
-The tests need the Docker MySQL running. They create their own train, run and users, and delete them afterwards.
+The tests need MySQL (Compose publishes it on `127.0.0.1:3306`). They create their own train, run and users, and delete them afterwards. They do not call Stripe. Mark a test that does with `stripe_live`; it is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`. GitHub Actions runs this suite against `mysql:8.4`.

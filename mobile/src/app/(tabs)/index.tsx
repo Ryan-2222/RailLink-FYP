@@ -9,6 +9,11 @@ import { useSession } from '@/lib/auth'
 import { useStations } from '@/lib/queries'
 import { colors, space } from '@/lib/theme'
 
+// The stored name is Hong Kong West Kowloon. Older labels, including
+// Hong Kong West Kowloon Station, still find HKW.
+const HKW_SEARCH =
+  'XiJiuLong xijiulong xianggangxijiulong West Kowloon Hong Kong West Kowloon Station 西九龍 西九龙 香港西九龍 香港西九龙 西九'
+
 export default function SearchScreen() {
   const stations = useStations()
   const session = useSession()
@@ -82,7 +87,8 @@ function StationField({
   const [query, setQuery] = useState('')
   const selected = stations.find((station) => station.code === code)
   const shown = stations.filter((station) => {
-    const haystack = `${station.name} ${station.code}`.toLowerCase()
+    const aliases = station.code === 'HKW' ? HKW_SEARCH : ''
+    const haystack = `${station.name} ${station.code} ${aliases}`.toLowerCase()
     return haystack.includes(query.trim().toLowerCase())
   })
   return (

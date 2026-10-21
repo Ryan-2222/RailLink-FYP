@@ -6,10 +6,10 @@ only when those ranges overlap:
 
     existing.board_seq < wanted.alight_seq AND wanted.board_seq < existing.alight_seq
 
-On a run stopping at 0 XiJiuLong, 1 Futian, 2 ShenZhenbei, 3 Humen,
-4 GuangZhouNan, seat 01A can be sold twice: XiJiuLong to ShenZhenbei
-(0-2) and ShenZhenbei to GuangZhouNan (2-4). Futian to Humen (1-3)
-overlaps both and is refused.
+On a run stopping at 0 Hong Kong West Kowloon, 1 Futian, 2 ShenZhenbei,
+3 Humen, 4 GuangZhouNan, seat 01A can be sold twice: Hong Kong West Kowloon
+to ShenZhenbei (0-2) and ShenZhenbei to GuangZhouNan (2-4). Futian to
+Humen (1-3) overlaps both and is refused.
 """
 
 from datetime import timedelta

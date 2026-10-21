@@ -102,7 +102,7 @@ function booking(ref: string, status: 'reserved' | 'paid') {
         seat_no: '02A',
         seat_class: 'standard',
         passenger_name: 'Ryan Chan',
-        origin: 'XiJiuLong',
+        origin: 'Hong Kong West Kowloon',
         destination: 'Futian',
         depart_at: '2026-10-22T09:00:00',
         arrive_at: '2026-10-22T09:20:00',

@@ -2,7 +2,6 @@ from datetime import date as date_type
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import JSONResponse
-from sqlalchemy import or_
 from sqlalchemy.orm import Session, aliased, joinedload
 
 from app.db import get_db
@@ -13,13 +12,13 @@ from app import search_cache
 from app.models import (
     Schedule,
     ScheduleStop,
-    Station,
     User,
     seat_plan,
     segment_fare,
 )
 from app.schemas import ScheduleOut, SeatMapOut, SeatOut, SegmentOut
 from app.serializers import schedule_out, schedule_path
+from app.station_names import station_for
 
 router = APIRouter(prefix="/schedules", tags=["schedules"])
 
@@ -43,16 +42,16 @@ def _load_schedule(db: Session, schedule_id: int) -> Schedule:
 
 
 def _matching_runs(db: Session, origin_text: str, destination_text: str, day: date_type):
+    origin = station_for(db, origin_text)
+    destination = station_for(db, destination_text)
+    if origin is None or destination is None:
+        return []
     board_stop = aliased(ScheduleStop)
     alight_stop = aliased(ScheduleStop)
-    board_station = aliased(Station)
-    alight_station = aliased(Station)
     return (
         db.query(Schedule, board_stop, alight_stop)
         .join(board_stop, board_stop.schedule_id == Schedule.id)
         .join(alight_stop, alight_stop.schedule_id == Schedule.id)
-        .join(board_station, board_station.id == board_stop.station_id)
-        .join(alight_station, alight_station.id == alight_stop.station_id)
         .options(
             joinedload(Schedule.train),
             joinedload(Schedule.stops).joinedload(ScheduleStop.station),
@@ -60,11 +59,8 @@ def _matching_runs(db: Session, origin_text: str, destination_text: str, day: da
         .filter(
             Schedule.service_date == day,
             board_stop.seq < alight_stop.seq,
-            or_(board_station.name == origin_text, board_station.code == origin_text),
-            or_(
-                alight_station.name == destination_text,
-                alight_station.code == destination_text,
-            ),
+            board_stop.station_id == origin.id,
+            alight_stop.station_id == destination.id,
         )
         .order_by(board_stop.depart_at)
         .all()

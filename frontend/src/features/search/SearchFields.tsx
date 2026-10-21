@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
 import type { Station } from '@/lib/api/types'
-import { stationLabel } from '@/lib/stations'
+import { stationLabel, stationSearchTerms } from '@/lib/stations'
 import { SwapIcon } from '@/components/icons'
 import { cx } from '@/components/ui'
 
@@ -11,7 +11,7 @@ function shownName(station: Station | undefined): string {
 }
 
 function stationAliases(station: Station): string[] {
-  return [station.name, station.code, stationLabel(station.name), stationLabel(station.code)]
+  return stationSearchTerms(station)
 }
 
 function stationMatches(station: Station, query: string): boolean {

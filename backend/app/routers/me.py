@@ -21,6 +21,7 @@ from app.schemas import (
     SearchHistoryIn,
     SearchHistoryOut,
 )
+from app.station_names import station_for
 
 router = APIRouter(prefix="/me", tags=["me"])
 
@@ -28,11 +29,7 @@ HISTORY_LIMIT = 6
 
 
 def _known_station(db: Session, text: str) -> Station:
-    station = (
-        db.query(Station)
-        .filter((Station.code == text.strip()) | (Station.name == text.strip()))
-        .first()
-    )
+    station = station_for(db, text)
     if station is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown station: {text}")
     return station

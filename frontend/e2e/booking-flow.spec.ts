@@ -124,12 +124,12 @@ async function register(page: Page, email: string) {
 
 async function search(page: Page, day: string, passengers: string) {
   await page.goto('/')
-  await chooseStation(page, 'From', 'XiJiu', /XiJiuLong/)
+  await chooseStation(page, 'From', 'XiJiu', /Hong Kong West Kowloon(?! Station)/)
   await chooseStation(page, 'To', 'GuangZhou', /GuangZhouNan/)
   await page.locator('input[type="date"]').fill(day)
   await page.getByLabel('Passengers', { exact: true }).selectOption(passengers)
   await page.getByRole('button', { name: 'Search trains' }).click()
-  await expect(page.getByRole('heading', { level: 1 })).toContainText('XiJiuLong')
+  await expect(page.getByRole('heading', { level: 1 })).toContainText(/Hong Kong West Kowloon(?! Station)/)
 }
 
 async function tinyTrain(request: APIRequestContext, day: string) {

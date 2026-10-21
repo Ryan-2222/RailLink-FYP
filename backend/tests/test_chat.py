@@ -1,5 +1,6 @@
 """The booking assistant may only act as the signed-in user, and only after they confirm."""
 
+import json
 import secrets
 
 import pytest
@@ -17,6 +18,12 @@ def reset_pending():
     pending_store.clear()
     yield
     pending_store.clear()
+
+
+@pytest.fixture(autouse=True)
+def chat_tests_start_on_the_fake_provider(monkeypatch):
+    """A shell or .env that selects a real model must not make this file call it."""
+    monkeypatch.setattr(settings, "llm_provider", "fake")
 
 
 def _save(run, name="Ada Lovelace", headers=None):
@@ -322,6 +329,8 @@ def test_openai_provider_is_called_with_the_tools(run, monkeypatch):
     def fake_post(url, headers=None, json=None, timeout=None):
         seen["url"] = url
         seen["auth"] = headers["Authorization"]
+        seen["json"] = json
+        seen["timeout"] = timeout
         seen["tools"] = [tool["function"]["name"] for tool in json["tools"]]
 
         class Response:
@@ -337,11 +346,122 @@ def test_openai_provider_is_called_with_the_tools(run, monkeypatch):
 
     monkeypatch.setattr(settings, "openai_api_key", "test-key")
     monkeypatch.setattr(settings, "openai_base_url", "http://llm.test/v1")
+    monkeypatch.setattr(settings, "openai_model", "gpt-4o-mini")
+    monkeypatch.setattr(settings, "hkbu_api_key", "hkbu-must-not-be-sent")
     monkeypatch.setattr("app.chat.provider.httpx.post", fake_post)
     response = _post(run, [{"role": "user", "content": "hello"}])
     assert response.status_code == 200, response.text
     assert response.json()["reply"] == "Which day are you travelling?"
     assert seen["url"] == "http://llm.test/v1/chat/completions"
     assert seen["auth"] == "Bearer test-key"
+    assert "hkbu-must-not-be-sent" not in seen["auth"]
+    assert seen["timeout"] == 45
+    assert seen["json"]["model"] == "gpt-4o-mini"
+    assert seen["json"]["stream"] is False
     assert {"search_trains", "list_seats", "list_saved_passengers", "prepare_hold", "prepare_checkout"} <= set(seen["tools"])
     assert _bookings(run) == []
+
+
+def test_an_unknown_provider_is_refused(run, monkeypatch):
+    monkeypatch.setattr(settings, "llm_provider", "azure")
+    response = _post(run, [{"role": "user", "content": "hello"}])
+    assert response.status_code == 503
+    assert response.json()["detail"] == "LLM_PROVIDER must be fake, openai, or hkbu."
+
+
+def test_hkbu_without_its_own_key_is_refused(run, monkeypatch):
+    monkeypatch.setattr(settings, "llm_provider", "hkbu")
+    monkeypatch.setattr(settings, "hkbu_api_key", "  ")
+    monkeypatch.setattr(settings, "openai_api_key", "sk-not-for-hkbu")
+
+    def fail_if_called(*_args, **_kwargs):
+        raise AssertionError("a missing HKBU key must not call the model")
+
+    monkeypatch.setattr("app.chat.provider.httpx.post", fail_if_called)
+    missing = _post(run, [{"role": "user", "content": "hello"}])
+    assert missing.status_code == 503
+    assert "HKBU_API_KEY" in missing.json()["detail"]
+    assert "sk-not-for-hkbu" not in missing.text
+
+
+@pytest.mark.parametrize(
+    ("provider_name", "base_url", "api_key", "model"),
+    [
+        ("openai", "http://openai.test/v1", "openai-test-key", "gpt-4o-mini"),
+        ("hkbu", "http://hkbu.test/api/v1/", "hkbu-test-key", "gemini-3.8-flash"),
+    ],
+)
+def test_openai_shaped_tool_calls_are_run_by_this_api(run, monkeypatch, provider_name, base_url, api_key, model):
+    """The platform returns tool_calls. This API runs search_trains and sends the result back."""
+    monkeypatch.setattr(settings, "llm_provider", provider_name)
+    monkeypatch.setattr(settings, "openai_api_key", "openai-test-key")
+    monkeypatch.setattr(settings, "openai_base_url", "http://openai.test/v1")
+    monkeypatch.setattr(settings, "hkbu_api_key", "hkbu-test-key")
+    monkeypatch.setattr(settings, "hkbu_base_url", "http://hkbu.test/api/v1/")
+    # The provider that was not selected keeps a different model id.
+    monkeypatch.setattr(settings, "openai_model", model if provider_name == "openai" else "gpt-4o-mini")
+    monkeypatch.setattr(settings, "hkbu_model", model if provider_name == "hkbu" else "deepSeek-V4-Pro-hkbu")
+
+    arguments = json.dumps(
+        {
+            "origin": run.station_name["A"],
+            "destination": run.station_name["C"],
+            "date": _when(run),
+        }
+    )
+    posts: list[dict] = []
+
+    def fake_post(url, headers=None, timeout=None, **kwargs):
+        if url.startswith("https://genai.hkbu.edu.hk") or url.startswith("https://api.openai.com"):
+            raise AssertionError(f"this test must not call a live model API: {url}")
+        body = kwargs["json"]
+        posts.append({"url": url, "headers": headers, "json": body, "timeout": timeout})
+        if len(posts) == 1:
+            return _completion(
+                {
+                    "role": "assistant",
+                    "content": None,
+                    "tool_calls": [
+                        {
+                            "id": "call_search_1",
+                            "type": "function",
+                            "function": {"name": "search_trains", "arguments": arguments},
+                        }
+                    ],
+                }
+            )
+        tool_messages = [message for message in body["messages"] if message.get("role") == "tool"]
+        assert tool_messages, "the backend must resend the tool result"
+        assert tool_messages[-1]["tool_call_id"] == "call_search_1"
+        payload = json.loads(tool_messages[-1]["content"])
+        assert payload["origin"] == run.station_name["A"]
+        assert payload["destination"] == run.station_name["C"]
+        assert any(train["schedule_id"] == run.schedule_id for train in payload["trains"])
+        return _completion({"role": "assistant", "content": "I found these trains."})
+
+    monkeypatch.setattr("app.chat.provider.httpx.post", fake_post)
+    response = _post(run, [{"role": "user", "content": "hello"}])
+    assert response.status_code == 200, response.text
+    assert response.json()["reply"] == "I found these trains."
+    assert response.json()["booking_ref"] is None
+    assert len(posts) == 2
+    assert posts[0]["url"] == base_url.rstrip("/") + "/chat/completions"
+    assert posts[0]["headers"]["Authorization"] == f"Bearer {api_key}"
+    assert posts[0]["headers"]["Content-Type"] == "application/json"
+    assert posts[0]["json"]["model"] == model
+    assert posts[0]["json"]["stream"] is False
+    assert posts[0]["timeout"] == 45
+    other_key = "hkbu-test-key" if provider_name == "openai" else "openai-test-key"
+    assert other_key not in posts[0]["headers"]["Authorization"]
+    assert posts[1]["json"]["model"] == model
+    assert _bookings(run) == []
+
+
+def _completion(message: dict):
+    class Response:
+        status_code = 200
+
+        def json(self):
+            return {"choices": [{"message": message}]}
+
+    return Response()

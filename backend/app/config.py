@@ -63,12 +63,18 @@ class Settings(BaseSettings):
     # Empty skips the booking-worker check. The worker stores a unix time here.
     worker_heartbeat_key: str = ""
     worker_heartbeat_max_age_seconds: int = Field(default=30, gt=0, le=86400)
-    # "fake" books with no API key. "openai" calls OPENAI_BASE_URL, which can
-    # be api.openai.com or any other server that speaks the same chat API.
+    # "fake" books with no API key (tests and the default demo).
+    # "hkbu" calls HKBU GenAI at HKBU_BASE_URL. "openai" calls OPENAI_BASE_URL,
+    # which defaults to api.openai.com and can point at another compatible server.
+    # Each real provider has its own key and deployment id. The browser never sees them.
     llm_provider: str = "fake"
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
     openai_model: str = "gpt-4o-mini"
+    hkbu_base_url: str = "https://genai.hkbu.edu.hk/api/v1"
+    hkbu_api_key: str = ""
+    # Exact id from GET /api/v1/models. gemini-3.8-flash accepts tool calls.
+    hkbu_model: str = "gemini-3.8-flash"
 
     @field_validator("refund_tiers")
     @classmethod

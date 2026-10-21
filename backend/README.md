@@ -40,6 +40,18 @@ A new booking can carry `contact_email` and `contact_phone`. One email is sent w
 
 A paid ticket carries `ticket_code`, an Ed25519 signature over its booking reference, id, train, date and seat. The private key is `TICKET_SIGNING_KEY`, or a key derived from `JWT_SECRET` when that is empty. `POST /admin/tickets/scan` checks the signature before it looks the ticket up. A made-up or edited code is rejected. A genuine code marks the ticket `used` once; a second scan returns `already_used`, and the seat stays taken.
 
+## Booking chat
+
+`POST /chat` answers as the signed-in user. `LLM_PROVIDER` chooses the assistant:
+
+| Value | Behaviour |
+|---|---|
+| `fake` | Default. No API key and no outbound model call. The tests use this. |
+| `hkbu` | HKBU GenAI at `HKBU_BASE_URL` (default `https://genai.hkbu.edu.hk/api/v1`), with `HKBU_API_KEY` and `HKBU_MODEL`. |
+| `openai` | `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), with `OPENAI_API_KEY` and `OPENAI_MODEL`. |
+
+`hkbu` and `openai` share the OpenAI chat-completions client. Each keeps its own base URL, key, and model, so changing `LLM_PROVIDER` does not reuse the other vendor's key. `HKBU_MODEL` must be an exact deployment id from `GET /models` on that base URL (the default `gemini-3.8-flash` accepts tool calls). The platform returns `tool_calls` and does not run them; this process runs the existing booking tools and sends the result back. The key stays in the API environment. See the root [README](../README.md) for the deployment ids and the `.env` switches.
+
 ## Tests
 
 ```bash
@@ -47,4 +59,4 @@ cd backend
 python -m pytest
 ```
 
-The tests need MySQL (Compose publishes it on `127.0.0.1:3306`). They create their own train, run and users, and delete them afterwards. They do not call Stripe. Mark a test that does with `stripe_live`; it is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`. GitHub Actions runs this suite against `mysql:8.4`. `tests/test_health.py` mocks MySQL and Redis, so those checks run without Docker.
+The tests need MySQL (Compose publishes it on `127.0.0.1:3306`). They create their own train, run and users, and delete them afterwards. They do not call Stripe. Mark a test that does with `stripe_live`; it is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`. They do not call HKBU or OpenAI. GitHub Actions runs this suite against `mysql:8.4`. `tests/test_health.py` mocks MySQL and Redis, so those checks run without Docker. `tests/test_llm_provider.py` checks provider selection without MySQL.

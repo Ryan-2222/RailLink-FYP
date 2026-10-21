@@ -9,6 +9,7 @@ import { formatMoney } from '@/lib/format'
 import { useMachine } from '@/lib/fsm'
 import { holdStore, journeyFromTickets, useHold } from '@/lib/holds'
 import { useOnline, usePageTitle } from '@/lib/hooks'
+import { stationLabel } from '@/lib/stations'
 import { keys, useBookings } from '@/lib/queries'
 import { toast } from '@/lib/toast'
 import { CheckIcon, ShieldIcon } from '@/components/icons'
@@ -58,7 +59,10 @@ function Checkout({ booking }: { booking: Booking }) {
   const payKind = useRef<'stripe' | 'mock'>('stripe')
   const returnStarted = useRef(false)
   const alreadyPaid = booking.status === 'paid'
-  const gone = booking.status === 'cancelled' || hold?.state === 'expired'
+  const expiresAt = bookingHoldExpiresAt(booking) ?? (hold?.state === 'active' ? hold.expiresAt : undefined)
+  const now = useServerNow(booking.status === 'reserved')
+  const timedOut = expiresAt !== undefined && expiresAt <= now
+  const gone = booking.status === 'cancelled' || hold?.state === 'expired' || (expiresAt !== undefined && expiresAt <= serverClock.now())
 
   const refreshAfter = () => {
     void qc.invalidateQueries({ queryKey: ['bookings'] })
@@ -136,9 +140,11 @@ function Checkout({ booking }: { booking: Booking }) {
   }, [sessionId, alreadyPaid, send])
 
   // The global watcher marks the hold expired at zero; mirror that here.
+  // The same moment is hold_expires_at, so a booking with no local hold
+  // still leaves the pay form when the server deadline passes.
   useEffect(() => {
-    if (hold?.state === 'expired' || booking.status === 'cancelled') send({ type: 'EXPIRE' })
-  }, [hold?.state, booking.status, send])
+    if (hold?.state === 'expired' || booking.status === 'cancelled' || timedOut) send({ type: 'EXPIRE' })
+  }, [hold?.state, booking.status, timedOut, send])
 
   const { value, context } = state
   const paying = value === 'paying'
@@ -152,11 +158,14 @@ function Checkout({ booking }: { booking: Booking }) {
 
       <div className="space-y-4">
         {value === 'expired' ? (
-          <Alert kind="error" title="This hold has ended">
-            The seats were released. <Link to="/" className="font-semibold underline">Search again</Link>
+          <Alert kind="error" title="Hold expired">
+            This hold has expired. The seats may be gone.{' '}
+            <Link to="/" className="font-semibold underline">
+              Search again
+            </Link>
           </Alert>
         ) : (
-          <HoldTimer expiresAt={hold?.expiresAt ?? Date.parse(booking.hold_expires_at ?? '')} />
+          expiresAt !== undefined && <HoldTimer expiresAt={expiresAt} />
         )}
 
         <JourneySummary journey={journeyFromTickets(booking.tickets)} />
@@ -169,7 +178,7 @@ function Checkout({ booking }: { booking: Booking }) {
                 <span>
                   <span className="font-medium">{t.passenger_name}</span>
                   <span className="block text-sm text-slate-600">
-                    {t.train_code} · {t.origin} → {t.destination}
+                    {t.train_code} · {stationLabel(t.origin)} → {stationLabel(t.destination)}
                   </span>
                 </span>
                 <span className="text-right">
@@ -278,7 +287,7 @@ function Paid({ booking }: { booking: Booking }) {
                 <span>
                   <span className="font-semibold">{t.passenger_name}</span>
                   <span className="block text-sm text-slate-600">
-                    Seat {t.seat_no} · {t.origin} → {t.destination}
+                    Seat {t.seat_no} · {stationLabel(t.origin)} → {stationLabel(t.destination)}
                   </span>
                 </span>
                 <span className="font-semibold text-brand-800">Show QR</span>

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import type { Station } from '@/lib/api/types'
 import { useSession } from '@/lib/auth'
 import { addDays, formatDate, hhmm, todayIso } from '@/lib/format'
+import { stationLabel } from '@/lib/stations'
 import { usePageTitle } from '@/lib/hooks'
 import {
   useAddRecentSearch,
@@ -306,7 +307,8 @@ function DatePicker({ value, onChange }: { value: string; onChange: (date: strin
 }
 
 function stationName(stations: Station[], code: string) {
-  return stations.find((s) => s.code === code || s.name === code)?.name ?? code
+  const found = stations.find((s) => s.code === code || s.name === code)
+  return stationLabel(found?.name ?? code)
 }
 
 function NextTrip() {
@@ -326,7 +328,7 @@ function NextTrip() {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block font-semibold">
-            {next.trainCode} · {hhmm(next.departAt)} {next.origin} → {next.destination}
+            {next.trainCode} · {hhmm(next.departAt)} {stationLabel(next.origin)} → {stationLabel(next.destination)}
           </span>
           <span className="block text-sm text-slate-600">
             {formatDate(next.serviceDate)} · Seat {next.seatNo} · Opens offline

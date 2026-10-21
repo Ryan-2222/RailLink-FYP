@@ -1,6 +1,11 @@
 /**
  * Seat holds the user has open right now, keyed by booking reference.
  * The deadline maths is shared with the phone; this file only remembers them.
+ *
+ * An unpaid booking includes `hold_expires_at`, the server time when the
+ * hold ends. That value is the deadline. The local estimate (server time
+ * when the booking request was sent, plus HOLD_MINUTES) is only a fallback
+ * when the field is missing, and it is never later than the server's own.
  */
 
 import { useSyncExternalStore } from 'react'
@@ -41,7 +46,14 @@ export interface Journey {
 }
 
 export function holdDeadline(booking: Booking, sentAt: number): number {
-  return computeHoldDeadline(booking, sentAt, HOLD_MINUTES, (time) => serverClock.at(time))
+  return bookingHoldExpiresAt(booking) ?? computeHoldDeadline(booking, sentAt, HOLD_MINUTES, (time) => serverClock.at(time))
+}
+
+/** Server instant when this unpaid booking releases its seats, or null once settled. */
+export function bookingHoldExpiresAt(booking: Booking): number | null {
+  if (booking.status !== 'reserved' || !booking.hold_expires_at) return null
+  const parsed = parseServerInstant(booking.hold_expires_at)
+  return Number.isNaN(parsed) ? null : parsed
 }
 
 export interface Hold {

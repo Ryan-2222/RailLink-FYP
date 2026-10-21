@@ -203,10 +203,11 @@ export const selectMachine = createMachine<SelectState, SelectContext, SelectEve
 })
 
 /* ------------------------------------------------------------------ */
-/* Checkout: held -> paying -> paid, or cancelled / expired            */
+/* Checkout: held -> paying -> paid, or expired.                       */
+/* Cancelling a hold is a separate action, not a payment state.        */
 /* ------------------------------------------------------------------ */
 
-export type CheckoutState = 'held' | 'paying' | 'cancelling' | 'paid' | 'cancelled' | 'expired'
+export type CheckoutState = 'held' | 'paying' | 'paid' | 'expired'
 
 export interface CheckoutContext {
   ref: string
@@ -220,9 +221,6 @@ export type CheckoutEvent =
   | { type: 'PAY' }
   | { type: 'PAY_OK' }
   | { type: 'PAY_FAILED'; message: string; holdGone?: boolean }
-  | { type: 'CANCEL' }
-  | { type: 'CANCEL_OK' }
-  | { type: 'CANCEL_FAILED'; message: string }
   | { type: 'EXPIRE' }
 
 type CS = Snapshot<CheckoutState, CheckoutContext>
@@ -240,7 +238,6 @@ export function initialCheckout(ref: string, expired: boolean): CS {
 export const checkoutMachine = createMachine<CheckoutState, CheckoutContext, CheckoutEvent>({
   held: {
     PAY: (c) => go('paying', { ...c, error: null }),
-    CANCEL: (c) => go('cancelling', { ...c, error: null }),
     EXPIRE: (c) => go('expired', { ...c, deadlinePassed: true }),
   },
   paying: {
@@ -249,13 +246,6 @@ export const checkoutMachine = createMachine<CheckoutState, CheckoutContext, Che
       e.holdGone || c.deadlinePassed ? go('expired', { ...c, error: e.message }) : go('held', { ...c, error: e.message }),
     EXPIRE: (c) => go('paying', { ...c, deadlinePassed: true }),
   },
-  cancelling: {
-    CANCEL_OK: (c) => go('cancelled', c),
-    CANCEL_FAILED: (c, e) =>
-      c.deadlinePassed ? go('expired', c) : go('held', { ...c, error: e.message }),
-    EXPIRE: (c) => go('cancelling', { ...c, deadlinePassed: true }),
-  },
   paid: {},
-  cancelled: {},
   expired: {},
 })

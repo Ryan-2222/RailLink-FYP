@@ -21,37 +21,11 @@ from app.routers.bookings import _create, _owned_group
 from app.routers.me import list_passengers
 from app.routers.schedules import _load_schedule, seat_map, segments_between
 from app.schemas import BookingIn, ChatCardOut
+from app.station_names import station_code_for
 
-# What a passenger might type, mapped to the station code. The name we show
-# is always the one stored on the station row (XiJiuLong, Futian, …).
-_CODES = {
-    "hkw": "HKW",
-    "xijiulong": "HKW",
-    "xianggangxijiulong": "HKW",
-    "west kowloon": "HKW",
-    "hong kong west kowloon": "HKW",
-    "西九龍": "HKW",
-    "西九龙": "HKW",
-    "香港西九龍": "HKW",
-    "香港西九龙": "HKW",
-    "西九": "HKW",
-    "ftn": "FTN",
-    "futian": "FTN",
-    "福田": "FTN",
-    "szn": "SZN",
-    "shenzhenbei": "SZN",
-    "shenzhen north": "SZN",
-    "深圳北": "SZN",
-    "hmn": "HMN",
-    "humen": "HMN",
-    "虎門": "HMN",
-    "虎门": "HMN",
-    "gzs": "GZS",
-    "guangzhounan": "GZS",
-    "guangzhou south": "GZS",
-    "廣州南": "GZS",
-    "广州南": "GZS",
-}
+# The name we show is the one stored on the station row
+# (Hong Kong West Kowloon Station, Futian, …). Aliases such as XiJiuLong
+# and 西九龍 select the code; they are not a second display name.
 
 
 class SearchArgs(BaseModel):
@@ -106,7 +80,7 @@ def _seat_label(raw: str) -> str:
 
 def resolve_station(db: Session, text: str) -> Station | None:
     raw = " ".join(text.strip().split())
-    code = _CODES.get(raw.casefold()) or _CODES.get(raw)
+    code = station_code_for(raw)
     stations = db.query(Station).order_by(Station.name).all()
     if code:
         for station in stations:
@@ -369,7 +343,7 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "search_trains",
-            "description": "Find trains between two stations on a date. Use the station name from the database, 繁體, or a code such as HKW.",
+            "description": "Find trains between two stations on a date. Use the station name from the database, such as Hong Kong West Kowloon Station or Futian, 繁體, or a code such as HKW.",
             "parameters": SearchArgs.model_json_schema(),
         },
     },

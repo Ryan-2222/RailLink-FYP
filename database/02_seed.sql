@@ -3,16 +3,16 @@
 -- Schedules: today + next 6 days, one run per train per day.
 --
 -- Stopping patterns (fare_from_origin is cumulative from the first stop):
---   G6531  XiJiuLong - Futian - ShenZhenbei - Humen - GuangZhouNan
---   G6532  GuangZhouNan - Humen - ShenZhenbei - Futian - XiJiuLong
---   G6581  XiJiuLong - ShenZhenbei  (short run, skips Futian)
---   G6551  XiJiuLong - Humen  (direct, no middle stations)
---   G8101  XiJiuLong - Futian - ShenZhenbei   (early feeder)
+--   G6531  Hong Kong West Kowloon Station - Futian - ShenZhenbei - Humen - GuangZhouNan
+--   G6532  GuangZhouNan - Humen - ShenZhenbei - Futian - Hong Kong West Kowloon Station
+--   G6581  Hong Kong West Kowloon Station - ShenZhenbei  (short run, skips Futian)
+--   G6551  Hong Kong West Kowloon Station - Humen  (direct, no middle stations)
+--   G8101  Hong Kong West Kowloon Station - Futian - ShenZhenbei   (early feeder)
 --   G8103  ShenZhenbei - Humen - GuangZhouNan           (connects from G8101)
---   G8111  XiJiuLong - Futian - ShenZhenbei   (evening feeder)
+--   G8111  Hong Kong West Kowloon Station - Futian - ShenZhenbei   (evening feeder)
 --   G8113  ShenZhenbei - Humen - GuangZhouNan           (connects from G8111)
 --   G8202  GuangZhouNan - ShenZhenbei
---   G8204  ShenZhenbei - Futian - XiJiuLong   (connects from G8202)
+--   G8204  ShenZhenbei - Futian - Hong Kong West Kowloon Station   (connects from G8202)
 
 USE railway;
 
@@ -31,7 +31,7 @@ INSERT IGNORE INTO users (email, password_hash, is_admin) VALUES
 );
 
 INSERT INTO stations (code, name) VALUES
-    ('HKW', 'XiJiuLong'),
+    ('HKW', 'Hong Kong West Kowloon Station'),
     ('FTN', 'Futian'),
     ('SZN', 'ShenZhenbei'),
     ('HMN', 'Humen'),
@@ -39,9 +39,11 @@ INSERT INTO stations (code, name) VALUES
 AS new
 ON DUPLICATE KEY UPDATE name = new.name;
 
--- Names are what the website shows. Keep them in compact pinyin if this
--- file is applied again on a database that still has the longer names.
-UPDATE stations SET name = 'XiJiuLong' WHERE code = 'HKW';
+-- Names are what the website and API show. HKW uses its official English
+-- name. The other stations stay compact pinyin. Re-applying this file
+-- renames a volume that still has the old compact label XiJiuLong.
+-- XiJiuLong, 西九龍, and 香港西九龍 still select HKW in search and chat.
+UPDATE stations SET name = 'Hong Kong West Kowloon Station' WHERE code = 'HKW';
 UPDATE stations SET name = 'Futian' WHERE code = 'FTN';
 UPDATE stations SET name = 'ShenZhenbei' WHERE code = 'SZN';
 UPDATE stations SET name = 'Humen' WHERE code = 'HMN';
@@ -134,7 +136,7 @@ WHERE NOT EXISTS (
       AND existing.seq = p.seq
 );
 
--- INSERT IGNORE will not rename a station that was stored with an English label.
-UPDATE stations SET name = 'XiJiuLong' WHERE code = 'HKW';
+-- Set the names again so a re-run still replaces an older HKW label.
+UPDATE stations SET name = 'Hong Kong West Kowloon Station' WHERE code = 'HKW';
 UPDATE stations SET name = 'ShenZhenbei' WHERE code = 'SZN';
 UPDATE stations SET name = 'GuangZhouNan' WHERE code = 'GZS';

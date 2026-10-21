@@ -6,7 +6,7 @@ import { chooseStation, passWaitingRoom, resetAdmission } from './support'
  * Tomorrow is used so a morning train has not already left.
  *
  * Futian is the destination so the result is G6581 + G6532, changing at
- * ShenZhenbei. That pair is on the core timetable. XiJiuLong → GuangZhouNan
+ * ShenZhenbei. That pair is on the core timetable. Hong Kong West Kowloon Station → GuangZhouNan
  * is only the G6531 direct unless the extra feeder trains are loaded, and
  * that direct can be sold out.
  */
@@ -14,7 +14,7 @@ test('book a transfer, pay, and open the ticket', async ({ page }) => {
   await resetAdmission(page)
   await page.goto('/')
 
-  await chooseStation(page, 'From', 'XiJiu', /XiJiuLong/)
+  await chooseStation(page, 'From', 'XiJiu', /Hong Kong West Kowloon Station/)
   await chooseStation(page, 'To', 'Futian', /Futian/)
   // The radio itself is visually hidden. Click the day label the way a person would.
   await page.locator('label').filter({ hasText: /^Tomorrow/ }).click()

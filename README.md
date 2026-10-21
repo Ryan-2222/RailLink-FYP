@@ -91,10 +91,12 @@ Search by station name or code. Seeded runs:
 
 | Train | Path |
 |-------|------|
-| `G6531` | XiJiuLong → Futian → ShenZhenbei → Humen → GuangZhouNan |
-| `G6532` | GuangZhouNan → Humen → ShenZhenbei → Futian → XiJiuLong |
-| `G6581` | XiJiuLong → ShenZhenbei |
-| `G6551` | XiJiuLong → Humen (no stops in between) |
+| `G6531` | Hong Kong West Kowloon Station → Futian → ShenZhenbei → Humen → GuangZhouNan |
+| `G6532` | GuangZhouNan → Humen → ShenZhenbei → Futian → Hong Kong West Kowloon Station |
+| `G6581` | Hong Kong West Kowloon Station → ShenZhenbei |
+| `G6551` | Hong Kong West Kowloon Station → Humen (no stops in between) |
+
+Hong Kong West Kowloon Station is station `HKW`. `XiJiuLong`, `西九龍`, and `香港西九龍` still find it.
 
 Any earlier stop to any later stop on the same run is bookable, so `FTN` → `Humen` finds G6531 and charges the fare for that segment only. Use today's date. The seed covers seven days.
 

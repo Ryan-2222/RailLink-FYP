@@ -10,8 +10,9 @@ interface WaitingRoomPass {
 
 /**
  * The From and To fields are a StationCombobox: a text input with a listbox,
- * not a native select. Type enough of the compact pinyin name to filter the
- * list, then choose the option the way a passenger would.
+ * not a native select. Type enough of the station name, or an older alias
+ * such as XiJiu for Hong Kong West Kowloon Station, to filter the list, then
+ * choose the option the way a passenger would.
  */
 export async function chooseStation(page: Page, label: 'From' | 'To', query: string, option: RegExp) {
   const box = page.getByRole('combobox', { name: label, exact: true })

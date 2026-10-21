@@ -5,7 +5,6 @@ from datetime import datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import or_
 from sqlalchemy.orm import Session, joinedload
 
 from app.db import get_db
@@ -14,6 +13,7 @@ from app.journeys import Call, Service, plan_journeys, visible_for_party
 from app.models import Schedule, ScheduleStop, Station
 from app.schemas import JourneyLegOut, JourneyOut
 from app.serializers import schedule_path
+from app.station_names import station_for
 
 router = APIRouter(prefix="/journeys", tags=["journeys"])
 
@@ -25,12 +25,7 @@ def _minutes(start: datetime | None, end: datetime | None) -> int:
 
 
 def _station(db: Session, text: str) -> Station | None:
-    wanted = text.strip()
-    return (
-        db.query(Station)
-        .filter(or_(Station.name == wanted, Station.code == wanted))
-        .first()
-    )
+    return station_for(db, text)
 
 
 def _services(db: Session, day: date_type) -> list[Service]:

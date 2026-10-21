@@ -27,7 +27,7 @@ Loaded now: 4 trains × 7 days = **28 schedules**. G6551 adds 2 stops per day, s
 | Ticket had `schedule_id` + `seat_no` only | Ticket also has `board_stop_id`, `alight_stop_id`, `fare` |
 
 A fare between two stops is one subtraction. Futian is 68 and Humen is 207 on
-G6531, so Futian → Humen is 139. The first stop is always 0. Station names in the app are compact pinyin (`XiJiuLong`, `ShenZhenbei`, `GuangZhouNan`).
+G6531, so Futian → Humen is 139. The first stop is always 0. Station names in the app stay compact pinyin (`Futian`, `ShenZhenbei`, `GuangZhouNan`), except Hong Kong West Kowloon Station, whose code is still `HKW`.
 
 ## Tables
 
@@ -63,15 +63,15 @@ G6531, 22 Sep 2026:
 
 | seq | station | arrive | depart | fare from origin |
 |-----|---------|--------|--------|------------------|
-| 0 | XiJiuLong | | 08:15 | 0 |
+| 0 | Hong Kong West Kowloon Station | | 08:15 | 0 |
 | 1 | Futian | 08:29 | 08:31 | 68 |
 | 2 | ShenZhenbei | 08:38 | 08:40 | 75 |
 | 3 | Humen | 08:58 | 09:00 | 207 |
 | 4 | GuangZhouNan | 09:22 | | 247 |
 
 G6532 is the same stations in reverse, departing GuangZhouNan at 10:05.
-G6581 is only XiJiuLong 09:00 → ShenZhenbei 09:18, fare 75.
-G6551 is only XiJiuLong 12:30 → Humen 13:10, fare 207, with no rows in between.
+G6581 is only Hong Kong West Kowloon Station 09:00 → ShenZhenbei 09:18, fare 75.
+G6551 is only Hong Kong West Kowloon Station 12:30 → Humen 13:10, fare 207, with no rows in between.
 The evening return that used to share the G6581 code was removed, because one
 train code cannot have two runs on the same date.
 
@@ -79,7 +79,7 @@ train code cannot have two runs on the same date.
 
 A seat is occupied only between the stop where a passenger boards and the stop
 where they alight. On G6531 (0 HKW, 1 FTN, 2 SZN, 3 HMN, 4 GZS) seat `01A` can
-be sold twice: XiJiuLong → ShenZhenbei and ShenZhenbei → GuangZhouNan.
+be sold twice: Hong Kong West Kowloon Station → ShenZhenbei and ShenZhenbei → GuangZhouNan.
 Futian → Humen overlaps both and is refused.
 
 Two journeys clash when

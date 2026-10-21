@@ -260,3 +260,63 @@ export interface BookingEvent {
   actor_email: string | null
   created_at: string
 }
+
+/** One hop between consecutive stops. A through ticket counts on every hop it rides. */
+export interface AnalyticsSegment {
+  origin_code: string
+  origin: string
+  destination_code: string
+  destination: string
+  seats_sold: number
+  load_factor: string
+}
+
+export interface AnalyticsRun {
+  schedule_id: number
+  train_code: string
+  service_date: string
+  origin_code: string
+  origin: string
+  destination_code: string
+  destination: string
+  capacity: number
+  seats_sold: number
+  load_factor: string
+  fullest_segment: AnalyticsSegment
+  segments: AnalyticsSegment[]
+}
+
+export interface AnalyticsDay {
+  service_date: string
+  revenue: Money
+  seats_sold: number
+}
+
+export interface AnalyticsStationPair {
+  origin_code: string
+  origin: string
+  destination_code: string
+  destination: string
+  tickets: number
+  revenue: Money
+}
+
+export interface AnalyticsStatusCount {
+  status: string
+  count: number
+}
+
+export interface Analytics {
+  from_date: string
+  to_date: string
+  summary: {
+    revenue: Money
+    seats_sold: number
+    run_count: number
+    load_factor: string
+    tickets_by_status: AnalyticsStatusCount[]
+  }
+  revenue_by_day: AnalyticsDay[]
+  revenue_by_station_pair: AnalyticsStationPair[]
+  runs: AnalyticsRun[]
+}

@@ -5,7 +5,6 @@ import { createApi } from '../../../../shared/src/endpoints.ts'
 import type {
   AdminTicket,
   Analytics,
-  BookingEvent,
   Booking,
   BookingEvent,
   BookingIn,

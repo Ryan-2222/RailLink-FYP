@@ -175,3 +175,40 @@ export interface AdminTicket extends Ticket {
   user_email: string
   created_at: string
 }
+
+export interface ChatTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface ChatCard {
+  action_id: string
+  kind: 'hold' | 'checkout'
+  title: string
+  lines: string[]
+  confirm_label: string
+  cancel_label: string
+}
+
+/** What the hold banner needs after the assistant holds seats. */
+export interface ChatHold {
+  booking_ref: string
+  hold_expires_at: string | null
+  schedule_id: number
+  train_code: string
+  service_date: string
+  board_station_id: number
+  alight_station_id: number
+  origin: string
+  destination: string
+  depart_at: string | null
+  arrive_at: string | null
+}
+
+export interface ChatReply {
+  reply: string
+  card: ChatCard | null
+  checkout_url: string | null
+  booking_ref: string | null
+  hold: ChatHold | null
+}

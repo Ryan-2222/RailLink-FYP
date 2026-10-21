@@ -1,0 +1,433 @@
+"""The two ways the assistant can decide which tool to call.
+
+FakeProvider is a small fixed script. It is what the tests and an offline
+demo use, so a missing API key still books the same way. OpenAIProvider
+calls any server that speaks the OpenAI chat-completions API.
+"""
+
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import date, timedelta
+
+import httpx
+
+from app.config import settings
+
+
+class LLMNotConfigured(Exception):
+    pass
+
+
+class ProviderError(Exception):
+    pass
+
+
+@dataclass
+class ToolCall:
+    id: str
+    name: str
+    arguments: dict
+
+
+@dataclass
+class ModelTurn:
+    content: str | None = None
+    tool_calls: list[ToolCall] = field(default_factory=list)
+
+
+@dataclass
+class Journey:
+    origin: str
+    destination: str
+    on: str | None
+
+
+_EN_JOURNEY = re.compile(
+    r"\bfrom\s+(.+?)\s+to\s+(.+?)(?=\s+(?:on|for|tomorrow|today|please)\b|\s*[,.]|$)",
+    re.IGNORECASE,
+)
+_ZH_JOURNEY = re.compile(r"(?:從|由)\s*(.+?)\s*(?:到|去)\s*(.+?)(?=[，,。用幫請訂订]|$)")
+_SAVED = re.compile(r"saved passenger|my passenger|已儲存|我的乘客", re.IGNORECASE)
+_BOOK = ("book", "reserve", "訂", "订", "預訂", "预订", "鎖定", "锁定", "買票", "买票")
+
+
+def _tool_payloads(messages: list[dict]) -> list[tuple[str, dict]]:
+    names: dict[str, str] = {}
+    found: list[tuple[str, dict]] = []
+    for message in messages:
+        for call in message.get("tool_calls") or []:
+            function = call.get("function") or {}
+            names[call.get("id", "")] = function.get("name", "")
+        if message.get("role") != "tool":
+            continue
+        try:
+            payload = json.loads(message.get("content") or "{}")
+        except json.JSONDecodeError:
+            payload = {}
+        if not isinstance(payload, dict):
+            payload = {}
+        found.append((names.get(message.get("tool_call_id", ""), ""), payload))
+    return found
+
+
+def _last_user_text(messages: list[dict]) -> str:
+    for message in reversed(messages):
+        if message.get("role") == "user" and message.get("content"):
+            return str(message["content"])
+    return ""
+
+
+def _chinese(messages: list[dict]) -> bool:
+    if messages and "Traditional Chinese" in str(messages[0].get("content") or ""):
+        return True
+    return bool(re.search(r"[\u4e00-\u9fff]", _last_user_text(messages)))
+
+
+def _clean_place(text: str) -> str:
+    text = text.strip(" 「」\"'，,。.")
+    return re.sub(r"(的乘客|的車|的票|的)$", "", text).strip()
+
+
+def _parse_date(text: str) -> str | None:
+    found = re.search(r"\d{4}-\d{2}-\d{2}", text)
+    if found:
+        return found.group(0)
+    if re.search(r"tomorrow|明天|聽日|翌日", text, re.IGNORECASE):
+        return (date.today() + timedelta(days=1)).isoformat()
+    if re.search(r"today|今天|今日", text, re.IGNORECASE):
+        return date.today().isoformat()
+    if "後天" in text or "后天" in text:
+        return (date.today() + timedelta(days=2)).isoformat()
+    return None
+
+
+def _parse_journey(text: str) -> Journey | None:
+    match = _ZH_JOURNEY.search(text) or _EN_JOURNEY.search(text)
+    if match is None:
+        return None
+    origin = _clean_place(match.group(1))
+    destination = _clean_place(match.group(2))
+    if not origin or not destination:
+        return None
+    return Journey(origin, destination, _parse_date(text))
+
+
+def _wants_book(text: str) -> bool:
+    folded = text.casefold()
+    return any(word in text or word in folded for word in _BOOK)
+
+
+def _party_size(text: str) -> int:
+    if re.search(r"\b(?:3|three)\b|三位|三張|三张", text, re.IGNORECASE):
+        return 3
+    if re.search(r"\b(?:2|two)\b|兩位|两位|兩張|两张|兩人|两人", text, re.IGNORECASE):
+        return 2
+    return 1
+
+
+def _choose_train(text: str, trains: list[dict]) -> dict | None:
+    asked = re.search(r"\b([A-Za-z]\d{3,5})\b", text)
+    if asked:
+        code = asked.group(1).upper()
+        for train in trains:
+            if str(train.get("train_code", "")).upper() == code:
+                return train
+        return None
+    return trains[0] if trains else None
+
+
+def _mentioned_passengers(text: str, passengers: list[dict]) -> list[str]:
+    folded = text.casefold()
+    named: list[str] = []
+    for passenger in sorted(passengers, key=lambda row: len(row["name"]), reverse=True):
+        if passenger["name"].casefold() in folded:
+            named.append(passenger["name"])
+    return named
+
+
+def _unknown_name(text: str, passengers: list[dict]) -> str | None:
+    if _SAVED.search(text) or _mentioned_passengers(text, passengers):
+        return None
+    match = re.search(
+        r"(?:for passenger|for|passenger|乘客|旅客)\s+[「\"]?([A-Za-z][\w.' -]{1,40}|[\u4e00-\u9fff]{2,8})",
+        text,
+        re.IGNORECASE,
+    )
+    if match is None:
+        return None
+    name = match.group(1).strip()
+    if name.casefold() in {"my saved passenger", "a saved passenger", "the saved passenger"}:
+        return None
+    known = {row["name"].casefold() for row in passengers}
+    if name.casefold() in known:
+        return None
+    return name
+
+
+def _choose_seats(text: str, free: list[dict], count: int) -> list[str] | None:
+    want_business = bool(re.search(r"business|商務|商务", text, re.IGNORECASE))
+    pool = [seat for seat in free if seat.get("seat_class") == ("business" if want_business else "standard")]
+    if len(pool) < count:
+        pool = free
+    if len(pool) < count:
+        return None
+    return [seat["seat_no"] for seat in pool[:count]]
+
+
+def _help(chinese: bool) -> str:
+    if chinese:
+        return "你可以說「明天從香港西九龍到福田，用已儲存的乘客訂第一班車」。鎖定座位和付款之前，我都會先問你一聲。"
+    return (
+        "Tell me the stations, the date, and who is travelling. For example: "
+        "book the first train from XiJiuLong to Futian tomorrow "
+        "for my saved passenger. I will ask before holding seats or opening payment."
+    )
+
+
+def _ask_date(chinese: bool) -> str:
+    if chinese:
+        return "請告訴我出發日期，例如明天，或 2026-10-21。"
+    return "Which date? You can say tomorrow, or a date like 2026-10-21."
+
+
+def _no_trains(chinese: bool, search: dict) -> str:
+    if chinese:
+        return f"{search.get('date')} 由 {search.get('origin')} 到 {search.get('destination')} 沒有班次。"
+    return f"No trains from {search.get('origin')} to {search.get('destination')} on {search.get('date')}."
+
+
+def _summarise(chinese: bool, search: dict) -> str:
+    lines = []
+    for train in search.get("trains") or []:
+        lines.append(
+            f"{train['train_code']} {str(train.get('depart_at') or '')[11:16]}–"
+            f"{str(train.get('arrive_at') or '')[11:16]} HK${train['fare']} "
+            f"({train.get('remaining_seats')} seats)"
+        )
+    joined = "\n".join(lines)
+    if chinese:
+        return f"我找到這些班次。要訂的話，請說班次編號，以及使用哪位已儲存的乘客。\n{joined}"
+    return f"I found these trains. Tell me which one to book, and which saved passenger.\n{joined}"
+
+
+def _which_train(chinese: bool, search: dict) -> str:
+    codes = ", ".join(train["train_code"] for train in search.get("trains") or [])
+    if chinese:
+        return f"找不到你說的那班車。當日有：{codes}。"
+    return f"I can't find that train. These are running: {codes}."
+
+
+def _need_passenger(chinese: bool) -> str:
+    if chinese:
+        return "這個帳戶還沒有已儲存的乘客。請先到帳戶頁面加入姓名，我只能為已儲存的乘客訂位。"
+    return "This account has no saved passengers yet. Add a name on the Account page. I can only hold seats for someone saved there."
+
+
+def _unknown_passenger(chinese: bool, name: str) -> str:
+    if chinese:
+        return f"{name} 不是這個帳戶已儲存的乘客。請先到帳戶頁面加入，我不會為其他姓名鎖定座位。"
+    return f"{name} is not a saved passenger on this account. Add them on the Account page. I will not hold a seat for any other name."
+
+
+def _no_seats(chinese: bool) -> str:
+    if chinese:
+        return "這班車剩下的座位不夠。"
+    return "There are not enough free seats on that train."
+
+
+def _explain(chinese: bool, error: str) -> str:
+    if chinese:
+        return f"這一步沒有做成：{error}"
+    return f"I couldn't do that: {error}"
+
+
+def _hold_question(chinese: bool, hold: dict) -> str:
+    lines = "\n".join(hold.get("summary") or [])
+    if chinese:
+        return f"我可以鎖定下面的座位，但現在還沒有鎖定。請回覆「好」，或按按鈕確認。\n{lines}"
+    return f"I can hold these seats, but they are not held yet. Reply yes, or use the button.\n{lines}"
+
+
+def _pay_question(chinese: bool, checkout: dict) -> str:
+    lines = "\n".join(checkout.get("summary") or [])
+    if chinese:
+        return f"座位已鎖定。回覆「好」就會前往 Stripe 付款。請不要在聊天裡輸入卡號。\n{lines}"
+    return (
+        "The seats are held. Reply yes to continue to Stripe. "
+        "I will never ask for your card number here.\n" + lines
+    )
+
+
+class FakeProvider:
+    """Reads the conversation and calls the next booking tool. No network."""
+
+    def __init__(self) -> None:
+        self._n = 0
+
+    def complete(self, messages: list[dict], tools: list[dict]) -> ModelTurn:
+        del tools  # the script only calls tools this server actually implements
+        chinese = _chinese(messages)
+        payloads = _tool_payloads(messages)
+        user_text = _last_user_text(messages)
+
+        held = next(
+            (payload for name, payload in reversed(payloads) if name == "hold_seats" and payload.get("status") == "held"),
+            None,
+        )
+        if held and not any(name == "prepare_checkout" for name, _ in payloads):
+            return self._call("prepare_checkout", {"booking_ref": held["booking_ref"]})
+
+        checkout = next((payload for name, payload in reversed(payloads) if name == "prepare_checkout"), None)
+        if checkout and checkout.get("status") == "awaiting_confirmation":
+            return ModelTurn(content=_pay_question(chinese, checkout))
+        if checkout and checkout.get("error"):
+            return ModelTurn(content=_explain(chinese, str(checkout["error"])))
+
+        hold = next((payload for name, payload in reversed(payloads) if name == "prepare_hold"), None)
+        if hold and hold.get("status") == "awaiting_confirmation" and not held:
+            return ModelTurn(content=_hold_question(chinese, hold))
+        if hold and hold.get("error") and not held:
+            return ModelTurn(content=_explain(chinese, str(hold["error"])))
+
+        search = next((payload for name, payload in reversed(payloads) if name == "search_trains"), None)
+        passengers = next((payload for name, payload in reversed(payloads) if name == "list_saved_passengers"), None)
+        seats = next((payload for name, payload in reversed(payloads) if name == "list_seats"), None)
+
+        if search is None:
+            journey = _parse_journey(user_text)
+            if journey is None:
+                return ModelTurn(content=_help(chinese))
+            if journey.on is None:
+                return ModelTurn(content=_ask_date(chinese))
+            return self._call(
+                "search_trains",
+                {"origin": journey.origin, "destination": journey.destination, "date": journey.on},
+            )
+
+        if search.get("error"):
+            return ModelTurn(content=_explain(chinese, str(search["error"])))
+        trains = search.get("trains") or []
+        if not trains:
+            return ModelTurn(content=_no_trains(chinese, search))
+        if not _wants_book(user_text):
+            return ModelTurn(content=_summarise(chinese, search))
+
+        if passengers is None:
+            return self._call("list_saved_passengers", {})
+        if not passengers.get("passengers"):
+            return ModelTurn(content=_need_passenger(chinese))
+
+        unknown = _unknown_name(user_text, passengers["passengers"])
+        if unknown:
+            return ModelTurn(content=_unknown_passenger(chinese, unknown))
+
+        chosen = _choose_train(user_text, trains)
+        if chosen is None:
+            return ModelTurn(content=_which_train(chinese, search))
+
+        if seats and seats.get("error"):
+            return ModelTurn(content=_explain(chinese, str(seats["error"])))
+        if seats is None or seats.get("schedule_id") != chosen["schedule_id"]:
+            return self._call(
+                "list_seats",
+                {
+                    "schedule_id": chosen["schedule_id"],
+                    "board_station_id": chosen["board_station_id"],
+                    "alight_station_id": chosen["alight_station_id"],
+                },
+            )
+
+        named = _mentioned_passengers(user_text, passengers["passengers"])
+        count = _party_size(user_text)
+        if named:
+            chosen_names = named[:5]
+        elif len(passengers["passengers"]) < count:
+            return ModelTurn(content=_need_passenger(chinese))
+        else:
+            chosen_names = [row["name"] for row in passengers["passengers"][:count]]
+
+        seat_nos = _choose_seats(user_text, seats.get("free_seats") or [], len(chosen_names))
+        if not seat_nos:
+            return ModelTurn(content=_no_seats(chinese))
+        return self._call(
+            "prepare_hold",
+            {
+                "schedule_id": chosen["schedule_id"],
+                "board_station_id": chosen["board_station_id"],
+                "alight_station_id": chosen["alight_station_id"],
+                "seat_nos": seat_nos,
+                "passenger_names": chosen_names,
+            },
+        )
+
+    def _call(self, name: str, arguments: dict) -> ModelTurn:
+        self._n += 1
+        return ModelTurn(tool_calls=[ToolCall(id=f"call_{self._n}", name=name, arguments=arguments)])
+
+
+class OpenAIProvider:
+    def complete(self, messages: list[dict], tools: list[dict]) -> ModelTurn:
+        url = settings.openai_base_url.rstrip("/") + "/chat/completions"
+        try:
+            response = httpx.post(
+                url,
+                headers={"Authorization": f"Bearer {settings.openai_api_key}"},
+                json={
+                    "model": settings.openai_model,
+                    "temperature": 0,
+                    "messages": [_api_message(message) for message in messages],
+                    "tools": tools,
+                },
+                timeout=45,
+            )
+        except httpx.HTTPError as error:
+            raise ProviderError("The language model could not be reached") from error
+        if response.status_code >= 400:
+            raise ProviderError(f"The language model returned {response.status_code}")
+        try:
+            message = response.json()["choices"][0]["message"]
+        except (KeyError, IndexError, ValueError, TypeError) as error:
+            raise ProviderError("The language model sent a response this app cannot read") from error
+        calls: list[ToolCall] = []
+        for raw in message.get("tool_calls") or []:
+            function = raw.get("function") or {}
+            try:
+                arguments = json.loads(function.get("arguments") or "{}")
+            except json.JSONDecodeError:
+                arguments = {}
+            if not isinstance(arguments, dict):
+                arguments = {}
+            calls.append(
+                ToolCall(
+                    id=str(raw.get("id") or "call"),
+                    name=str(function.get("name") or ""),
+                    arguments=arguments,
+                )
+            )
+        content = message.get("content")
+        return ModelTurn(content=content if isinstance(content, str) else None, tool_calls=calls)
+
+
+def _api_message(message: dict) -> dict:
+    cleaned = {"role": message["role"]}
+    if message.get("content") is not None:
+        cleaned["content"] = message["content"]
+    elif message["role"] != "assistant":
+        cleaned["content"] = ""
+    if message.get("tool_calls"):
+        cleaned["tool_calls"] = message["tool_calls"]
+    if message.get("tool_call_id"):
+        cleaned["tool_call_id"] = message["tool_call_id"]
+    return cleaned
+
+
+def get_provider() -> FakeProvider | OpenAIProvider:
+    name = settings.llm_provider.strip().lower() or "fake"
+    if name == "fake":
+        return FakeProvider()
+    if name == "openai":
+        if not settings.openai_api_key.strip():
+            raise LLMNotConfigured("Set OPENAI_API_KEY, or set LLM_PROVIDER=fake to book without a key.")
+        return OpenAIProvider()
+    raise LLMNotConfigured("LLM_PROVIDER must be fake or openai.")

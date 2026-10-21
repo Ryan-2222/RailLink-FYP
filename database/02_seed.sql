@@ -33,6 +33,13 @@ INSERT INTO stations (code, name) VALUES
 AS new
 ON DUPLICATE KEY UPDATE name = new.name;
 
+-- INSERT will not change a name that is already stored on older MySQL, so set them again.
+UPDATE stations SET name = 'XiJiuLong' WHERE code = 'HKW';
+UPDATE stations SET name = 'Futian' WHERE code = 'FTN';
+UPDATE stations SET name = 'ShenZhenbei' WHERE code = 'SZN';
+UPDATE stations SET name = 'Humen' WHERE code = 'HMN';
+UPDATE stations SET name = 'GuangZhouNan' WHERE code = 'GZS';
+
 INSERT IGNORE INTO trains (code, capacity) VALUES
     ('G6531', 16),
     ('G6532', 16),

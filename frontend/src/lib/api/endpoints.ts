@@ -4,7 +4,9 @@ import { syncServerClock as syncClock } from '../../../../shared/src/clockSync.t
 import { createApi } from '../../../../shared/src/endpoints.ts'
 import type {
   AdminTicket,
+  BookingEvent,
   Booking,
+  BookingEvent,
   BookingIn,
   BookingJob,
   JourneyOffer,
@@ -112,6 +114,8 @@ export const api = {
     deleteSchedule: (id: number) => request<void>(`/admin/schedules/${id}`, { method: 'DELETE' }),
 
     tickets: () => request<AdminTicket[]>('/admin/tickets'),
+    bookingEvents: (bookingRef?: string, date?: string) =>
+      request<BookingEvent[]>(`/admin/booking-events${qs({ booking_ref: bookingRef, date })}`),
   },
 }
 

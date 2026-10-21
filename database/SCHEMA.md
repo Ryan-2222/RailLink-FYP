@@ -39,6 +39,7 @@ schedules          train_id + service_date, unique together
 schedule_stops     seq, arrive_at, depart_at, fare_from_origin
 tickets            board_stop_id, alight_stop_id, seat_no, fare, status
 bookings           contact email and phone, Stripe payment, refund, email claims
+booking_events     append-only notes: held, paid, cancelled, hold_expired, checked_in
 idempotency_records
 saved_passengers
 favourites
@@ -96,5 +97,9 @@ the ticket the first booking just wrote.
 A `reserved` ticket older than `HOLD_MINUTES` (10 by default), measured with
 MySQL's own clock, is set to `cancelled`, which frees only its segment. The API
 runs this pass every 30 seconds and before inventory-related requests. Paid and
-used tickets are not touched. Apply `database/03_user_data.sql` to an existing
-database to add the per-user tables and `business_rows` column.
+used tickets are not touched. The same pass inserts one `hold_expired` row per
+booking into `booking_events`. That table is append-only: held, paid,
+cancelled, hold_expired, and checked_in. `actor_user_id` is empty when the
+sweeper did it. Apply `database/03_user_data.sql` to an existing database to
+add the per-user tables and `business_rows` column, and
+`database/04_booking_events.sql` to add the audit log.

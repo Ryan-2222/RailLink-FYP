@@ -191,16 +191,22 @@ export function LoadingList({ label, rows = 3 }: { label: string; rows?: number 
 const chipStyles: Record<string, string> = {
   paid: 'bg-green-100 text-green-900',
   reserved: 'bg-amber-100 text-amber-900',
+  held: 'bg-amber-100 text-amber-900',
   cancelled: 'bg-slate-200 text-slate-700',
+  hold_expired: 'bg-slate-200 text-slate-700',
   used: 'bg-sky-100 text-sky-900',
+  checked_in: 'bg-sky-100 text-sky-900',
   mixed: 'bg-sky-100 text-sky-900',
 }
 
 const chipLabels: Record<string, string> = {
   paid: 'Paid',
   reserved: 'On hold',
+  held: 'Held',
   cancelled: 'Cancelled',
+  hold_expired: 'Hold expired',
   used: 'Checked in',
+  checked_in: 'Checked in',
   mixed: 'Mixed',
 }
 

@@ -156,6 +156,27 @@ class Booking(Base):
     user: Mapped[User] = relationship()
 
 
+class BookingEvent(Base):
+    """One thing that happened to a booking. The API inserts rows and does not update them.
+
+    `event` is held, paid, cancelled, hold_expired, or checked_in.
+    `actor_user_id` is the passenger or the staff member. It is null when the
+    hold sweeper releases the seats, because nobody clicked anything.
+    `detail` is a short sentence, for example "Held seat 01A".
+    """
+
+    __tablename__ = "booking_events"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    booking_ref: Mapped[str] = mapped_column(String(32), index=True)
+    event: Mapped[str] = mapped_column(String(32))
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    detail: Mapped[str] = mapped_column(String(255))
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+
+    actor: Mapped[User | None] = relationship(foreign_keys=[actor_user_id])
+
+
 def segment_fare(board: ScheduleStop, alight: ScheduleStop) -> Decimal:
     return Decimal(alight.fare_from_origin) - Decimal(board.fare_from_origin)
 

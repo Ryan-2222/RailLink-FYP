@@ -5,15 +5,15 @@ import { ApiError, errorMessage, isOfflineError } from '@/lib/api/client'
 import { admission } from '@/lib/admission'
 import { holdSeats } from '@/lib/booking'
 import { useSession } from '@/lib/auth'
-import { formatMoney } from '@/lib/format'
+import { durationMinutes, formatMoney } from '@/lib/format'
 import { useMachine } from '@/lib/fsm'
-import { holdDeadline, holdStore, HOLD_MINUTES } from '@/lib/holds'
+import { holdDeadline, holdStore, HOLD_MINUTES, type Journey } from '@/lib/holds'
 import { useOnline, usePageTitle } from '@/lib/hooks'
 import { keys, useAddPassenger, useSavedPassengers, useSchedule, useSeatMap, useTraffic } from '@/lib/queries'
 import { PlusIcon, TrashIcon } from '@/components/icons'
 import { Alert, Button, Card, Field, LoadingList, PageHeader, SectionTitle, Skeleton } from '@/components/ui'
 import { JourneySummary, journeyFrom, segmentFare, Steps } from './JourneySummary'
-import { conflictSeats, initialSelect, MAX_PASSENGERS, passengerProblems, selectMachine } from './machines'
+import { initialSelect, MAX_PASSENGERS, passengerProblems, selectMachine } from './machines'
 import { SeatLegend, SeatMap } from './SeatMap'
 import { WaitingRoom } from './WaitingRoom'
 
@@ -36,6 +36,56 @@ function contactProblems(email: string, phone: string): { email?: string; phone?
   }
   return problems
 }
+
+interface BookLeg {
+  scheduleId: number
+  trainCode: string
+  serviceDate: string
+  boardStationId: number
+  alightStationId: number
+  origin: string
+  destination: string
+  departAt: string | null
+  arriveAt: string | null
+  fare: number
+}
+
+function legFrom(schedule: NonNullable<ReturnType<typeof useSchedule>['data']>, board: number, alight: number): BookLeg | null {
+  const journey = journeyFrom(schedule, board, alight)
+  if (!journey) return null
+  return { ...journey, fare: segmentFare(schedule, board, alight) }
+}
+
+function tripFromLegs(legs: BookLeg[]): Journey {
+  const last = legs[legs.length - 1]
+  const transfer = legs.length > 1
+  return {
+    scheduleId: legs[0].scheduleId,
+    trainCode: legs.map((leg) => leg.trainCode).join(' · '),
+    serviceDate: legs[0].serviceDate,
+    boardStationId: legs[0].boardStationId,
+    alightStationId: last.alightStationId,
+    origin: legs[0].origin,
+    destination: last.destination,
+    departAt: legs[0].departAt,
+    arriveAt: last.arriveAt,
+    legs: transfer
+      ? legs.map((leg) => ({
+          scheduleId: leg.scheduleId,
+          trainCode: leg.trainCode,
+          boardStationId: leg.boardStationId,
+          alightStationId: leg.alightStationId,
+          origin: leg.origin,
+          destination: leg.destination,
+          departAt: leg.departAt,
+          arriveAt: leg.arriveAt,
+        }))
+      : undefined,
+    interchange: transfer ? legs[0].destination : null,
+    waitMinutes: transfer ? durationMinutes(legs[0].arriveAt, legs[1].departAt) : null,
+  }
+}
+
 export function BookPage() {
   const { scheduleId } = useParams()
   const [params] = useSearchParams()
@@ -56,8 +106,8 @@ export function BookPage() {
       </>
     )
   }
-  const journey = schedule.data && journeyFrom(schedule.data, board, alight)
-  if (!schedule.data || !journey) {
+  const leg = schedule.data && legFrom(schedule.data, board, alight)
+  if (!schedule.data || !leg) {
     return (
       <>
         <PageHeader title="Book" back />
@@ -67,14 +117,57 @@ export function BookPage() {
       </>
     )
   }
-  const fare = segmentFare(schedule.data, board, alight)
   if (traffic.data?.waiting_room && !throughGate) {
-    return <WaitingRoom journey={journey} onAdmitted={() => setThroughGate(true)} />
+    return <WaitingRoom journey={tripFromLegs([leg])} onAdmitted={() => setThroughGate(true)} />
   }
   return (
     <Booking
-      journey={journey}
-      fare={fare}
+      legs={[leg]}
+      queueMode={Boolean(traffic.data?.async_booking)}
+      onAdmissionLost={() => {
+        admission.clear()
+        setThroughGate(false)
+      }}
+    />
+  )
+}
+
+export function TransferBookPage() {
+  const [params] = useSearchParams()
+  const firstId = Number(params.get('l1'))
+  const secondId = Number(params.get('l2'))
+  const first = useSchedule(firstId)
+  const second = useSchedule(secondId)
+  const traffic = useTraffic()
+  const [throughGate, setThroughGate] = useState(() => Boolean(admission.get()))
+  usePageTitle('Choose passengers and seats')
+
+  if (first.isPending || second.isPending || traffic.isPending) {
+    return (
+      <>
+        <PageHeader title="Book" back />
+        <LoadingList label="Loading trains" rows={2} />
+      </>
+    )
+  }
+  const leg1 = first.data && legFrom(first.data, Number(params.get('b1')), Number(params.get('a1')))
+  const leg2 = second.data && legFrom(second.data, Number(params.get('b2')), Number(params.get('a2')))
+  if (!leg1 || !leg2) {
+    return (
+      <>
+        <PageHeader title="Book" back />
+        <Alert kind="error" title="This journey could not be opened">
+          {first.error ? errorMessage(first.error) : second.error ? errorMessage(second.error) : 'One of the trains does not run between those stations.'}
+        </Alert>
+      </>
+    )
+  }
+  if (traffic.data?.waiting_room && !throughGate) {
+    return <WaitingRoom journey={tripFromLegs([leg1, leg2])} onAdmitted={() => setThroughGate(true)} />
+  }
+  return (
+    <Booking
+      legs={[leg1, leg2]}
       queueMode={Boolean(traffic.data?.async_booking)}
       onAdmissionLost={() => {
         admission.clear()
@@ -85,16 +178,17 @@ export function BookPage() {
 }
 
 function Booking({
-  journey,
-  fare,
+  legs,
   queueMode,
   onAdmissionLost,
 }: {
-  journey: NonNullable<ReturnType<typeof journeyFrom>>
-  fare: number
+  legs: BookLeg[]
   queueMode: boolean
   onAdmissionLost: () => void
 }) {
+  const twoLegs = legs.length > 1
+  const fare = legs.reduce((sum, leg) => sum + leg.fare, 0)
+  const journey = tripFromLegs(legs)
   const session = useSession()!
   const navigate = useNavigate()
   const qc = useQueryClient()
@@ -107,42 +201,66 @@ function Booking({
   const nameRefs = useRef<(HTMLInputElement | null)[]>([])
   const [showErrors, setShowErrors] = useState(false)
 
-  const [state, send] = useMachine(selectMachine, () => initialSelect(), {
+  const [state, send] = useMachine(selectMachine, () => initialSelect([''], twoLegs), {
     holding: (ctx, send) => {
-      holdSeats(
-        {
-          schedule_id: journey.scheduleId,
-          board_station_id: journey.boardStationId,
-          alight_station_id: journey.alightStationId,
-          seat_nos: ctx.seats,
-          passenger_names: ctx.passengers,
-          contact_email: contactEmail.trim() || null,
-          contact_phone: contactPhone.trim() || null,
-        },
-        ctx.idempotencyKey,
-        queueMode,
-      )
+      const nextTrain = legs[1]
+      const failedLeg = (message: string): 1 | 2 => (nextTrain && message.includes(nextTrain.trainCode) ? 2 : 1)
+      const body = nextTrain
+        ? {
+            passenger_names: ctx.passengers,
+            contact_email: contactEmail.trim() || null,
+            contact_phone: contactPhone.trim() || null,
+            legs: [
+              {
+                schedule_id: legs[0].scheduleId,
+                board_station_id: legs[0].boardStationId,
+                alight_station_id: legs[0].alightStationId,
+                seat_nos: ctx.seats,
+              },
+              {
+                schedule_id: nextTrain.scheduleId,
+                board_station_id: nextTrain.boardStationId,
+                alight_station_id: nextTrain.alightStationId,
+                seat_nos: ctx.seats2,
+              },
+            ],
+          }
+        : {
+            schedule_id: legs[0].scheduleId,
+            board_station_id: legs[0].boardStationId,
+            alight_station_id: legs[0].alightStationId,
+            seat_nos: ctx.seats,
+            passenger_names: ctx.passengers,
+            contact_email: contactEmail.trim() || null,
+            contact_phone: contactPhone.trim() || null,
+          }
+      holdSeats(body, ctx.idempotencyKey, queueMode)
         .then(({ data, sentAt }) => send({ type: 'HOLD_OK', booking: data, sentAt }))
         .catch((error: unknown) => {
           if (error instanceof ApiError && error.status === 403 && /waiting room/i.test(error.message)) {
             onAdmissionLost()
             return
           }
+          const leg = error instanceof ApiError && error.status === 409 ? failedLeg(error.message) : twoLegs ? 2 : 1
           if (error instanceof ApiError && error.status === 409) {
             send({
               type: 'HOLD_FAILED',
+              leg,
               message: 'Some seats were taken by someone else a moment ago. Please choose again.',
               conflicts: conflictSeats(error.message),
             })
           } else {
             send({
               type: 'HOLD_FAILED',
+              leg,
               message: isOfflineError(error)
                 ? 'You are offline, so the seats could not be held. Nothing was booked.'
                 : errorMessage(error),
             })
           }
-          void qc.invalidateQueries({ queryKey: keys.seats(journey.scheduleId, journey.boardStationId, journey.alightStationId) })
+          for (const held of legs) {
+            void qc.invalidateQueries({ queryKey: keys.seats(held.scheduleId, held.boardStationId, held.alightStationId) })
+          }
         })
     },
     held: (ctx) => {
@@ -163,14 +281,30 @@ function Booking({
       qc.setQueryData(keys.bookings(session.userId), (list: unknown) =>
         Array.isArray(list) ? [booking, ...list] : list,
       )
+      void qc.invalidateQueries({ queryKey: ['journeys'] })
       void qc.invalidateQueries({ queryKey: ['search'] })
       navigate(`/checkout/${booking.booking_ref}`, { replace: true })
     },
   })
 
   const { value, context } = state
-  const onSeats = value === 'seats' || value === 'holding'
-  const seatMap = useSeatMap(journey.scheduleId, journey.boardStationId, journey.alightStationId, onSeats)
+  const onSecond = value === 'seats2' || (value === 'holding' && twoLegs)
+  const choosingSeats = value === 'seats' || value === 'seats2' || value === 'holding'
+  const active = onSecond && legs[1] ? legs[1] : legs[0]
+  const chosenSeats = onSecond ? context.seats2 : context.seats
+  const map1 = useSeatMap(
+    legs[0].scheduleId,
+    legs[0].boardStationId,
+    legs[0].alightStationId,
+    value === 'seats' || (value === 'holding' && !twoLegs),
+  )
+  const map2 = useSeatMap(
+    onSecond && legs[1] ? legs[1].scheduleId : 0,
+    onSecond && legs[1] ? legs[1].boardStationId : 0,
+    onSecond && legs[1] ? legs[1].alightStationId : 0,
+    onSecond,
+  )
+  const seatMap = onSecond ? map2 : map1
 
   // A background refresh found seats someone else just bought.
   useEffect(() => {
@@ -188,6 +322,13 @@ function Booking({
   const problems = passengerProblems(context.passengers)
   const contact = contactProblems(contactEmail, contactPhone)
   const step = value === 'passengers' ? 1 : 2
+  const seatTitle =
+    value === 'seats2'
+      ? `Seats on ${legs[1]?.trainCode ?? 'the next train'}`
+      : twoLegs
+        ? `Seats on ${legs[0].trainCode}`
+        : 'Choose seats'
+  const holdingNow = value === 'holding'
 
   const next = () => {
     setShowErrors(true)
@@ -200,7 +341,7 @@ function Booking({
   return (
     <>
       <PageHeader
-        title={step === 1 ? 'Who is travelling?' : 'Choose seats'}
+        title={step === 1 ? 'Who is travelling?' : seatTitle}
         back={step === 1 ? true : undefined}
       />
       <Steps current={step} />
@@ -300,6 +441,24 @@ function Booking({
               </Button>
               <span className="text-sm text-slate-600">Up to {MAX_PASSENGERS} per booking</span>
             </div>
+            <div className="mt-4 grid gap-4 sm:grid-cols-2">
+              <Field
+                label="Contact email"
+                type="email"
+                autoComplete="email"
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+                error={showErrors ? contact.email : undefined}
+              />
+              <Field
+                label="Contact phone"
+                type="tel"
+                autoComplete="tel"
+                value={contactPhone}
+                onChange={(e) => setContactPhone(e.target.value)}
+                error={showErrors ? contact.phone : undefined}
+              />
+            </div>
             <label className="mt-4 flex min-h-11 items-center gap-3 text-slate-800">
               <input
                 type="checkbox"
@@ -311,35 +470,6 @@ function Booking({
             </label>
           </Card>
 
-          <Card>
-            <SectionTitle>Contact details</SectionTitle>
-            <p className="mb-3 text-sm text-slate-600">
-              Optional. The confirmation email goes to this address. Leave it blank and we use your account email.
-            </p>
-            <div className="space-y-3">
-              <Field
-                label="Contact email"
-                type="email"
-                autoComplete="email"
-                inputMode="email"
-                value={contactEmail}
-                maxLength={255}
-                onChange={(event) => setContactEmail(event.target.value)}
-                error={showErrors ? contact.email : undefined}
-              />
-              <Field
-                label="Contact phone"
-                type="tel"
-                autoComplete="tel"
-                inputMode="tel"
-                value={contactPhone}
-                maxLength={32}
-                onChange={(event) => setContactPhone(event.target.value)}
-                error={showErrors ? contact.phone : undefined}
-              />
-            </div>
-          </Card>
-
           <div className="sticky bottom-20 z-10 md:bottom-4">
             <Button type="submit" block>
               Continue to seats
@@ -348,7 +478,7 @@ function Booking({
         </form>
       )}
 
-      {onSeats && (
+      {choosingSeats && (
         <div className="space-y-4">
           {context.error && <Alert kind="error">{context.error}</Alert>}
           {!online && (
@@ -371,11 +501,11 @@ function Booking({
                 </Alert>
               ) : (
                 <SeatMap
-                  seats={seatMap.data.seats}
-                  selected={context.seats}
+                  seats={seatMap.data?.seats ?? []}
+                  selected={chosenSeats}
                   conflicts={context.conflicts}
-                  disabled={value === 'holding'}
-                  label={`Seat map for ${journey.trainCode}. Choose ${context.passengers.length} seat${context.passengers.length > 1 ? 's' : ''}.`}
+                  disabled={holdingNow}
+                  label={`Seat map for ${active.trainCode}. Choose ${context.passengers.length} seat${context.passengers.length > 1 ? 's' : ''}.`}
                   onToggle={(seatNo) => send({ type: 'TOGGLE_SEAT', seatNo })}
                 />
               )}
@@ -388,8 +518,8 @@ function Booking({
               {context.passengers.map((name, i) => (
                 <li key={i} className="flex justify-between gap-2">
                   <span>{name}</span>
-                  <span className={context.seats[i] ? 'font-semibold' : 'text-slate-600'}>
-                    {context.seats[i] ? `Seat ${context.seats[i]}` : 'Not chosen'}
+                  <span className={chosenSeats[i] ? 'font-semibold' : 'text-slate-600'}>
+                    {chosenSeats[i] ? `Seat ${chosenSeats[i]}` : 'Not chosen'}
                   </span>
                 </li>
               ))}
@@ -403,24 +533,22 @@ function Booking({
             <div className="mb-2 flex items-baseline justify-between">
               <span className="text-sm text-slate-700">
                 {context.passengers.length} × {formatMoney(fare)}
+                {twoLegs ? ' for both trains' : ''}
               </span>
               <span className="text-xl font-bold">{formatMoney(fare * context.passengers.length)}</span>
             </div>
             <div className="flex gap-2">
-              <Button variant="secondary" disabled={value === 'holding'} onClick={() => send({ type: 'BACK' })}>
+              <Button variant="secondary" disabled={holdingNow} onClick={() => send({ type: 'BACK' })}>
                 Back
               </Button>
-              <Button
-                className="flex-1"
-                busy={value === 'holding'}
-                disabled={!online}
-                onClick={() => send({ type: 'SUBMIT' })}
-              >
-                {value === 'holding'
+              <Button className="flex-1" busy={holdingNow} disabled={!online} onClick={() => send({ type: 'SUBMIT' })}>
+                {holdingNow
                   ? queueMode
                     ? 'Queuing your booking…'
                     : 'Holding seats…'
-                  : `Hold ${context.passengers.length > 1 ? `${context.passengers.length} seats` : 'seat'} for ${HOLD_MINUTES} min`}
+                  : twoLegs && value === 'seats'
+                    ? 'Continue to the next train'
+                    : `Hold ${context.passengers.length > 1 ? `${context.passengers.length} seats` : 'seat'} for ${HOLD_MINUTES} min`}
               </Button>
             </div>
           </div>

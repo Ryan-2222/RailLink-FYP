@@ -4,18 +4,113 @@
  */
 
 import { useSyncExternalStore } from 'react'
-import type { Booking } from './api/types'
+import type { Booking, Ticket } from './api/types'
+import { durationMinutes } from './format'
 import { serverClock } from './serverClock'
-import { holdDeadline as computeHoldDeadline, parseServerInstant, type Hold, type Journey } from '../../../shared/src/holds.ts'
+import { holdDeadline as computeHoldDeadline, parseServerInstant } from '../../../shared/src/holds.ts'
 
-export type { Hold, Journey }
 export { parseServerInstant }
 
 export const HOLD_MINUTES = Number(import.meta.env.VITE_HOLD_MINUTES ?? 10)
 
+export interface JourneyLeg {
+  scheduleId: number
+  trainCode: string
+  boardStationId: number
+  alightStationId: number
+  origin: string
+  destination: string
+  departAt: string | null
+  arriveAt: string | null
+}
+
+export interface Journey {
+  scheduleId: number
+  trainCode: string
+  serviceDate: string
+  boardStationId: number
+  alightStationId: number
+  origin: string
+  destination: string
+  departAt: string | null
+  arriveAt: string | null
+  /** Set for a one-change journey, in riding order. */
+  legs?: JourneyLeg[]
+  interchange?: string | null
+  waitMinutes?: number | null
+}
+
 export function holdDeadline(booking: Booking, sentAt: number): number {
   return computeHoldDeadline(booking, sentAt, HOLD_MINUTES, (time) => serverClock.at(time))
 }
+
+export interface Hold {
+  ref: string
+  userId: number
+  expiresAt: number
+  journey: Journey
+  state: 'active' | 'expired'
+}
+
+/** The whole trip, read from the tickets. Two trains become one journey. */
+export function journeyFromTickets(tickets: Ticket[]): Journey {
+  if (tickets.length === 0) {
+    return {
+      scheduleId: 0,
+      trainCode: '',
+      serviceDate: '',
+      boardStationId: 0,
+      alightStationId: 0,
+      origin: '',
+      destination: '',
+      departAt: null,
+      arriveAt: null,
+    }
+  }
+  const ordered = [...tickets].sort((a, b) => {
+    const depart = (a.depart_at ?? '').localeCompare(b.depart_at ?? '')
+    return depart !== 0 ? depart : a.id - b.id
+  })
+  const groups: Ticket[][] = []
+  for (const ticket of ordered) {
+    const last = groups[groups.length - 1]
+    const sameLeg =
+      last &&
+      last[0].schedule_id === ticket.schedule_id &&
+      last[0].origin === ticket.origin &&
+      last[0].destination === ticket.destination
+    if (sameLeg) last.push(ticket)
+    else groups.push([ticket])
+  }
+  const first = groups[0][0]
+  const last = groups[groups.length - 1][0]
+  const legs: JourneyLeg[] = groups.map((group) => ({
+    scheduleId: group[0].schedule_id,
+    trainCode: group[0].train_code,
+    boardStationId: 0,
+    alightStationId: 0,
+    origin: group[0].origin,
+    destination: group[0].destination,
+    departAt: group[0].depart_at,
+    arriveAt: group[0].arrive_at,
+  }))
+  const transfer = groups.length > 1
+  return {
+    scheduleId: first.schedule_id,
+    trainCode: legs.map((leg) => leg.trainCode).join(' · '),
+    serviceDate: first.service_date,
+    boardStationId: 0,
+    alightStationId: 0,
+    origin: first.origin,
+    destination: last.destination,
+    departAt: first.depart_at,
+    arriveAt: last.arrive_at,
+    legs: transfer ? legs : undefined,
+    interchange: transfer ? first.destination : null,
+    waitMinutes: transfer ? durationMinutes(first.arrive_at, groups[1][0].depart_at) : null,
+  }
+}
+
 
 const KEY = 'raillink.holds'
 type Listener = () => void

@@ -6,7 +6,7 @@ import type { Booking } from '@/lib/api/types'
 import { errorMessage } from '@/lib/api/client'
 import { useSession } from '@/lib/auth'
 import { formatDate, formatMoney, hhmm } from '@/lib/format'
-import { useHold } from '@/lib/holds'
+import { journeyFromTickets, useHold } from '@/lib/holds'
 import { useOnline, usePageTitle } from '@/lib/hooks'
 import { keys, useBookings } from '@/lib/queries'
 import { toast } from '@/lib/toast'
@@ -78,6 +78,7 @@ function OrderCard({ booking }: { booking: Booking }) {
   const session = useSession()!
   const qc = useQueryClient()
   const first = booking.tickets[0]
+  const trip = journeyFromTickets(booking.tickets)
   const hold = useHold(booking.booking_ref)
   const headingId = `order-${booking.booking_ref}`
   const [confirmRefund, setConfirmRefund] = useState(false)
@@ -112,10 +113,11 @@ function OrderCard({ booking }: { booking: Booking }) {
         <div className="flex items-start justify-between gap-2">
           <div>
             <h3 id={headingId} className="font-semibold">
-              {first.origin} → {first.destination}
+              {trip.origin} → {trip.destination}
             </h3>
             <p className="text-sm text-slate-600">
-              {first.train_code} · {formatDate(first.service_date)} · {hhmm(first.depart_at)}
+              {trip.trainCode} · {formatDate(first.service_date)} · {hhmm(trip.departAt)}
+              {trip.interchange ? ` · change at ${trip.interchange}` : ''}
             </p>
             {contact && <p className="text-sm text-slate-600">{contact}</p>}
           </div>
@@ -124,7 +126,7 @@ function OrderCard({ booking }: { booking: Booking }) {
         <ul className="mt-2 text-sm text-slate-700">
           {[...booking.tickets].sort((a, b) => a.id - b.id).map((t) => (
             <li key={t.id}>
-              {t.passenger_name} · seat {t.seat_no}
+              {t.passenger_name} · {t.train_code} seat {t.seat_no}
             </li>
           ))}
         </ul>

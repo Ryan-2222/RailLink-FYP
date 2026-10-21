@@ -1,38 +1,20 @@
 /**
  * Seat holds the user has open right now, keyed by booking reference.
- *
- * The backend keeps an unpaid booking for HOLD_MINUTES and does not report
- * when that ends, so the deadline is computed here in *server* time: the
- * server clock reading at the moment the POST was sent, plus the hold length.
- * The ticket row was created after that moment, so this deadline is never
- * later than the server's own. If the server ever sends `hold_expires_at`,
- * that value wins.
+ * The deadline maths is shared with the phone; this file only remembers them.
  */
 
 import { useSyncExternalStore } from 'react'
 import type { Booking } from './api/types'
 import { serverClock } from './serverClock'
+import { holdDeadline as computeHoldDeadline, parseServerInstant, type Hold, type Journey } from '../../../shared/src/holds.ts'
+
+export type { Hold, Journey }
+export { parseServerInstant }
 
 export const HOLD_MINUTES = Number(import.meta.env.VITE_HOLD_MINUTES ?? 10)
 
-export interface Journey {
-  scheduleId: number
-  trainCode: string
-  serviceDate: string
-  boardStationId: number
-  alightStationId: number
-  origin: string
-  destination: string
-  departAt: string | null
-  arriveAt: string | null
-}
-
-export interface Hold {
-  ref: string
-  userId: number
-  expiresAt: number
-  journey: Journey
-  state: 'active' | 'expired'
+export function holdDeadline(booking: Booking, sentAt: number): number {
+  return computeHoldDeadline(booking, sentAt, HOLD_MINUTES, (time) => serverClock.at(time))
 }
 
 const KEY = 'raillink.holds'
@@ -57,22 +39,6 @@ function commit(next: Record<string, Hold>) {
   for (const listener of listeners) listener()
 }
 
-/** MySQL DATETIME has no zone. This database clock is UTC, so a bare timestamp is UTC. */
-export function parseServerInstant(value: string): number {
-  const hasZone = /(?:Z|[+-]\d{2}:\d{2})$/.test(value)
-  return Date.parse(hasZone ? value : `${value}Z`)
-}
-
-export function holdDeadline(booking: Booking, sentAt: number): number {
-  // The server reports the deadline. The local estimate only covers a server
-  // that does not, and it is never later than the server's own.
-  if (booking.hold_expires_at) {
-    const parsed = parseServerInstant(booking.hold_expires_at)
-    if (!Number.isNaN(parsed)) return parsed
-  }
-  return serverClock.at(sentAt) + HOLD_MINUTES * 60_000
-}
-
 export const holdStore = {
   all: () => snapshot,
   get: (ref: string): Hold | undefined => holds[ref],
@@ -95,7 +61,7 @@ export const holdStore = {
   },
 
   removeUser(userId: number) {
-    commit(Object.fromEntries(Object.entries(holds).filter(([, h]) => h.userId !== userId)))
+    commit(Object.fromEntries(Object.entries(holds).filter(([, hold]) => hold.userId !== userId)))
   },
 
   subscribe(listener: Listener) {

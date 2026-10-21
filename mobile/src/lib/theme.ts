@@ -1,0 +1,30 @@
+export const colors = {
+  brand800: '#115e59',
+  brand700: '#0f766e',
+  brand100: '#ccfbf1',
+  bg: '#f8fafc',
+  white: '#ffffff',
+  text: '#0f172a',
+  muted: '#475569',
+  border: '#94a3b8',
+  line: '#e2e8f0',
+  danger: '#b91c1c',
+  dangerBg: '#fef2f2',
+  warningBg: '#fffbeb',
+  warning: '#92400e',
+  okBg: '#f0fdf4',
+  ok: '#14532d',
+  amberBg: '#fffbeb',
+  seatAvailable: '#ffffff',
+  seatEdge: '#64748b',
+  seatSold: '#cbd5e1',
+  seatSoldMark: '#475569',
+  seatSelected: '#15803d',
+  seatSelectedEdge: '#14532d',
+  seatBusiness: '#fcd34d',
+  seatBusinessEdge: '#92400e',
+}
+
+export const space = {
+  tap: 48,
+}

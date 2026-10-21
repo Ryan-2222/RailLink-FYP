@@ -13,7 +13,7 @@ import { keys, useAddPassenger, useSavedPassengers, useSchedule, useSeatMap, use
 import { PlusIcon, TrashIcon } from '@/components/icons'
 import { Alert, Button, Card, Field, LoadingList, PageHeader, SectionTitle, Skeleton } from '@/components/ui'
 import { JourneySummary, journeyFrom, segmentFare, Steps } from './JourneySummary'
-import { initialSelect, MAX_PASSENGERS, passengerProblems, selectMachine } from './machines'
+import { conflictSeats, initialSelect, MAX_PASSENGERS, passengerProblems, selectMachine } from './machines'
 import { SeatLegend, SeatMap } from './SeatMap'
 import { WaitingRoom } from './WaitingRoom'
 
@@ -36,7 +36,6 @@ function contactProblems(email: string, phone: string): { email?: string; phone?
   }
   return problems
 }
-
 export function BookPage() {
   const { scheduleId } = useParams()
   const [params] = useSearchParams()

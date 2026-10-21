@@ -1,36 +1,18 @@
 import { useSyncExternalStore } from 'react'
+import { decodeSession, type Session } from '../../../shared/src/session.ts'
+
+export type { Session }
 
 const TOKEN_KEY = 'raillink.token'
 // Survives token expiry so saved tickets still open offline; cleared only by
 // an explicit sign-out.
 const OWNER_KEY = 'raillink.walletOwner'
 
-export interface Session {
-  token: string
-  userId: number
-  email: string
-  isAdmin: boolean
-  expiresAt: number
-}
-
 type Listener = () => void
 const listeners = new Set<Listener>()
 
 function decode(token: string): Session | null {
-  try {
-    const part = token.split('.')[1]
-    const json = atob(part.replace(/-/g, '+').replace(/_/g, '/'))
-    const claims = JSON.parse(json) as { sub: string; email: string; is_admin: boolean; exp: number }
-    return {
-      token,
-      userId: Number(claims.sub),
-      email: claims.email,
-      isAdmin: Boolean(claims.is_admin),
-      expiresAt: claims.exp * 1000,
-    }
-  } catch {
-    return null
-  }
+  return decodeSession(token)
 }
 
 function load(): Session | null {

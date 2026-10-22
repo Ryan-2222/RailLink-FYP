@@ -1,8 +1,14 @@
-"""The two ways the assistant can decide which tool to call.
+"""How the assistant decides which tool to call.
 
 FakeProvider is a small fixed script. It is what the tests and an offline
-demo use, so a missing API key still books the same way. OpenAIProvider
-calls any server that speaks the OpenAI chat-completions API.
+demo use, so a missing API key still books the same way.
+
+OpenAIProvider talks to any server that speaks the OpenAI chat-completions
+API. HKBU GenAI Public REST v1 is that shape: POST {base}/chat/completions
+with a bearer key, and the reply is choices[0].message. The platform returns
+tool_calls and does not run them. This server runs the tools and sends the
+results back. LLM_PROVIDER=hkbu uses this client with HKBU's own URL, key,
+and deployment id. LLM_PROVIDER=openai uses the same client with OpenAI's.
 """
 
 import json
@@ -366,20 +372,49 @@ class FakeProvider:
         return ModelTurn(tool_calls=[ToolCall(id=f"call_{self._n}", name=name, arguments=arguments)])
 
 
+# One completion. Each tool round makes its own call.
+CHAT_COMPLETION_TIMEOUT_SECONDS = 45
+
+
+@dataclass(frozen=True)
+class ChatEndpoint:
+    """One OpenAI-compatible deployment. The key is omitted from repr."""
+
+    provider: str
+    base_url: str
+    model: str
+    api_key: str = field(repr=False)
+
+
 class OpenAIProvider:
+    """POST {base}/chat/completions and read an OpenAI-shaped message.
+
+    HKBU and OpenAI both use this class. The endpoint is chosen from
+    LLM_PROVIDER. A tool_calls entry is parsed here and run by the booking
+    loop, not by the model platform.
+    """
+
+    def __init__(self, endpoint: ChatEndpoint) -> None:
+        self.endpoint = endpoint
+
     def complete(self, messages: list[dict], tools: list[dict]) -> ModelTurn:
-        url = settings.openai_base_url.rstrip("/") + "/chat/completions"
+        endpoint = self.endpoint
+        url = endpoint.base_url.rstrip("/") + "/chat/completions"
         try:
             response = httpx.post(
                 url,
-                headers={"Authorization": f"Bearer {settings.openai_api_key}"},
+                headers={
+                    "Authorization": f"Bearer {endpoint.api_key}",
+                    "Content-Type": "application/json",
+                },
                 json={
-                    "model": settings.openai_model,
+                    "model": endpoint.model,
                     "temperature": 0,
+                    "stream": False,
                     "messages": [_api_message(message) for message in messages],
                     "tools": tools,
                 },
-                timeout=45,
+                timeout=CHAT_COMPLETION_TIMEOUT_SECONDS,
             )
         except httpx.HTTPError as error:
             raise ProviderError("The language model could not be reached") from error
@@ -422,12 +457,32 @@ def _api_message(message: dict) -> dict:
     return cleaned
 
 
+def _endpoint_for(provider: str) -> ChatEndpoint:
+    if provider == "openai":
+        base_url = settings.openai_base_url.strip()
+        api_key = settings.openai_api_key.strip()
+        model = settings.openai_model.strip()
+        base_var, key_var, model_var = "OPENAI_BASE_URL", "OPENAI_API_KEY", "OPENAI_MODEL"
+    elif provider == "hkbu":
+        base_url = settings.hkbu_base_url.strip()
+        api_key = settings.hkbu_api_key.strip()
+        model = settings.hkbu_model.strip()
+        base_var, key_var, model_var = "HKBU_BASE_URL", "HKBU_API_KEY", "HKBU_MODEL"
+    else:
+        raise LLMNotConfigured("LLM_PROVIDER must be fake, openai, or hkbu.")
+    if not api_key:
+        raise LLMNotConfigured(f"Set {key_var}, or set LLM_PROVIDER=fake to book without a key.")
+    if not base_url:
+        raise LLMNotConfigured(f"Set {base_var} to the chat API root (the path should include /v1).")
+    if not model:
+        raise LLMNotConfigured(f"Set {model_var} to an exact deployment id from GET /models.")
+    return ChatEndpoint(provider=provider, base_url=base_url, api_key=api_key, model=model)
+
+
 def get_provider() -> FakeProvider | OpenAIProvider:
     name = settings.llm_provider.strip().lower() or "fake"
     if name == "fake":
         return FakeProvider()
-    if name == "openai":
-        if not settings.openai_api_key.strip():
-            raise LLMNotConfigured("Set OPENAI_API_KEY, or set LLM_PROVIDER=fake to book without a key.")
-        return OpenAIProvider()
-    raise LLMNotConfigured("LLM_PROVIDER must be fake or openai.")
+    if name in {"openai", "hkbu"}:
+        return OpenAIProvider(_endpoint_for(name))
+    raise LLMNotConfigured("LLM_PROVIDER must be fake, openai, or hkbu.")

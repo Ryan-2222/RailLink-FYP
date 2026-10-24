@@ -48,9 +48,9 @@ A paid ticket carries `ticket_code`, an Ed25519 signature over its booking refer
 |---|---|
 | `fake` | Default. No API key and no outbound model call. The tests use this. |
 | `hkbu` | HKBU GenAI at `HKBU_BASE_URL` (default `https://genai.hkbu.edu.hk/api/v1`), with `HKBU_API_KEY` and `HKBU_MODEL`. |
-| `openai` | `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), with `OPENAI_API_KEY` and `OPENAI_MODEL`. |
+| `openai` | `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), with `OPENAI_API_KEY` and `OPENAI_MODEL` (default `gpt-5-mini`). |
 
-`hkbu` and `openai` share the OpenAI chat-completions client. Each keeps its own base URL, key, and model, so changing `LLM_PROVIDER` does not reuse the other vendor's key. `HKBU_MODEL` must be an exact deployment id from `GET /models` on that base URL (the default `gemini-3.8-flash` accepts tool calls). The platform returns `tool_calls` and does not run them; this process runs the existing booking tools and sends the result back. The key stays in the API environment. See the root [README](../README.md) for the deployment ids and the `.env` switches.
+`hkbu` and `openai` share the OpenAI chat-completions client. Each keeps its own base URL, key, and model, so changing `LLM_PROVIDER` does not reuse the other vendor's key. `HKBU_MODEL` must be an exact deployment id from `GET /models` on that base URL (the default `gemini-3.8-flash` accepts tool calls). `gpt-5-mini` is sent without `temperature`, which that model rejects. The platform returns `tool_calls` and does not run them; this process runs the existing booking tools and sends the result back. A confirmed hold uses the same reservation email as `POST /bookings`. The key stays in the API environment. See [the assistant design](../docs/booking-chat-assistant.md) and the root [README](../README.md).
 
 ## Tests
 

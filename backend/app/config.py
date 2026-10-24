@@ -70,7 +70,9 @@ class Settings(BaseSettings):
     llm_provider: str = "fake"
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
-    openai_model: str = "gpt-4o-mini"
+    # Exact OpenAI chat id. gpt-5, gpt-5-mini, and gpt-5-nano reject temperature,
+    # so the client omits that field for those ids. The value is sent as written.
+    openai_model: str = "gpt-5-mini"
     hkbu_base_url: str = "https://genai.hkbu.edu.hk/api/v1"
     hkbu_api_key: str = ""
     # Exact id from GET /api/v1/models. gemini-3.8-flash accepts tool calls.

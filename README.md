@@ -55,13 +55,13 @@ Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `
 | `HKBU_MODEL` | Exact deployment id from `GET /api/v1/models`. Default `gemini-3.8-flash`. |
 | `OPENAI_BASE_URL` | Used only when `LLM_PROVIDER=openai`. Default `https://api.openai.com/v1`. |
 | `OPENAI_API_KEY` | OpenAI key. Leave it empty unless you select `openai`. |
-| `OPENAI_MODEL` | Exact model id for OpenAI. Default `gpt-4o-mini`. |
+| `OPENAI_MODEL` | Exact model id for OpenAI. Default `gpt-5-mini`. |
 
 After editing `.env`, recreate the API container: `docker compose up -d --force-recreate api`. `HOLD_MINUTES` is also baked into the web build, so a change there needs `docker compose up -d --build`.
 
 ## Booking chat
 
-`POST /chat` is the signed-in passenger's assistant. It can search trains, look at seats, and prepare a hold or the checkout page. A hold or a payment still starts only after the passenger confirms. The model may only call tools this API already implements. It does not change fares or who is allowed to book.
+`POST /chat` is the signed-in passenger's assistant. What it may and may not do is in [docs/booking-chat-assistant.md](docs/booking-chat-assistant.md). The system prompt is `SYSTEM` in `backend/app/chat/service.py`, and the tools are `TOOL_SPECS` in `backend/app/chat/tools.py`. It can search trains, look at seats, and prepare a hold or the checkout page. A hold or the checkout page still starts only after the passenger confirms. The model may only call tools this API already implements. It does not change fares or who is allowed to book. A chat hold sends the same reservation email as `POST /bookings`. Payment and the paid email stay on the checkout page.
 
 `LLM_PROVIDER=fake` is the default. That path does not call a model. The tests and an offline demo use it.
 
@@ -73,13 +73,21 @@ After editing `.env`, recreate the API container: `docker compose up -d --force-
 
 HKBU GenAI Public REST v1 and OpenAI use one client. It posts to `{base}/chat/completions` with `Authorization: Bearer`, `Content-Type: application/json`, and `stream` set to false. There is no streaming. The call waits up to 45 seconds. The reply is `choices[0].message`. Text comes from `content`. A tool request comes back as `tool_calls[0].function.name` and `function.arguments` (a JSON string). The platform does not run the tool. This API runs it and sends the result on the next call, same as the existing booking loop.
 
+`gpt-5`, `gpt-5-mini`, and `gpt-5-nano` reject `temperature` at every value, so those model ids are sent without that field. The default OpenAI id is `gpt-5-mini`. HKBU's default `gemini-3.8-flash` still receives `temperature` 0. If a deployment returns HTTP 400 because of `temperature`, the client retries that call once without the field. The error body is not shown to the passenger.
+
 `HKBU_MODEL` and `OPENAI_MODEL` have to be an exact deployment id. For HKBU, copy it from `GET /api/v1/models` on the base URL. That call needs the bearer key. `GET /api/v1/health` does not. The id is case-sensitive. The default `gemini-3.8-flash` is a chat deployment that accepts tool calls. Other chat ids on that API are `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gemini-3.1-pro-preview`, `gpt-6-astra`, `grok-4.7`, `kimi-k3`, `glm-5.2`, `qwen3.8-max`, `qwen3.7-plus`, `deepseek-v4.1-flash`, and `deepSeek-V4-Pro-hkbu`. `text-embedding-3-large` and `text-embedding-3-small` are embeddings, not chat.
 
 The base URL is the API root, ending in `/v1`, not the `/chat/completions` path. Compose passes `.env` into the API container only. The web image does not get the key. The replica overlay `docker-compose.replicas.yml` does not read `.env`, so those processes stay on `fake` unless you add the same variables there. Playwright starts its own API with `LLM_PROVIDER=fake`. A Compose stack that is already running uses the provider in `.env`.
 
-The website allows 60 seconds for one `POST /chat`. Each model call inside that request can take up to 45 seconds, so a turn that runs several tools needs the model to answer inside the page's limit.
+The website and the Compose nginx proxy allow 120 seconds for one `POST /chat` or `POST /chat/confirm`. Each model call is capped at 45 seconds. The API stops the tool loop after 100 seconds and answers with what it has, so a slow chain does not sit until the page gives up. A booking usually searches, then looks up the saved passenger and the seats, then prepares the hold card. If that budget runs out, the passenger can send the request again.
 
-To use HKBU, set `LLM_PROVIDER=hkbu`, `HKBU_API_KEY`, and leave the default base URL and model unless `GET /models` shows a different id. To use OpenAI, set `LLM_PROVIDER=openai`, `OPENAI_API_KEY`, and `OPENAI_MODEL`. To go back to the offline assistant, set `LLM_PROVIDER=fake`. Then recreate the API container.
+To use HKBU, set `LLM_PROVIDER=hkbu`, `HKBU_API_KEY`, and leave the default base URL and model unless `GET /models` shows a different id. To use OpenAI GPT-5 mini, set `LLM_PROVIDER=openai` and `OPENAI_API_KEY`, and leave `OPENAI_MODEL=gpt-5-mini` unless the live model list shows a different exact id. To go back to the offline assistant, set `LLM_PROVIDER=fake`. The assistant code is in the API image, and the 120 second page limit is in the web image. Build both, which also loads `.env` into the API container:
+
+```bash
+docker compose up -d --build api frontend
+```
+
+The web image still does not receive the key. A later edit that only changes `.env` needs `docker compose up -d --force-recreate api`.
 
 ## Database init
 

@@ -1,6 +1,8 @@
 """Tools the assistant may call. Each one checks its arguments, then either
 reads through the existing schedule and account code or stores a confirmation
-card. Nothing in this file inserts a ticket or talks to Stripe.
+card. prepare_hold does not insert a ticket. The hold runs later, through the
+same booking path as POST /bookings, and only after the passenger confirms.
+Nothing here talks to Stripe or sends mail.
 """
 
 import json
@@ -249,7 +251,7 @@ def _checkout_lines(tickets, locale: str) -> tuple[str, list[str]]:
             f"訂單 {first.booking_ref}",
             route,
             names,
-            f"HK${total:.2f} · 在結帳頁付款，聊天不會收集卡號",
+            f"HK${total:.2f} · 在結帳頁付款，聊天不處理付款",
         ]
     else:
         lines = [
@@ -288,7 +290,7 @@ def prepare_checkout(db: Session, user: User, args: CheckoutArgs, locale: str) -
 
 
 def perform_hold(db: Session, user: User, action: PendingAction) -> dict:
-    """Hold the seats that were shown on the card, with that card's idempotency key."""
+    """Hold the seats on the confirmed card. The chat service sends the reservation email afterwards."""
     body = BookingIn.model_validate(action.payload)
     response: Response = run_once(
         db,
@@ -343,7 +345,7 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "search_trains",
-            "description": "Find trains between two stations on a date. Use the station name from the database, such as Hong Kong West Kowloon Station or Futian, 繁體, or a code such as HKW.",
+            "description": "Find trains between two stations on a date. Pass the passenger's wording through. XiJiuLong and 西九龍 select Hong Kong West Kowloon Station. The result uses the stored display names. Do not invent a train or a fare.",
             "parameters": SearchArgs.model_json_schema(),
         },
     },
@@ -367,7 +369,7 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "prepare_hold",
-            "description": "Prepare a seat hold for saved passengers. Does not hold anything until the passenger confirms.",
+            "description": "Prepare a seat hold for saved passengers on this account. Does not hold anything until the passenger confirms. Do not send a fare; the server prices the segment.",
             "parameters": HoldArgs.model_json_schema(),
         },
     },
@@ -382,7 +384,25 @@ TOOL_SPECS = [
 ]
 
 
+_REFUSED_TOOLS = frozenset({
+    "hold_seats",
+    "pay_booking",
+    "refund_booking",
+    "capture_card",
+    "send_email",
+    "cancel_booking",
+    "create_checkout",
+})
+
+
 def run_tool(db: Session, user: User, name: str, arguments: dict, locale: str) -> dict:
+    if name in _REFUSED_TOOLS:
+        return {
+            "error": (
+                "That action is not available in this chat. "
+                "Holds wait for confirmation, and payment happens on the checkout page."
+            )
+        }
     try:
         if name == "search_trains":
             return search_trains(db, SearchArgs.model_validate(arguments))

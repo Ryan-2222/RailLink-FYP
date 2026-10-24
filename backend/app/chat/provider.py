@@ -85,7 +85,8 @@ def _last_user_text(messages: list[dict]) -> str:
 
 
 def _chinese(messages: list[dict]) -> bool:
-    if messages and "Traditional Chinese" in str(messages[0].get("content") or ""):
+    # The rules mention both languages. Only the line added for this turn decides.
+    if messages and "writing in Traditional Chinese" in str(messages[0].get("content") or ""):
         return True
     return bool(re.search(r"[\u4e00-\u9fff]", _last_user_text(messages)))
 
@@ -258,10 +259,10 @@ def _hold_question(chinese: bool, hold: dict) -> str:
 def _pay_question(chinese: bool, checkout: dict) -> str:
     lines = "\n".join(checkout.get("summary") or [])
     if chinese:
-        return f"座位已鎖定。回覆「好」就會前往結帳付款。請不要在聊天裡輸入卡號。\n{lines}"
+        return f"座位已鎖定。回覆「好」就會前往結帳付款。付款在結帳頁完成。\n{lines}"
     return (
         "The seats are held. Reply yes to review and pay. "
-        "I will never ask for your card number here.\n" + lines
+        "Payment stays on the checkout page.\n" + lines
     )
 
 
@@ -375,6 +376,10 @@ class FakeProvider:
 # One completion. Each tool round makes its own call.
 CHAT_COMPLETION_TIMEOUT_SECONDS = 45
 
+# These chat ids reject temperature at every value, including the default.
+# The id sent to the API stays exactly as configured; only the field is omitted.
+_NO_TEMPERATURE_MODELS = frozenset({"gpt-5", "gpt-5-mini", "gpt-5-nano"})
+
 
 @dataclass(frozen=True)
 class ChatEndpoint:
@@ -396,52 +401,98 @@ class OpenAIProvider:
 
     def __init__(self, endpoint: ChatEndpoint) -> None:
         self.endpoint = endpoint
+        # The booking loop can shorten this when the page budget is running out.
+        self.timeout_seconds: float = float(CHAT_COMPLETION_TIMEOUT_SECONDS)
 
     def complete(self, messages: list[dict], tools: list[dict]) -> ModelTurn:
         endpoint = self.endpoint
         url = endpoint.base_url.rstrip("/") + "/chat/completions"
-        try:
-            response = httpx.post(
-                url,
-                headers={
-                    "Authorization": f"Bearer {endpoint.api_key}",
-                    "Content-Type": "application/json",
-                },
-                json={
-                    "model": endpoint.model,
-                    "temperature": 0,
-                    "stream": False,
-                    "messages": [_api_message(message) for message in messages],
-                    "tools": tools,
-                },
-                timeout=CHAT_COMPLETION_TIMEOUT_SECONDS,
-            )
-        except httpx.HTTPError as error:
-            raise ProviderError("The language model could not be reached") from error
+        body = _completion_body(endpoint.model, messages, tools)
+        response = self._post(url, endpoint.api_key, body)
+        if "temperature" in body and _temperature_rejected(response):
+            body = {key: value for key, value in body.items() if key != "temperature"}
+            response = self._post(url, endpoint.api_key, body)
         if response.status_code >= 400:
             raise ProviderError(f"The language model returned {response.status_code}")
         try:
             message = response.json()["choices"][0]["message"]
         except (KeyError, IndexError, ValueError, TypeError) as error:
             raise ProviderError("The language model sent a response this app cannot read") from error
-        calls: list[ToolCall] = []
-        for raw in message.get("tool_calls") or []:
-            function = raw.get("function") or {}
-            try:
-                arguments = json.loads(function.get("arguments") or "{}")
-            except json.JSONDecodeError:
-                arguments = {}
-            if not isinstance(arguments, dict):
-                arguments = {}
-            calls.append(
-                ToolCall(
-                    id=str(raw.get("id") or "call"),
-                    name=str(function.get("name") or ""),
-                    arguments=arguments,
-                )
-            )
         content = message.get("content")
-        return ModelTurn(content=content if isinstance(content, str) else None, tool_calls=calls)
+        return ModelTurn(
+            content=content if isinstance(content, str) else None,
+            tool_calls=_tool_calls(message),
+        )
+
+    def _post(self, url: str, api_key: str, body: dict):
+        try:
+            return httpx.post(
+                url,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=body,
+                timeout=self.timeout_seconds,
+            )
+        except httpx.HTTPError as error:
+            raise ProviderError("The language model could not be reached") from error
+
+
+def _completion_body(model: str, messages: list[dict], tools: list[dict]) -> dict:
+    body: dict = {
+        "model": model,
+        "stream": False,
+        "messages": [_api_message(message) for message in messages],
+        "tools": tools,
+    }
+    if model.strip().casefold() not in _NO_TEMPERATURE_MODELS:
+        body["temperature"] = 0
+    return body
+
+
+def _temperature_rejected(response) -> bool:
+    """True when this HTTP 400 is the sampling-parameter error, and nothing else."""
+    if getattr(response, "status_code", None) != 400:
+        return False
+    text = getattr(response, "text", None)
+    if not isinstance(text, str):
+        content = getattr(response, "content", None)
+        if isinstance(content, bytes):
+            text = content.decode("utf-8", "replace")
+        elif isinstance(content, str):
+            text = content
+        else:
+            return False
+    folded = text.casefold()
+    return "temperature" in folded and "support" in folded
+
+
+def _tool_calls(message: dict) -> list[ToolCall]:
+    calls: list[ToolCall] = []
+    for raw in message.get("tool_calls") or []:
+        function = raw.get("function") or {}
+        calls.append(
+            ToolCall(
+                id=str(raw.get("id") or "call"),
+                name=str(function.get("name") or ""),
+                arguments=_arguments(function),
+            )
+        )
+    return calls
+
+
+def _arguments(function: dict) -> dict:
+    raw = function.get("arguments") if isinstance(function, dict) else None
+    if isinstance(raw, dict):
+        return raw
+    if not isinstance(raw, str) or not raw:
+        return {}
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
 
 
 def _api_message(message: dict) -> dict:

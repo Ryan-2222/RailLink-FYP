@@ -44,6 +44,8 @@ Switching providers is an environment change. The two real providers do not shar
 
 Both real providers use one client: `POST {base}/chat/completions`, bearer auth, `Content-Type: application/json`, `stream` false. `tool_calls[].function.arguments` is a JSON string. This API parses it and runs the tool. `gpt-5`, `gpt-5-mini`, and `gpt-5-nano` are sent without `temperature`, which those ids reject. Other ids, including the HKBU default, still send `temperature` 0. A 400 that names `temperature` is retried once without the field. The response body is not returned to the passenger.
 
+Tool parameters in that same body are reduced to the schema keywords HKBU Gemini accepts. An integer `exclusiveMinimum` is sent as `minimum` (a positive id is `minimum: 1`). Python still rejects a zero id, an extra field, or a fare before any ticket is written.
+
 ## Time
 
 The page and nginx allow 120 seconds for one `POST /chat` or `POST /chat/confirm`. Each model call is capped at 45 seconds. The tool loop stops after 100 seconds and returns what it has, including a hold card that was already prepared. The passenger can send the journey again if the budget runs out.

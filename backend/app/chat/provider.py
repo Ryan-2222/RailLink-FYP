@@ -439,16 +439,116 @@ class OpenAIProvider:
             raise ProviderError("The language model could not be reached") from error
 
 
+# OpenAI accepts a wide JSON Schema. HKBU Gemini's function schema does not:
+# exclusiveMinimum is rejected with HTTP 400, and other draft keywords are not
+# fields on that schema either. The wire payload keeps the shared subset.
+# Integer gt/lt bounds are rewritten to inclusive minimum/maximum first.
+_MODEL_SCHEMA_KEYS = frozenset({
+    "type",
+    "description",
+    "properties",
+    "required",
+    "items",
+    "enum",
+    "minimum",
+    "maximum",
+    "minLength",
+    "maxLength",
+    "minItems",
+    "maxItems",
+    "format",
+    "nullable",
+})
+
+
 def _completion_body(model: str, messages: list[dict], tools: list[dict]) -> dict:
     body: dict = {
         "model": model,
         "stream": False,
         "messages": [_api_message(message) for message in messages],
-        "tools": tools,
+        "tools": [_tool_for_model(tool) for tool in tools],
     }
     if model.strip().casefold() not in _NO_TEMPERATURE_MODELS:
         body["temperature"] = 0
     return body
+
+
+def _tool_for_model(tool: dict) -> dict:
+    if not isinstance(tool, dict):
+        return tool
+    cleaned = dict(tool)
+    function = cleaned.get("function")
+    if isinstance(function, dict) and isinstance(function.get("parameters"), dict):
+        function = dict(function)
+        function["parameters"] = schema_for_model(function["parameters"])
+        cleaned["function"] = function
+    return cleaned
+
+
+def schema_for_model(schema: dict) -> dict:
+    """Parameters object safe to send to OpenAI and to HKBU Gemini."""
+    if not isinstance(schema, dict):
+        return {}
+    return _schema_node(schema)
+
+
+def _schema_node(node: dict) -> dict:
+    node = _with_inclusive_bounds(node)
+    cleaned: dict = {}
+    for key, value in node.items():
+        if key not in _MODEL_SCHEMA_KEYS:
+            continue
+        if key == "properties" and isinstance(value, dict):
+            cleaned[key] = {
+                name: _schema_node(child) if isinstance(child, dict) else {}
+                for name, child in value.items()
+            }
+        elif key == "items" and isinstance(value, dict):
+            cleaned[key] = _schema_node(value)
+        else:
+            cleaned[key] = value
+    return cleaned
+
+
+def _with_inclusive_bounds(node: dict) -> dict:
+    updated = dict(node)
+    _fold_exclusive(updated, "exclusiveMinimum", "minimum", upper=False)
+    _fold_exclusive(updated, "exclusiveMaximum", "maximum", upper=True)
+    return updated
+
+
+def _fold_exclusive(node: dict, exclusive_key: str, inclusive_key: str, *, upper: bool) -> None:
+    if exclusive_key not in node:
+        return
+    raw = node.pop(exclusive_key)
+    schema_type = node.get("type")
+    if raw is True:
+        shifted = _shift_integer(node.get(inclusive_key), schema_type, upper=upper)
+        if shifted is not None:
+            node[inclusive_key] = shifted
+        return
+    shifted = _shift_integer(raw, schema_type, upper=upper)
+    if shifted is None:
+        return
+    current = node.get(inclusive_key)
+    if isinstance(current, bool) or not isinstance(current, (int, float)):
+        node[inclusive_key] = shifted
+    elif upper:
+        node[inclusive_key] = min(current, shifted)
+    else:
+        node[inclusive_key] = max(current, shifted)
+
+
+def _shift_integer(raw, schema_type, *, upper: bool) -> int | None:
+    """Turn an exclusive integer bound into the inclusive one Gemini accepts."""
+    if schema_type != "integer":
+        return None
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    if isinstance(raw, float) and not raw.is_integer():
+        return None
+    bound = int(raw)
+    return bound - 1 if upper else bound + 1
 
 
 def _temperature_rejected(response) -> bool:

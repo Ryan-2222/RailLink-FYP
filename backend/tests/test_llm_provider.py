@@ -19,6 +19,7 @@ from app.chat.provider import (
     OpenAIProvider,
     ProviderError,
     get_provider,
+    schema_for_model,
 )
 from app.config import Settings, settings
 
@@ -540,3 +541,107 @@ def test_the_prompt_tools_and_page_limit_match_the_design():
     assert endpoints.count("timeoutMs: 120_000") == 2
     assert "proxy_read_timeout 120s;" in web_nginx
     assert "proxy_read_timeout 120s;" in replica_nginx
+
+
+def test_chat_completion_tools_drop_keywords_hkbu_gemini_rejects(monkeypatch):
+    """The posted tool schema is the one HKBU rejected when it still had exclusiveMinimum."""
+    from pydantic import ValidationError
+
+    from app.chat.tools import TOOL_SPECS, HoldArgs, SeatArgs
+
+    cleaned = schema_for_model(
+        {
+            "title": "Example",
+            "type": "object",
+            "additionalProperties": False,
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "properties": {
+                "schedule_id": {
+                    "type": "integer",
+                    "exclusiveMinimum": 0,
+                    "title": "Schedule Id",
+                },
+                "cap": {"type": "integer", "exclusiveMaximum": 5, "const": 4},
+                "note": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 32,
+                    "pattern": ".*",
+                    "anyOf": [{"type": "string"}],
+                },
+                "seats": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 5,
+                    "items": {"type": "string"},
+                },
+            },
+            "required": ["schedule_id"],
+        }
+    )
+    encoded = json.dumps(cleaned)
+    for banned in (
+        "exclusiveMinimum",
+        "exclusiveMaximum",
+        "additionalProperties",
+        "title",
+        "$schema",
+        "pattern",
+        "anyOf",
+        "const",
+    ):
+        assert banned not in encoded
+    assert cleaned["properties"]["schedule_id"] == {"type": "integer", "minimum": 1}
+    assert cleaned["properties"]["cap"] == {"type": "integer", "maximum": 4}
+    assert cleaned["properties"]["note"] == {"type": "string", "minLength": 1, "maxLength": 32}
+    assert cleaned["properties"]["seats"]["items"] == {"type": "string"}
+    assert schema_for_model(
+        {"type": "integer", "minimum": 0, "exclusiveMinimum": True}
+    ) == {"type": "integer", "minimum": 1}
+
+    with pytest.raises(ValidationError):
+        SeatArgs.model_validate({"schedule_id": 0, "board_station_id": 1, "alight_station_id": 1})
+    with pytest.raises(ValidationError):
+        HoldArgs.model_validate(
+            {
+                "schedule_id": 1,
+                "board_station_id": 1,
+                "alight_station_id": 2,
+                "seat_nos": ["01A"],
+                "passenger_names": ["Ada Lovelace"],
+                "fare": "0.01",
+            }
+        )
+
+    for provider_name, model in (("hkbu", "gemini-3.8-flash"), ("openai", "gpt-5-mini")):
+        _use(
+            monkeypatch,
+            provider_name,
+            key=f"{provider_name}-test-key",
+            base_url=f"http://{provider_name}.test/v1",
+            model=model,
+        )
+        seen = _stub(
+            monkeypatch,
+            {"choices": [{"message": {"role": "assistant", "content": "ok"}}]},
+        )
+        turn = get_provider().complete([{"role": "user", "content": "hello"}], TOOL_SPECS)
+        assert turn.content == "ok"
+        posted = json.dumps(seen[0]["json"]["tools"])
+        assert "exclusiveMinimum" not in posted
+        assert "exclusiveMaximum" not in posted
+        assert "additionalProperties" not in posted
+        seats = seen[0]["json"]["tools"][1]["function"]
+        hold = seen[0]["json"]["tools"][3]["function"]
+        assert seats["name"] == "list_seats"
+        assert hold["name"] == "prepare_hold"
+        for parameters in (seats["parameters"], hold["parameters"]):
+            for name in ("schedule_id", "board_station_id", "alight_station_id"):
+                assert parameters["properties"][name] == {"type": "integer", "minimum": 1}
+        assert seen[0]["json"]["stream"] is False
+        if provider_name == "openai":
+            assert "temperature" not in seen[0]["json"]
+            assert seen[0]["json"]["model"] == "gpt-5-mini"
+        else:
+            assert seen[0]["json"]["temperature"] == 0
+            assert seen[0]["json"]["model"] == "gemini-3.8-flash"

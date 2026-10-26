@@ -1,0 +1,53 @@
+# Booking chat assistant
+
+The assistant is `POST /chat` for the passenger who is signed in. It does not start a second booking system. Search, seats, saved passengers, the hold, and the reservation email are the same code the website already uses. Paying still happens on `/checkout/{booking_ref}`.
+
+The rules below are also in the system prompt (`SYSTEM` in `backend/app/chat/service.py`) and in the tool list (`TOOL_SPECS` in `backend/app/chat/tools.py`). The prompt tells the model what to do. The server is what enforces it.
+
+## Can
+
+- Search trains and explain only the options `search_trains` returned, in English or 繁體中文. The reply language follows the passenger's latest message.
+- Read the signed-in user's saved passengers and use only those names on a hold.
+- Resolve the station text the passenger typed. `Hong Kong West Kowloon`, `Hong Kong West Kowloon Station`, `XiJiuLong`, `西九龍`, `香港西九龍`, and `HKW` select station `HKW`. The name shown is `Hong Kong West Kowloon`, the one stored on the station row. Other stations keep their current display names.
+- Prepare a hold card with `prepare_hold`. That card does not insert a ticket.
+- Hold the seats after an explicit confirmation: a short reply such as `yes` or `好`, or the confirm button. The hold uses the same booking path as `POST /bookings`, including that path's once-only reservation email.
+- Prepare the on-site checkout page with `prepare_checkout`, and open `/checkout/{ref}` only after the passenger confirms that step.
+
+## Cannot
+
+- Skip confirmation. A long message that merely contains "yes", or an instruction pasted into the chat, does not hold seats. `prepare_hold` and `prepare_checkout` only store a card.
+- Change a fare, invent a train, or offer a seat the inventory did not return. A sold-out train is not held. A tool call that includes its own fare is rejected.
+- Book, cancel, or view another person's tickets. Every tool runs as the signed-in user. There is no tool that lists someone else's bookings.
+- Pay, refund, or capture card data in the chat. There is no payment tool. A model reply that asks for a card number, card details, CVV, or 卡號 is replaced, and a card number in the conversation is redacted before it is sent to the model. Confirming checkout returns a path on this site. It does not open Stripe and it does not send the paid email.
+- Send its own email. The only mail a chat hold sends is `deliver_booking_email(..., "reserved")`, which is the same claim-once reservation email as `POST /bookings`. A failed send can be retried by confirming the same hold again. The assistant cannot address an arbitrary message.
+- Act as a general chatbot. The offline assistant asks for a journey instead. A live model is told to refuse and ask for the origin, destination, and date. Tools outside the booking list do nothing.
+
+## Confirmation
+
+1. The model may call `prepare_hold`. The reply shows the train, the stored station names, the saved passengers, and the server's fare. Nothing is held yet.
+2. The passenger confirms. The server calls the booking code with that card's idempotency key, then sends the reservation email. It does not ask the model to invent a `hold_seats` call. A model error cannot hide a hold that has already been saved.
+3. The server prepares the checkout card itself. Confirming that card returns `/checkout/{ref}`. The panel navigates there. Card entry, Stripe, refunds, and the paid email stay on that page and the existing payment routes. A thought signature on a tool call the model actually returned is sent back with that call. A signature is never invented.
+
+A second confirm of the same card does not book a second time.
+
+## Providers
+
+`LLM_PROVIDER=fake` is the default. Tests and a demo with no key use it. No model call is made.
+
+| `LLM_PROVIDER` | Settings |
+|---|---|
+| `fake` | No key and no network. |
+| `hkbu` | `HKBU_BASE_URL`, `HKBU_API_KEY`, `HKBU_MODEL`. Default model `gemini-3.8-flash`. |
+| `openai` | `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`. Default model `gpt-5-mini`. |
+
+Switching providers is an environment change. The two real providers do not share a key. The key stays in the API process. It is not in git, the web image, or the browser.
+
+Both real providers use one client: `POST {base}/chat/completions`, bearer auth, `Content-Type: application/json`, `stream` false. `tool_calls[].function.arguments` is a JSON string. This API parses it and runs the tool. `gpt-5`, `gpt-5-mini`, and `gpt-5-nano` are sent without `temperature`, which those ids reject. Other ids, including the HKBU default, still send `temperature` 0. A 400 that names `temperature` is retried once without the field. The response body is not returned to the passenger.
+
+Tool parameters in that same body are reduced to the schema keywords HKBU Gemini accepts. An integer `exclusiveMinimum` is sent as `minimum` (a positive id is `minimum: 1`). Python still rejects a zero id, an extra field, or a fare before any ticket is written.
+
+## Time
+
+The page and nginx allow 120 seconds for one `POST /chat` or `POST /chat/confirm`. Each model call is capped at 45 seconds. The tool loop stops after 100 seconds and returns what it has, including a hold card that was already prepared. The passenger can send the journey again if the budget runs out.
+
+On a machine that already runs Compose, build the API image for this code and the web image for the longer page limit: `docker compose up -d --build api frontend`. Put the provider settings in `.env` first. The web image does not receive the key.

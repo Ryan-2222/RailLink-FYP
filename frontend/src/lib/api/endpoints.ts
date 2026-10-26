@@ -79,11 +79,11 @@ export const api = {
     }),
   bookingJob: (jobId: string) => request<BookingJob>(`/bookings/jobs/${encodeURIComponent(jobId)}`),
 
-  /** The model can be slow. A normal booking request stays well under this. */
+  /** Matches nginx proxy_read_timeout. The API stops the tool loop before this. */
   chat: (messages: ChatTurn[]) =>
-    request<ChatReply>('/chat', { method: 'POST', body: { messages }, timeoutMs: 60_000 }),
+    request<ChatReply>('/chat', { method: 'POST', body: { messages }, timeoutMs: 120_000 }),
   confirmChat: (actionId: string) =>
-    request<ChatReply>('/chat/confirm', { method: 'POST', body: { action_id: actionId }, timeoutMs: 60_000 }),
+    request<ChatReply>('/chat/confirm', { method: 'POST', body: { action_id: actionId }, timeoutMs: 120_000 }),
   declineChat: (actionId: string) =>
     request<ChatReply>('/chat/decline', { method: 'POST', body: { action_id: actionId } }),
   /** Used when the Stripe sandbox key is not configured. */

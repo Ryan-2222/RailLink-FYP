@@ -49,8 +49,45 @@ Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `
 | `SMTP_HOST` / `SMTP_PORT` | Where hold and paid emails are sent. Host tools use `127.0.0.1:1025`. Compose sets `SMTP_HOST=mailpit`. The inbox is http://localhost:8025. Nothing is delivered for real. |
 | `REDIS_URL` | Search cache, waiting room, and the flash-sale queue. Host tools use `127.0.0.1`. Compose sets `redis://redis:6379/0`. |
 | `REFUND_TIERS` | Hours before departure, then the percent refunded. The first threshold still met wins. `48:100,24:80,2:50,0:20` is a full refund at 48 hours, then 80%, 50%, and 20% up to departure. |
+| `LLM_PROVIDER` | `fake` (default), `hkbu`, or `openai`. `fake` books with no API key. The other two call the model from the API process only. |
+| `HKBU_BASE_URL` | HKBU GenAI root, used only when `LLM_PROVIDER=hkbu`. Default `https://genai.hkbu.edu.hk/api/v1`. |
+| `HKBU_API_KEY` | Bearer key for HKBU. Leave it empty unless you select `hkbu`. Do not commit it, and do not put it in the web or mobile app. |
+| `HKBU_MODEL` | Exact deployment id from `GET /api/v1/models`. Default `gemini-3.8-flash`. |
+| `OPENAI_BASE_URL` | Used only when `LLM_PROVIDER=openai`. Default `https://api.openai.com/v1`. |
+| `OPENAI_API_KEY` | OpenAI key. Leave it empty unless you select `openai`. |
+| `OPENAI_MODEL` | Exact model id for OpenAI. Default `gpt-5-mini`. |
 
 After editing `.env`, recreate the API container: `docker compose up -d --force-recreate api`. `HOLD_MINUTES` is also baked into the web build, so a change there needs `docker compose up -d --build`.
+
+## Booking chat
+
+`POST /chat` is the signed-in passenger's assistant. What it may and may not do is in [docs/booking-chat-assistant.md](docs/booking-chat-assistant.md). The system prompt is `SYSTEM` in `backend/app/chat/service.py`, and the tools are `TOOL_SPECS` in `backend/app/chat/tools.py`. It can search trains, look at seats, and prepare a hold or the checkout page. A hold or the checkout page still starts only after the passenger confirms. The model may only call tools this API already implements. It does not change fares or who is allowed to book. A chat hold sends the same reservation email as `POST /bookings`. Payment and the paid email stay on the checkout page.
+
+`LLM_PROVIDER=fake` is the default. That path does not call a model. The tests and an offline demo use it.
+
+| `LLM_PROVIDER` | What the API calls |
+|---|---|
+| `fake` | Nothing. Leave both keys empty. |
+| `hkbu` | `HKBU_BASE_URL` with `HKBU_API_KEY` and `HKBU_MODEL`. |
+| `openai` | `OPENAI_BASE_URL` with `OPENAI_API_KEY` and `OPENAI_MODEL`. |
+
+HKBU GenAI Public REST v1 and OpenAI use one client. It posts to `{base}/chat/completions` with `Authorization: Bearer`, `Content-Type: application/json`, and `stream` set to false. There is no streaming. The call waits up to 45 seconds. The reply is `choices[0].message`. Text comes from `content`. A tool request comes back as `tool_calls[0].function.name` and `function.arguments` (a JSON string). The platform does not run the tool. This API runs it and sends the result on the next call, same as the existing booking loop.
+
+`gpt-5`, `gpt-5-mini`, and `gpt-5-nano` reject `temperature` at every value, so those model ids are sent without that field. The default OpenAI id is `gpt-5-mini`. HKBU's default `gemini-3.8-flash` still receives `temperature` 0. If a deployment returns HTTP 400 because of `temperature`, the client retries that call once without the field. The error body is not shown to the passenger. Tool parameters in the same request omit JSON Schema keywords Gemini rejects. An integer `exclusiveMinimum` is sent as `minimum`. The Python models still check the original bounds.
+
+`HKBU_MODEL` and `OPENAI_MODEL` have to be an exact deployment id. For HKBU, copy it from `GET /api/v1/models` on the base URL. That call needs the bearer key. `GET /api/v1/health` does not. The id is case-sensitive. The default `gemini-3.8-flash` is a chat deployment that accepts tool calls. Other chat ids on that API are `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gemini-3.1-pro-preview`, `gpt-6-astra`, `grok-4.7`, `kimi-k3`, `glm-5.2`, `qwen3.8-max`, `qwen3.7-plus`, `deepseek-v4.1-flash`, and `deepSeek-V4-Pro-hkbu`. `text-embedding-3-large` and `text-embedding-3-small` are embeddings, not chat.
+
+The base URL is the API root, ending in `/v1`, not the `/chat/completions` path. Compose passes `.env` into the API container only. The web image does not get the key. The replica overlay `docker-compose.replicas.yml` does not read `.env`, so those processes stay on `fake` unless you add the same variables there. Playwright starts its own API with `LLM_PROVIDER=fake`. A Compose stack that is already running uses the provider in `.env`.
+
+The website and the Compose nginx proxy allow 120 seconds for one `POST /chat` or `POST /chat/confirm`. Each model call is capped at 45 seconds. The API stops the tool loop after 100 seconds and answers with what it has, so a slow chain does not sit until the page gives up. A booking usually searches, then looks up the saved passenger and the seats, then prepares the hold card. If that budget runs out, the passenger can send the request again.
+
+To use HKBU, set `LLM_PROVIDER=hkbu`, `HKBU_API_KEY`, and leave the default base URL and model unless `GET /models` shows a different id. To use OpenAI GPT-5 mini, set `LLM_PROVIDER=openai` and `OPENAI_API_KEY`, and leave `OPENAI_MODEL=gpt-5-mini` unless the live model list shows a different exact id. To go back to the offline assistant, set `LLM_PROVIDER=fake`. The assistant code is in the API image, and the 120 second page limit is in the web image. Build both, which also loads `.env` into the API container:
+
+```bash
+docker compose up -d --build api frontend
+```
+
+The web image still does not receive the key. A later edit that only changes `.env` needs `docker compose up -d --force-recreate api`.
 
 ## Database init
 
@@ -131,7 +168,7 @@ On Windows, activate with `.venv\Scripts\activate`.
 
 The tests create their own stations, train, run, and users, then delete them. The booking race tests need MySQL. SQLite ignores `SELECT ... FOR UPDATE`, so a run against SQLite skips those tests instead of pretending the lock works. On your machine that skip is a warning. In GitHub Actions `PYTEST_REQUIRE_MYSQL=1`, and a skip fails the job. `backend/tests/test_health.py` mocks MySQL and Redis, so that file runs without Docker.
 
-The Stripe tests in the suite do not call Stripe. A test marked `stripe_live` is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`.
+The Stripe tests in the suite do not call Stripe. A test marked `stripe_live` is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`. Chat tests stay on `LLM_PROVIDER=fake`, or they stub the HTTP client. They do not call HKBU or OpenAI.
 
 Frontend, from `frontend/`:
 
@@ -155,7 +192,7 @@ npm run e2e
 
 `.github/workflows/ci.yml` runs on every push and pull request.
 
-- **Backend.** Python 3.12 and pytest against a `mysql:8.4` service, including `tests/test_booking_race.py`. The job fails if that MySQL is missing, rather than skipping the race tests. `STRIPE_SECRET_KEY` is passed from the repository secret of the same name when it exists. Live Stripe tests are skipped when that secret is missing or is not an `sk_test_` key. `STRIPE_WEBHOOK_SECRET` is optional and only needed by a live webhook test.
+- **Backend.** Python 3.12 and pytest against a `mysql:8.4` service, including `tests/test_booking_race.py`, `tests/test_chat.py`, and `tests/test_llm_provider.py`. The job fails if that MySQL is missing, rather than skipping the race tests. `STRIPE_SECRET_KEY` is passed from the repository secret of the same name when it exists. Live Stripe tests are skipped when that secret is missing or is not an `sk_test_` key. `STRIPE_WEBHOOK_SECRET` is optional and only needed by a live webhook test. The chat tests do not call HKBU or OpenAI, and no model key is required.
 - **Frontend.** `npm ci`, `npm run typecheck`, and `npm run build`.
 - **Browser.** Compose starts the three containers, then Playwright searches Futian to Humen and signs in.
 

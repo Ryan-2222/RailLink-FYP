@@ -25,8 +25,8 @@ The rules below are also in the system prompt (`SYSTEM` in `backend/app/chat/ser
 ## Confirmation
 
 1. The model may call `prepare_hold`. The reply shows the train, the stored station names, the saved passengers, and the server's fare. Nothing is held yet.
-2. The passenger confirms. The server calls the booking code with that card's idempotency key, then sends the reservation email.
-3. The model may call `prepare_checkout`. Confirming returns `/checkout/{ref}`. The panel navigates there. Card entry, Stripe, refunds, and the paid email stay on that page and the existing payment routes.
+2. The passenger confirms. The server calls the booking code with that card's idempotency key, then sends the reservation email. It does not ask the model to invent a `hold_seats` call. A model error cannot hide a hold that has already been saved.
+3. The server prepares the checkout card itself. Confirming that card returns `/checkout/{ref}`. The panel navigates there. Card entry, Stripe, refunds, and the paid email stay on that page and the existing payment routes. A thought signature on a tool call the model actually returned is sent back with that call. A signature is never invented.
 
 A second confirm of the same card does not book a second time.
 

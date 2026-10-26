@@ -710,6 +710,76 @@ def test_a_turn_stops_when_the_page_budget_is_gone(run, monkeypatch):
     assert _bookings(run) == []
 
 
+def test_confirming_a_hold_succeeds_when_gemini_would_reject_a_synthetic_call(run, monkeypatch, mailbox):
+    """The hold is saved before any follow-up. Gemini 400s on an invented function call."""
+    _save(run)
+    asked = _post(run, [{"role": "user", "content": _book_message(run)}])
+    assert asked.status_code == 200, asked.text
+    assert asked.json()["card"]["kind"] == "hold"
+    seen: list[list] = []
+
+    class RejectsInventedCalls:
+        def complete(self, messages, tools):
+            seen.append(messages)
+            blob = json.dumps(messages)
+            if "tool_calls" in blob or "hold_seats" in blob or "thought_signature" in blob:
+                raise ProviderError("missing a thought_signature")
+            raise ProviderError("The language model returned 400")
+
+    monkeypatch.setattr("app.chat.service.get_provider", lambda: RejectsInventedCalls())
+    confirmed = run.client.post(
+        "/chat/confirm",
+        json={"action_id": asked.json()["card"]["action_id"]},
+        headers=run.headers,
+    )
+    assert confirmed.status_code == 200, confirmed.text
+    body = confirmed.json()
+    assert body["booking_ref"].startswith("RL-")
+    assert body["checkout_url"] is None
+    assert body["card"]["kind"] == "checkout"
+    assert body["card"]["title"] == "Continue to checkout?"
+    assert body["hold"]["booking_ref"] == body["booking_ref"]
+    assert "card number" not in body["reply"].lower()
+    assert seen == []
+    bookings = _bookings(run)
+    assert len(bookings) == 1
+    assert bookings[0]["status"] == "reserved"
+    assert bookings[0]["booking_ref"] == body["booking_ref"]
+    assert len(mailbox.messages) == 1
+    assert "seats held" in mailbox.messages[0]["subject"]
+    assert body["booking_ref"] in mailbox.messages[0]["subject"]
+
+
+def test_saying_yes_still_holds_when_the_follow_up_model_call_would_fail(run, monkeypatch):
+    _save(run, "Grace Hopper")
+    asked = _post(run, [{"role": "user", "content": _book_message(run, "Grace Hopper")}])
+    assert asked.json()["card"]["kind"] == "hold"
+    seen: list[list] = []
+
+    class Down:
+        def complete(self, messages, tools):
+            seen.append(json.dumps(messages))
+            raise ProviderError("The language model returned 400")
+
+    monkeypatch.setattr("app.chat.service.get_provider", lambda: Down())
+    held = _post(
+        run,
+        [
+            {"role": "user", "content": _book_message(run, "Grace Hopper")},
+            {"role": "assistant", "content": asked.json()["reply"]},
+            {"role": "user", "content": "yes"},
+        ],
+    )
+    assert held.status_code == 200, held.text
+    body = held.json()
+    assert body["card"]["kind"] == "checkout"
+    assert body["booking_ref"].startswith("RL-")
+    assert body["checkout_url"] is None
+    assert seen == []
+    assert _bookings(run)[0]["status"] == "reserved"
+    assert _bookings(run)[0]["tickets"][0]["passenger_name"] == "Grace Hopper"
+
+
 def test_a_pasted_card_number_is_not_forwarded_to_gpt5_mini(run, monkeypatch):
     monkeypatch.setattr(settings, "llm_provider", "openai")
     monkeypatch.setattr(settings, "openai_api_key", "openai-test-key")

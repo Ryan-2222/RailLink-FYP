@@ -18,6 +18,7 @@ from app.chat.provider import (
     LLMNotConfigured,
     OpenAIProvider,
     ProviderError,
+    _api_message,
     get_provider,
     schema_for_model,
 )
@@ -645,3 +646,48 @@ def test_chat_completion_tools_drop_keywords_hkbu_gemini_rejects(monkeypatch):
         else:
             assert seen[0]["json"]["temperature"] == 0
             assert seen[0]["json"]["model"] == "gemini-3.8-flash"
+
+
+def test_a_real_tool_call_keeps_the_thought_signature_the_model_returned(monkeypatch):
+    from app.chat.service import _assistant_message
+
+    signature = "sig-from-the-model"
+    extra = {"google": {"thought_signature": signature}}
+    _use(monkeypatch, "hkbu", key="hkbu-test-key", base_url="http://hkbu.test/api/v1", model="gemini-3.8-flash")
+    _stub(
+        monkeypatch,
+        {
+            "choices": [
+                {
+                    "message": {
+                        "role": "assistant",
+                        "content": None,
+                        "thought_signature": signature,
+                        "tool_calls": [
+                            {
+                                "id": "call_search",
+                                "type": "function",
+                                "function": {
+                                    "name": "search_trains",
+                                    "arguments": '{"origin":"Hong Kong West Kowloon Station","destination":"Futian","date":"2026-11-17"}',
+                                },
+                                "thought_signature": signature,
+                                "extra_content": extra,
+                            }
+                        ],
+                    }
+                }
+            ]
+        },
+    )
+    turn = get_provider().complete([{"role": "user", "content": "tomorrow to Futian"}], _TOOLS)
+    assert turn.extra["thought_signature"] == signature
+    assert turn.tool_calls[0].name == "search_trains"
+    assert turn.tool_calls[0].extra["thought_signature"] == signature
+    assert turn.tool_calls[0].extra["extra_content"] == extra
+    sent = _api_message(_assistant_message(turn))
+    assert sent["thought_signature"] == signature
+    assert sent["tool_calls"][0]["thought_signature"] == signature
+    assert sent["tool_calls"][0]["extra_content"] == extra
+    assert sent["tool_calls"][0]["function"]["name"] == "search_trains"
+    assert "hold_seats" not in json.dumps(sent)

@@ -29,17 +29,24 @@ class ProviderError(Exception):
     pass
 
 
+# Gemini requires these on a function call it produced, and rejects a later
+# turn that drops them. They are copied only when the model sent them.
+_SIGNATURE_KEYS = ("thought_signature", "thoughtSignature", "extra_content")
+
+
 @dataclass
 class ToolCall:
     id: str
     name: str
     arguments: dict
+    extra: dict = field(default_factory=dict)
 
 
 @dataclass
 class ModelTurn:
     content: str | None = None
     tool_calls: list[ToolCall] = field(default_factory=list)
+    extra: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -278,6 +285,8 @@ class FakeProvider:
         payloads = _tool_payloads(messages)
         user_text = _last_user_text(messages)
 
+        # Confirm no longer invents this call. A transcript that already has it
+        # can still move on to checkout.
         held = next(
             (payload for name, payload in reversed(payloads) if name == "hold_seats" and payload.get("status") == "held"),
             None,
@@ -422,6 +431,7 @@ class OpenAIProvider:
         return ModelTurn(
             content=content if isinstance(content, str) else None,
             tool_calls=_tool_calls(message),
+            extra=_signature_fields(message),
         )
 
     def _post(self, url: str, api_key: str, body: dict):
@@ -568,6 +578,12 @@ def _temperature_rejected(response) -> bool:
     return "temperature" in folded and "support" in folded
 
 
+def _signature_fields(raw: dict) -> dict:
+    if not isinstance(raw, dict):
+        return {}
+    return {key: raw[key] for key in _SIGNATURE_KEYS if raw.get(key) not in (None, "", {})}
+
+
 def _tool_calls(message: dict) -> list[ToolCall]:
     calls: list[ToolCall] = []
     for raw in message.get("tool_calls") or []:
@@ -577,6 +593,7 @@ def _tool_calls(message: dict) -> list[ToolCall]:
                 id=str(raw.get("id") or "call"),
                 name=str(function.get("name") or ""),
                 arguments=_arguments(function),
+                extra=_signature_fields(raw),
             )
         )
     return calls
@@ -605,6 +622,7 @@ def _api_message(message: dict) -> dict:
         cleaned["tool_calls"] = message["tool_calls"]
     if message.get("tool_call_id"):
         cleaned["tool_call_id"] = message["tool_call_id"]
+    cleaned.update(_signature_fields(message))
     return cleaned
 
 

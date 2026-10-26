@@ -8,7 +8,9 @@ instruction from booking on its own.
 
 A turn stops inside CHAT_TURN_BUDGET_SECONDS so it returns before the page
 and the nginx proxy give up. The reservation email is the same one POST
-/bookings sends, and only after the hold has committed.
+/bookings sends, and only after the hold has committed. Confirming that
+hold prepares checkout in this process. It does not send the model a
+function call the model did not produce.
 """
 
 import json
@@ -24,6 +26,7 @@ from app.chat.provider import (
     LLMNotConfigured,
     ModelTurn,
     ProviderError,
+    _pay_question,
     get_provider,
 )
 from app.chat.tools import TOOL_SPECS, CheckoutArgs, card_for, perform_checkout, perform_hold, prepare_checkout, run_tool
@@ -187,40 +190,19 @@ def model_timeout(remaining: float) -> float | None:
 
 def _assistant_message(turn: ModelTurn) -> dict:
     message: dict = {"role": "assistant", "content": turn.content}
+    if turn.extra:
+        message.update(turn.extra)
     if turn.tool_calls:
         message["tool_calls"] = [
             {
                 "id": call.id,
                 "type": "function",
                 "function": {"name": call.name, "arguments": json.dumps(call.arguments)},
+                **call.extra,
             }
             for call in turn.tool_calls
         ]
     return message
-
-
-def _held_messages(booking: dict) -> list[dict]:
-    payload = {
-        "status": "held",
-        "booking_ref": booking["booking_ref"],
-        "total_fare": str(booking["total_fare"]),
-        "passengers": [ticket["passenger_name"] for ticket in booking["tickets"]],
-        "seats": [ticket["seat_no"] for ticket in booking["tickets"]],
-    }
-    return [
-        {
-            "role": "assistant",
-            "content": None,
-            "tool_calls": [
-                {
-                    "id": "confirmed-hold",
-                    "type": "function",
-                    "function": {"name": "hold_seats", "arguments": "{}"},
-                }
-            ],
-        },
-        {"role": "tool", "tool_call_id": "confirmed-hold", "content": json.dumps(payload)},
-    ]
 
 
 def _hold_view(booking: dict, payload: dict) -> ChatHoldOut:
@@ -293,6 +275,27 @@ def _replay(user: User, action: PendingAction, locale: str) -> ChatOut:
         card=_open_card(user),
         booking_ref=booking.get("booking_ref"),
         hold=_hold_view(booking, action.payload) if booking.get("tickets") else None,
+    )
+
+
+def _offer_checkout(db: Session, user: User, held: dict, payload: dict, locale: str) -> ChatOut:
+    """The hold is already saved. Checkout is prepared here, not by an invented tool call.
+
+    Gemini rejects a function call this server made up, including hold_seats
+    with no thought signature. The passenger still gets the checkout card
+    when the model is not called.
+    """
+    ref = str(held.get("booking_ref") or "")
+    prepared = prepare_checkout(db, user, CheckoutArgs(booking_ref=ref), locale) if ref else {}
+    if prepared.get("status") == "awaiting_confirmation":
+        reply = _pay_question(locale == "zh", prepared)
+    else:
+        reply = _already_held(locale, ref) if ref else _fallback(locale)
+    return ChatOut(
+        reply=reply,
+        card=_open_card(user),
+        booking_ref=ref or None,
+        hold=_hold_view(held, payload) if held.get("tickets") and payload else None,
     )
 
 
@@ -399,13 +402,7 @@ def handle_chat(db: Session, user: User, messages: list[ChatMessageIn]) -> ChatO
             url = _finish_checkout(db, user, action)
             return _checkout_result(locale, action, url)
         held = _finish_hold(db, user, action)
-        transcript.extend(_held_messages(held))
-        try:
-            return complete_with_tools(db, user, transcript, locale, held, action.payload)
-        except ProviderError as error:
-            raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from error
-        except LLMNotConfigured as error:
-            raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
+        return _offer_checkout(db, user, held, action.payload, locale)
 
     try:
         return complete_with_tools(db, user, transcript, locale, None, None)
@@ -427,17 +424,7 @@ def handle_confirm(db: Session, user: User, action_id: str) -> ChatOut:
         url = _finish_checkout(db, user, action)
         return _checkout_result(action.locale, action, url)
     held = _finish_hold(db, user, action)
-    transcript = [
-        _system(action.locale),
-        {"role": "user", "content": "I confirmed the hold. Please prepare checkout and ask me before paying."},
-        *_held_messages(held),
-    ]
-    try:
-        return complete_with_tools(db, user, transcript, action.locale, held, action.payload)
-    except ProviderError as error:
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, str(error)) from error
-    except LLMNotConfigured as error:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
+    return _offer_checkout(db, user, held, action.payload, action.locale)
 
 
 def handle_decline(user: User, action_id: str) -> ChatOut:

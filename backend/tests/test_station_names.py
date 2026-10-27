@@ -15,6 +15,7 @@ HKW_ALIASES = (
     "xianggangxijiulong",
     "West Kowloon",
     "hong kong west kowloon",
+    "Hong Kong West Kowloon",
     "Hong Kong West Kowloon Station",
     "西九龍",
     "西九龙",
@@ -28,22 +29,31 @@ def test_the_chat_example_names_hong_kong_west_kowloon_and_still_reads_xijiulong
     from app.chat.provider import _parse_journey
 
     official = _parse_journey(
-        "book the first train from Hong Kong West Kowloon Station to Futian tomorrow "
+        "book the first train from Hong Kong West Kowloon to Futian tomorrow "
         "for my saved passenger"
     )
     assert official is not None
-    assert official.origin == "Hong Kong West Kowloon Station"
+    assert official.origin == "Hong Kong West Kowloon"
     assert official.destination == "Futian"
     assert official.on is not None
+    assert station_code_for(official.origin) == "HKW"
 
     old = _parse_journey("book the first train from XiJiuLong to Futian tomorrow")
     assert old is not None
     assert old.origin == "XiJiuLong"
     assert old.destination == "Futian"
 
+    previous = _parse_journey(
+        "book the first train from Hong Kong West Kowloon Station to Futian tomorrow"
+    )
+    assert previous is not None
+    assert previous.origin == "Hong Kong West Kowloon Station"
+    assert station_code_for(previous.origin) == "HKW"
+
 
 def test_hkw_aliases_select_hkw_and_other_codes_stay():
-    assert HKW_NAME == "Hong Kong West Kowloon Station"
+    assert HKW_NAME == "Hong Kong West Kowloon"
+    assert "Station" not in HKW_NAME
     for text in HKW_ALIASES:
         assert station_code_for(text) == "HKW", text
     assert station_code_for("  XiJiuLong  ") == "HKW"
@@ -107,6 +117,8 @@ def test_seed_stores_the_official_hkw_name_and_leaves_the_others():
 
     assert f"('HKW', '{HKW_NAME}')" in sql
     assert sql.count(f"SET name = '{HKW_NAME}' WHERE code = 'HKW'") == 2
+    assert "('HKW', 'Hong Kong West Kowloon Station')" not in sql
+    assert "SET name = 'Hong Kong West Kowloon Station'" not in sql
     assert "('HKW', 'XiJiuLong')" not in sql
     assert "SET name = 'XiJiuLong'" not in sql
     for name in ("Futian", "ShenZhenbei", "Humen", "GuangZhouNan"):
@@ -119,6 +131,9 @@ def test_seed_stores_the_official_hkw_name_and_leaves_the_others():
     assert f"const HKW_NAME = '{HKW_NAME}'" in screen
     assert "HKW: HKW_NAME" in screen
     assert "XiJiuLong: HKW_NAME" in screen
+    assert "'Hong Kong West Kowloon Station': HKW_NAME" in screen
+    assert "'Hong Kong West Kowloon': 'Hong Kong West Kowloon Station'" not in screen
+    assert "'Hong Kong West Kowloon Station'" in screen
     assert "FTN: 'Futian'" in screen
     assert "SZN: 'ShenZhenbei'" in screen
     assert "HMN: 'Humen'" in screen

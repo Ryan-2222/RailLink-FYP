@@ -8,7 +8,7 @@ from app.models import Schedule, ScheduleStop, Station, Train, User
 from app.security import hash_password
 
 STATIONS = [
-    ("HKW", "Hong Kong West Kowloon Station"),
+    ("HKW", "Hong Kong West Kowloon"),
     ("FTN", "Futian"),
     ("SZN", "ShenZhenbei"),
     ("HMN", "Humen"),

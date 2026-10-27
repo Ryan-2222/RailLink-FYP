@@ -6,7 +6,7 @@
 import { createServer } from 'node:http'
 
 const PORT = 8099
-const HKW_NAME = 'Hong Kong West Kowloon Station'
+const HKW_NAME = 'Hong Kong West Kowloon'
 const stations = [
   { id: 1, code: 'HKW', name: HKW_NAME },
   { id: 2, code: 'FTN', name: 'Futian' },

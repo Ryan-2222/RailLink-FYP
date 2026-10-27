@@ -35,7 +35,7 @@ test('a passenger types a booking and opens checkout for that hold', async ({ pa
   await page.getByRole('button', { name: 'Send' }).click()
 
   await expect(panel.getByText('Hold these seats?')).toBeVisible()
-  await expect(panel.getByRole('listitem').filter({ hasText: 'Hong Kong West Kowloon Station → Futian' })).toBeVisible()
+  await expect(panel.getByRole('listitem').filter({ hasText: 'Hong Kong West Kowloon → Futian' })).toBeVisible()
   await expect(panel.getByRole('listitem').filter({ hasText: 'Chat Passenger' })).toBeVisible()
   await expect(panel.getByRole('listitem').filter({ hasText: /not held yet/i })).toBeVisible()
   await expect(page.getByLabel(/card number/i)).toHaveCount(0)

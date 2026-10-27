@@ -9,7 +9,8 @@ import { useSession } from '@/lib/auth'
 import { useStations } from '@/lib/queries'
 import { colors, space } from '@/lib/theme'
 
-// Old labels still find HKW after the stored name becomes the official English one.
+// The stored name is Hong Kong West Kowloon. Older labels, including
+// Hong Kong West Kowloon Station, still find HKW.
 const HKW_SEARCH =
   'XiJiuLong xijiulong xianggangxijiulong West Kowloon Hong Kong West Kowloon Station 西九龍 西九龙 香港西九龍 香港西九龙 西九'
 

@@ -2,15 +2,16 @@
  * Passenger-facing station names.
  * Most stations stay compact pinyin. Hong Kong West Kowloon uses its
  * official English name, including when an older payload still says
- * XiJiuLong. The extra aliases below still select HKW in the picker.
+ * XiJiuLong or Hong Kong West Kowloon Station. The extra aliases below
+ * still select HKW in the picker. The official name is not rewritten
+ * back to the older "... Station" wording.
  */
-const HKW_NAME = 'Hong Kong West Kowloon Station'
+const HKW_NAME = 'Hong Kong West Kowloon'
 
 const DISPLAY: Record<string, string> = {
   HKW: HKW_NAME,
   XiJiuLong: HKW_NAME,
-  'Hong Kong West Kowloon': HKW_NAME,
-  [HKW_NAME]: HKW_NAME,
+  'Hong Kong West Kowloon Station': HKW_NAME,
   FTN: 'Futian',
   Futian: 'Futian',
   SZN: 'ShenZhenbei',
@@ -29,7 +30,7 @@ const ALIASES: Record<string, readonly string[]> = {
     'xianggangxijiulong',
     'West Kowloon',
     'Hong Kong West Kowloon',
-    HKW_NAME,
+    'Hong Kong West Kowloon Station',
     '西九龍',
     '西九龙',
     '香港西九龍',

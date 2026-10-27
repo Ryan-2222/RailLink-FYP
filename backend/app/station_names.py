@@ -1,9 +1,9 @@
 """Station names a passenger might type, mapped to the station code.
 
 The name stored on the station row is what the API returns. HKW's official
-English name is Hong Kong West Kowloon Station. Older labels, pinyin, and
-Chinese names still select that same code. Other stations keep their
-compact names.
+English name is Hong Kong West Kowloon. Older labels, including Hong Kong
+West Kowloon Station, plus pinyin and Chinese names, still select that same
+code. Other stations keep their compact names.
 """
 
 from sqlalchemy import or_
@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Station
 
-HKW_NAME = "Hong Kong West Kowloon Station"
+HKW_NAME = "Hong Kong West Kowloon"
 
 # casefold() does not change the Chinese keys. Look up both forms so a
 # key that is already folded and one that is not both resolve.

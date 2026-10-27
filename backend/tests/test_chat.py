@@ -360,6 +360,7 @@ def test_openai_provider_is_called_with_the_tools(run, monkeypatch):
     assert seen["json"]["stream"] is False
     assert seen["json"]["temperature"] == 0
     system = seen["json"]["messages"][0]["content"]
+    assert "Hong Kong West Kowloon," in system
     assert "Hong Kong West Kowloon Station" in system
     assert "XiJiuLong" in system
     assert "confirm" in system.lower()

@@ -194,7 +194,7 @@ def _help(chinese: bool) -> str:
         return "你可以說「明天從香港西九龍到福田，用已儲存的乘客訂第一班車」。鎖定座位和付款之前，我都會先問你一聲。"
     return (
         "Tell me the stations, the date, and who is travelling. For example: "
-        "book the first train from Hong Kong West Kowloon Station to Futian tomorrow "
+        "book the first train from Hong Kong West Kowloon to Futian tomorrow "
         "for my saved passenger. I will ask before holding seats or opening payment."
     )
 

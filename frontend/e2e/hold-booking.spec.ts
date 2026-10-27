@@ -69,7 +69,7 @@ async function signIn(page: Page) {
 
 async function searchTomorrow(page: Page) {
   await page.goto('/')
-  await chooseStation(page, 'From', 'XiJiu', /Hong Kong West Kowloon Station/)
+  await chooseStation(page, 'From', 'XiJiu', /Hong Kong West Kowloon(?! Station)/)
   await chooseStation(page, 'To', 'GuangZhou', /GuangZhouNan/)
   await page.getByText('Tomorrow', { exact: true }).click()
   await page.getByRole('button', { name: 'Search trains' }).click()

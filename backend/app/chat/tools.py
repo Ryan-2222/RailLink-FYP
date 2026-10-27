@@ -26,8 +26,9 @@ from app.schemas import BookingIn, ChatCardOut
 from app.station_names import station_code_for
 
 # The name we show is the one stored on the station row
-# (Hong Kong West Kowloon Station, Futian, …). Aliases such as XiJiuLong
-# and 西九龍 select the code; they are not a second display name.
+# (Hong Kong West Kowloon, Futian, …). Aliases such as XiJiuLong,
+# 西九龍, and Hong Kong West Kowloon Station select the code; they are
+# not a second display name.
 
 
 class SearchArgs(BaseModel):
@@ -345,7 +346,7 @@ TOOL_SPECS = [
         "type": "function",
         "function": {
             "name": "search_trains",
-            "description": "Find trains between two stations on a date. Pass the passenger's wording through. XiJiuLong and 西九龍 select Hong Kong West Kowloon Station. The result uses the stored display names. Do not invent a train or a fare.",
+            "description": "Find trains between two stations on a date. Pass the passenger's wording through. XiJiuLong, 西九龍, and Hong Kong West Kowloon Station select Hong Kong West Kowloon. The result uses the stored display names. Do not invent a train or a fare.",
             "parameters": SearchArgs.model_json_schema(),
         },
     },

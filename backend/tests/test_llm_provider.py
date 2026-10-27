@@ -497,6 +497,7 @@ def test_the_prompt_tools_and_page_limit_match_the_design():
     from app.chat.tools import TOOL_SPECS, run_tool
 
     prompt = SYSTEM.lower()
+    assert "hong kong west kowloon," in prompt
     assert "hong kong west kowloon station" in prompt
     assert "xijiulong" in prompt
     assert "西九龍" in SYSTEM
@@ -669,7 +670,7 @@ def test_a_real_tool_call_keeps_the_thought_signature_the_model_returned(monkeyp
                                 "type": "function",
                                 "function": {
                                     "name": "search_trains",
-                                    "arguments": '{"origin":"Hong Kong West Kowloon Station","destination":"Futian","date":"2026-11-17"}',
+                                    "arguments": '{"origin":"Hong Kong West Kowloon","destination":"Futian","date":"2026-11-17"}',
                                 },
                                 "thought_signature": signature,
                                 "extra_content": extra,

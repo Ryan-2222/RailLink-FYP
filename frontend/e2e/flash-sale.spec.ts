@@ -20,7 +20,7 @@ test('a passenger joins the queue, is admitted, and sees the held ticket', async
   await page.getByRole('button', { name: 'Sign in' }).click()
 
   await expect(page.getByRole('form', { name: 'Search trains' })).toBeVisible()
-  await chooseStation(page, 'From', 'XiJiu', /Hong Kong West Kowloon Station/)
+  await chooseStation(page, 'From', 'XiJiu', /Hong Kong West Kowloon(?! Station)/)
   await chooseStation(page, 'To', 'Futian', /Futian/)
   // The date control is a radio clipped off screen. A person taps the word Tomorrow.
   await page.getByText('Tomorrow', { exact: true }).click()

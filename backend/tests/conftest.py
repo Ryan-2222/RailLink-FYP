@@ -170,13 +170,29 @@ class Mailbox:
     """Stands in for SMTP. Tests read `messages` and can set `fail`."""
 
     def __init__(self) -> None:
-        self.messages: list[dict[str, str]] = []
+        self.messages: list[dict] = []
         self.fail = False
 
-    def send(self, to: str, subject: str, body: str) -> None:
+    def send(
+        self,
+        to: str,
+        subject: str,
+        body: str,
+        *,
+        html: str | None = None,
+        inline_images=None,
+    ) -> None:
         if self.fail:
             raise OSError("mailbox is down")
-        self.messages.append({"to": to, "subject": subject, "body": body})
+        self.messages.append(
+            {
+                "to": to,
+                "subject": subject,
+                "body": body,
+                "html": html,
+                "inline_images": tuple(inline_images or ()),
+            }
+        )
 
 
 @pytest.fixture(autouse=True)

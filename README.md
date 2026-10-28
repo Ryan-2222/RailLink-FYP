@@ -250,7 +250,7 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 | `backend/app/inventory.py` | Which seats are free on a segment, and hold expiry |
 | `backend/app/routers/bookings.py` | Lock the schedule row, recheck the overlap, insert in one transaction. Checkout calls Stripe. Cancel refunds a paid unused booking |
 | `backend/app/payments.py` | Stripe Checkout in test mode, refund if the hold has already lapsed |
-| `backend/app/mailer.py` | Hold and paid emails through SMTP (Mailpit in development) |
+| `backend/app/mailer.py` | Hold and paid emails through SMTP (Mailpit in development). The paid email embeds each ticket's gate QR |
 | `backend/app/refunds.py` | Refund percent from `REFUND_TIERS` |
 | `backend/app/routers/admin.py` | Stations, trains, schedules, ticket list, and check-in |
 | `frontend/` | React client. Production image proxies `/api` to the API |

@@ -1,8 +1,10 @@
 """One reservation email and one paid email per booking.
 
 The paid message is sent only after Stripe has confirmed the payment, from
-`fulfill_checkout` (the browser return and the webhook). The seat hold length
-comes from HOLD_MINUTES.
+`fulfill_checkout` (the browser return and the webhook). It is HTML, with a
+plain-text copy, and each seat's gate QR is that ticket's signed boarding
+code. The hold message lists the same ticket fields and does not include a
+boarding code. The seat hold length comes from HOLD_MINUTES.
 
 Sending happens after the booking transaction has committed. If the mail
 server fails, the claim is cleared so a later retry can try again, and the
@@ -21,6 +23,8 @@ from app.db import SessionLocal
 from app.mailer import MailNotConfigured, send_email
 from app.models import Booking, Schedule, ScheduleStop, Ticket, User
 from app.serializers import hold_expires_at
+from app.ticketmail import EmailContent, TicketCopy, render_email
+from app.ticketsign import ticket_code
 
 log = logging.getLogger(__name__)
 
@@ -36,11 +40,17 @@ def _deliver(booking_ref: str, kind: str) -> None:
     message = _compose(booking_ref, kind)
     if message is None:
         return
-    to, subject, body = message
+    to, content = message
     if not _claim(booking_ref, kind):
         return
     try:
-        send_email(to, subject, body)
+        send_email(
+            to,
+            content.subject,
+            content.plain,
+            html=content.html,
+            inline_images=content.inline_images,
+        )
     except MailNotConfigured:
         _release(booking_ref, kind)
         log.info("SMTP is not configured; skipped the %s email for %s", kind, booking_ref)
@@ -49,7 +59,7 @@ def _deliver(booking_ref: str, kind: str) -> None:
         raise
 
 
-def _compose(booking_ref: str, kind: str) -> tuple[str, str, str] | None:
+def _compose(booking_ref: str, kind: str) -> tuple[str, EmailContent] | None:
     db = SessionLocal()
     try:
         booking = db.query(Booking).filter(Booking.booking_ref == booking_ref).one_or_none()
@@ -77,45 +87,46 @@ def _compose(booking_ref: str, kind: str) -> tuple[str, str, str] | None:
         to = (booking.contact_email or user.email).strip()
         if not to:
             return None
-        return to, *_body(booking, tickets, kind)
+        return to, _content(booking, tickets, kind)
     finally:
         db.close()
 
 
-def _body(booking: Booking, tickets: list[Ticket], kind: str) -> tuple[str, str]:
-    first = tickets[0]
-    origin = first.board_stop.station.name
-    destination = first.alight_stop.station.name
-    depart = first.board_stop.depart_at
-    depart_text = depart.strftime("%H:%M") if depart else "unknown"
-    seats = "\n".join(f"- {ticket.seat_no} {ticket.passenger_name}" for ticket in tickets)
-    total = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
-    ref = booking.booking_ref
-    shared = (
-        f"Booking reference: {ref}\n\n"
-        f"Journey: {origin} to {destination}\n"
-        f"Train: {first.schedule.train.code}\n"
-        f"Date: {first.schedule.service_date.isoformat()}\n"
-        f"Departs: {depart_text}\n\n"
-        f"Seats:\n{seats}\n\n"
-    )
+def _content(booking: Booking, tickets: list[Ticket], kind: str) -> EmailContent:
     if kind == "reserved":
-        subject = f"RailLink {ref}: seats held"
-        until = _format_utc(hold_expires_at(tickets))
-        body = (
-            shared
-            + f"Total: HK${total:.2f}\n\n"
-            + f"Your seats are held for {settings.hold_minutes} minutes, until {until}.\n"
-            + "Pay before then, or the seats will be released and you will not be charged.\n"
+        copies = [_ticket_copy(ticket, boarding_code=None) for ticket in tickets]
+        return render_email(
+            booking.booking_ref,
+            copies,
+            "reserved",
+            hold_minutes=settings.hold_minutes,
+            hold_until=_format_utc(hold_expires_at(tickets)),
         )
-        return subject, body
-    subject = f"RailLink {ref}: payment received"
-    body = (
-        shared
-        + f"Total paid: HK${total:.2f}\n\n"
-        + "Your payment was received. Show the ticket from My orders when you travel.\n"
+    copies = []
+    for ticket in tickets:
+        # Paid and used tickets are the only ones with a code. This email is
+        # sent for a booking whose tickets are all paid.
+        code = ticket_code(ticket)
+        if not code:
+            raise RuntimeError(f"paid ticket {ticket.id} has no boarding code")
+        copies.append(_ticket_copy(ticket, boarding_code=code))
+    return render_email(booking.booking_ref, copies, "paid")
+
+
+def _ticket_copy(ticket: Ticket, *, boarding_code: str | None) -> TicketCopy:
+    depart = ticket.board_stop.depart_at
+    return TicketCopy(
+        ticket_id=ticket.id,
+        passenger_name=ticket.passenger_name,
+        seat_no=ticket.seat_no,
+        train_code=ticket.schedule.train.code,
+        service_date=ticket.schedule.service_date.isoformat(),
+        origin=ticket.board_stop.station.name,
+        destination=ticket.alight_stop.station.name,
+        departs=depart.strftime("%H:%M") if depart else "unknown",
+        fare=Decimal(ticket.fare),
+        boarding_code=boarding_code,
     )
-    return subject, body
 
 
 def _format_utc(moment: datetime | None) -> str:

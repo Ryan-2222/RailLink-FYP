@@ -136,7 +136,10 @@ class Booking(Base):
     """One checkout, shared by every ticket with the same booking_ref.
 
     Contact details, the Stripe payment, and the refund live here rather than
-    copied onto each seat. The email timestamps are the once-only claims.
+    copied onto each seat. checkout_session_ids lists every Checkout Session
+    started for this booking, so a succeeded charge can be fulfilled or refunded
+    when the browser never returned and the webhook secret is unset. The email
+    timestamps are the once-only claims.
     """
 
     __tablename__ = "bookings"
@@ -147,6 +150,7 @@ class Booking(Base):
     contact_email: Mapped[str | None] = mapped_column(String(255), nullable=True)
     contact_phone: Mapped[str | None] = mapped_column(String(32), nullable=True)
     payment_intent_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    checkout_session_ids: Mapped[str | None] = mapped_column(Text, nullable=True)
     refund_id: Mapped[str | None] = mapped_column(String(255), nullable=True)
     refund_amount: Mapped[Decimal | None] = mapped_column(Numeric(10, 2), nullable=True)
     reserved_email_sent_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)

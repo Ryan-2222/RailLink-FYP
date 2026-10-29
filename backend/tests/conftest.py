@@ -10,7 +10,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
 from app.config import settings
-from app.db import Base, SessionLocal, engine
+from app.db import SessionLocal, engine, ensure_runtime_schema
 from app.main import app
 from app.models import Booking, BookingEvent, Schedule, ScheduleStop, Station, Ticket, Train, User
 from app.security import hash_password
@@ -92,7 +92,7 @@ def _delete_booking_events(db, schedule_ids: list[int], user_ids: list[int]) -> 
 def run():
     # GitHub Actions starts an empty MySQL. The API creates tables when it
     # boots, which is later than this fixture's inserts, so do it here too.
-    Base.metadata.create_all(bind=engine)
+    ensure_runtime_schema()
     suffix = secrets.token_hex(3).upper()
     service_date = date.today() + timedelta(days=60)
     db = SessionLocal()

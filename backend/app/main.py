@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import OperationalError
 
 from app.config import settings
-from app.db import Base, engine
+from app.db import engine, ensure_runtime_schema
 from app import models  # noqa: F401  — register tables with Base.metadata
 from app.clock import router as clock_router
 from app.health import readiness
@@ -30,7 +30,7 @@ def _wait_for_db() -> None:
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     _wait_for_db()
-    Base.metadata.create_all(bind=engine)
+    ensure_runtime_schema()
     expiry_task = asyncio.create_task(hold_expiry_loop())
     try:
         yield

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response, status
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, joinedload
 
@@ -29,7 +29,22 @@ from app.models import (
     segment_fare,
 )
 from app.notify import deliver_booking_email
-from app.payments import CheckoutPayment, amount_cents, create_checkout, refund_payment, retrieve_payment
+from app.paid_hold import (
+    StripeUnreadable,
+    lookup_checkout,
+    remember_session,
+    search_sessions,
+    session_ids_of,
+    settle_paid_checkout,
+)
+from app.payments import (
+    CheckoutPayment,
+    StripeSearchFailed,
+    amount_cents,
+    create_checkout,
+    refund_payment,
+    retrieve_payment,
+)
 from app.redis_client import RedisDown
 from app.refunds import hours_until, money_percent, parse_refund_tiers, select_percent, to_cents
 from app.schemas import BookingIn, BookingJobOut, BookingOut, CheckoutOut, ConfirmIn, QueueBookingOut
@@ -557,38 +572,141 @@ def pay_mock(
 
 
 def fulfill_checkout(db: Session, payment: CheckoutPayment) -> BookingOut:
-    """Mark the booking paid from a Stripe session, or refund if the hold is gone.
+    """Mark the booking paid from a Stripe session, or refund if the seats are gone.
 
-    The browser return and the webhook both come through here. The paid email
-    is sent after the commit, and only once.
+    The browser return, reconcile, and the webhook all come through here. Hold
+    expiry does too, when it finds a charge the client never confirmed. Seats
+    that are still reserved are paid even if the hold clock has passed: they
+    were not given to anyone else. The paid email is sent after the commit,
+    and only once.
     """
     if payment.payment_status != "paid":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Payment is not complete")
-    if payment.currency != "hkd":
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is not in HKD")
     user = db.get(User, payment.user_id)
     if user is None or not payment.booking_ref:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is not for a known booking")
-    expire_reserved(db)
+    # Do not let the unpaid-hold sweep cancel the booking this charge belongs to.
+    expire_reserved(db, keep_refs=frozenset({payment.booking_ref}))
     tickets = _owned_group(db, payment.booking_ref, user)
     # Tickets first, then the booking row. Cancel locks in the same order.
     booking = _load_booking(db, payment.booking_ref, user, lock=True)
-    if amount_cents(tickets) != payment.amount_total:
-        raise HTTPException(status.HTTP_400_BAD_REQUEST, "The amount paid does not match this booking")
+    if payment.currency != "hkd" or amount_cents(tickets) != payment.amount_total:
+        _release_unusable_charge(
+            db,
+            tickets,
+            booking,
+            payment,
+            "The payment does not match this booking, so the test charge was refunded.",
+        )
     if any(ticket.status == "cancelled" for ticket in tickets):
-        if payment.payment_intent:
-            refund_payment(payment.payment_intent)
-        raise HTTPException(
-            status.HTTP_409_CONFLICT,
+        _release_unusable_charge(
+            db,
+            tickets,
+            booking,
+            payment,
             "The hold ended before payment finished, so the test charge was refunded.",
         )
     if booking is not None and payment.payment_intent and not booking.payment_intent_id:
         booking.payment_intent_id = payment.payment_intent
+    if booking is not None and payment.session_id:
+        remember_session(booking, payment.session_id)
     result = _pay(payment.booking_ref, db, user)
     db.commit()
     if result.status == "paid":
         deliver_booking_email(payment.booking_ref, "paid")
     return result
+
+
+def _release_unusable_charge(
+    db: Session,
+    tickets: list[Ticket],
+    booking: Booking | None,
+    payment: CheckoutPayment,
+    message: str,
+) -> None:
+    """Refund a charge that will not become a ticket. Always raises.
+
+    Seats still reserved are released in the same transaction, so a later sweep
+    does not see the Checkout Session as unpaid and drop them. A retry uses the
+    same Stripe idempotency key and does not write a second audit row.
+    """
+    if not payment.payment_intent:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "The charge could not be refunded, so the booking was left unchanged.",
+        )
+    try:
+        refund_id = refund_payment(
+            payment.payment_intent,
+            idempotency_key=f"refund-hold-{payment.booking_ref}",
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        log.exception("Refund failed for %s", payment.booking_ref)
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "The refund could not be issued. The booking was left unchanged.",
+        ) from None
+    if not refund_id:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "The refund could not be issued. The booking was left unchanged.",
+        )
+    recorded = False
+    if booking is not None and payment.payment_intent and not booking.payment_intent_id:
+        booking.payment_intent_id = payment.payment_intent
+    if booking is not None and not booking.refund_id:
+        booking.refund_id = refund_id
+        booking.refund_amount = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
+        recorded = True
+    released = [ticket.seat_no for ticket in tickets if ticket.status == "reserved"]
+    for ticket in tickets:
+        if ticket.status == "reserved":
+            ticket.status = "cancelled"
+    if released:
+        recorded = True
+    if recorded:
+        if released:
+            detail = f"Refunded {seats_phrase(released)}"
+        else:
+            detail = "Refunded the Stripe charge after the hold was released"
+        record_booking_event(
+            db,
+            booking_ref=payment.booking_ref,
+            event=CANCELLED,
+            detail=detail,
+            actor_user_id=None if booking is None else booking.user_id,
+        )
+    schedule_ids = [ticket.schedule_id for ticket in tickets]
+    db.commit()
+    if released:
+        invalidate_schedules(schedule_ids)
+    raise HTTPException(status.HTTP_409_CONFLICT, message)
+
+
+def _reload_owned(db: Session, booking_ref: str, user_id: int) -> list[Ticket]:
+    tickets = (
+        db.query(Ticket)
+        .options(*_ticket_options())
+        .filter(Ticket.booking_ref == booking_ref, Ticket.user_id == user_id)
+        .order_by(Ticket.id)
+        .all()
+    )
+    if not tickets:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Booking not found")
+    return tickets
+
+
+def _stripe_unavailable() -> HTTPException:
+    return HTTPException(
+        status.HTTP_503_SERVICE_UNAVAILABLE,
+        "Stripe could not be checked, so the booking was left unchanged.",
+    )
 
 
 @router.post("/{booking_ref}/checkout", response_model=CheckoutOut)
@@ -607,21 +725,143 @@ def checkout(
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This booking is already paid")
     if any(ticket.status != "reserved" for ticket in tickets):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This booking cannot be paid")
-    url = create_checkout(tickets, user, idempotency_key, return_base)
+    user_id = user.id
+    booking = _load_booking(db, booking_ref, user, lock=True)
+    existing_ids = session_ids_of(booking)
+    # Stripe is slow. Do not hold the seat locks while it runs.
     db.rollback()
-    return CheckoutOut(url=url)
+
+    if existing_ids:
+        try:
+            found = lookup_checkout(booking_ref, existing_ids)
+        except StripeUnreadable:
+            raise HTTPException(
+                status.HTTP_503_SERVICE_UNAVAILABLE,
+                "Stripe could not be checked, so a new checkout was not started.",
+            ) from None
+        if found.paid is not None:
+            outcome = settle_paid_checkout(found.paid)
+            if outcome == "paid":
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "This booking is already paid")
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                "The hold ended before payment finished, so the test charge was refunded.",
+            )
+
+    tickets = _reload_owned(db, booking_ref, user_id)
+    if any(ticket.status == "cancelled" for ticket in tickets):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot pay a cancelled booking")
+    if all(ticket.status == "paid" for ticket in tickets):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This booking is already paid")
+    if any(ticket.status != "reserved" for ticket in tickets):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This booking cannot be paid")
+    user = db.get(User, user_id)
+    if user is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+    started = create_checkout(tickets, user, idempotency_key, return_base)
+    booking = _load_booking(db, booking_ref, user, lock=True)
+    if booking is None:
+        db.rollback()
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Booking not found")
+    remember_session(booking, started.session_id)
+    db.commit()
+    return CheckoutOut(url=started.url, session_id=started.session_id)
 
 
 @router.post("/{booking_ref}/confirm", response_model=BookingOut)
 def confirm(
     booking_ref: str,
-    body: ConfirmIn,
+    body: ConfirmIn | None = Body(default=None),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> BookingOut:
-    payment = retrieve_payment(body.session_id)
+    """Attach a paid Checkout Session to this booking.
+
+    Send session_id from the checkout response or the success URL. Omit it,
+    or POST /bookings/{ref}/reconcile, when that URL was lost. Neither path
+    reads STRIPE_WEBHOOK_SECRET.
+    """
+    session_id = None if body is None else body.session_id
+    if session_id:
+        return _confirm_known_session(db, user, booking_ref, session_id)
+    return _reconcile_booking(db, user, booking_ref)
+
+
+@router.post("/{booking_ref}/reconcile", response_model=BookingOut)
+def reconcile(
+    booking_ref: str,
+    body: ConfirmIn | None = Body(default=None),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+) -> BookingOut:
+    """Attach the paid Checkout Session for this booking without a webhook.
+
+    The body may be empty. session_id is optional and is the id returned by
+    checkout when the client saved it but never loaded the success URL.
+    """
+    session_id = None if body is None else body.session_id
+    if session_id:
+        return _confirm_known_session(db, user, booking_ref, session_id)
+    return _reconcile_booking(db, user, booking_ref)
+
+
+def _confirm_known_session(db: Session, user: User, booking_ref: str, session_id: str) -> BookingOut:
+    try:
+        payment = retrieve_payment(session_id)
+    except HTTPException:
+        raise
+    except Exception:
+        raise _stripe_unavailable() from None
     if payment.booking_ref != booking_ref or payment.user_id != user.id:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is for a different booking")
+    booking = _load_booking(db, booking_ref, user, lock=True)
+    if booking is None:
+        db.rollback()
+    else:
+        remember_session(booking, session_id)
+        db.commit()
+    return fulfill_checkout(db, payment)
+
+
+def _reconcile_booking(db: Session, user: User, booking_ref: str) -> BookingOut:
+    tickets = _reload_owned(db, booking_ref, user.id)
+    booking = _load_booking(db, booking_ref, user, lock=False)
+    if all(ticket.status == "paid" for ticket in tickets):
+        return _with_preview(db, tickets, booking)
+    ids = session_ids_of(booking)
+    db.rollback()
+
+    payment: CheckoutPayment | None = None
+    if ids:
+        try:
+            payment = lookup_checkout(booking_ref, ids).paid
+        except StripeUnreadable:
+            raise _stripe_unavailable() from None
+    if payment is None:
+        try:
+            extra = [session_id for session_id in search_sessions(booking_ref) if session_id not in ids]
+        except StripeSearchFailed:
+            raise _stripe_unavailable() from None
+        if extra:
+            try:
+                payment = lookup_checkout(booking_ref, extra).paid
+            except StripeUnreadable:
+                raise _stripe_unavailable() from None
+            ids = [*ids, *extra]
+    if payment is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            "Stripe has no succeeded payment for this booking yet",
+        )
+    if payment.user_id != user.id:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is for a different booking")
+    booking = _load_booking(db, booking_ref, user, lock=True)
+    if booking is not None:
+        for session_id in ids:
+            remember_session(booking, session_id)
+        if payment.session_id:
+            remember_session(booking, payment.session_id)
+        db.commit()
     return fulfill_checkout(db, payment)
 
 
@@ -667,7 +907,8 @@ def cancel(
     """Release the signed-in passenger's unpaid hold.
 
     A second call, or a call after the hold has already expired, is a success:
-    the seats are already free, so nothing else has to change.
+    the seats are already free, so nothing else has to change. A hold Stripe
+    has already captured is refunded instead of being dropped.
     """
     # Same first step as booking and payment, so an expired hold is cancelled
     # before we decide there is nothing left to release.
@@ -676,6 +917,42 @@ def cancel(
 
 
 def _cancel_unpaid(booking_ref: str, db: Session, user: User) -> BookingOut:
+    statuses = [
+        row[0]
+        for row in db.query(Ticket.status)
+        .filter(Ticket.booking_ref == booking_ref, Ticket.user_id == user.id)
+        .all()
+    ]
+    if not statuses:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Booking not found")
+    booking = _load_booking(db, booking_ref, user, lock=False)
+    session_ids = session_ids_of(booking)
+    reserved_hold = "reserved" in statuses and not any(item in ("paid", "used") for item in statuses)
+    dropped_unrefunded = (
+        booking is not None
+        and not booking.refund_id
+        and bool(session_ids)
+        and all(item == "cancelled" for item in statuses)
+    )
+    # Ask Stripe before releasing a hold that already started checkout. A
+    # succeeded charge is refunded. If Stripe cannot be read, the seats stay.
+    if session_ids and (reserved_hold or dropped_unrefunded):
+        db.rollback()
+        try:
+            found = lookup_checkout(booking_ref, session_ids)
+        except StripeUnreadable:
+            if not reserved_hold:
+                found = None
+            else:
+                raise HTTPException(
+                    status.HTTP_503_SERVICE_UNAVAILABLE,
+                    "Stripe could not be checked, so this hold was left in place.",
+                ) from None
+        if found is not None and found.paid is not None:
+            if found.paid.user_id != user.id:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is for a different booking")
+            return _refund_captured(db, booking_ref, user, found.paid)
+
     schedule_ids = sorted(
         {
             row[0]
@@ -728,6 +1005,107 @@ def _cancel_unpaid(booking_ref: str, db: Session, user: User) -> BookingOut:
         invalidate_schedules(schedule_ids)
     for ticket in tickets:
         db.refresh(ticket)
+    return _with_preview(db, tickets, booking)
+
+
+def _refund_captured(db: Session, booking_ref: str, user: User, payment: CheckoutPayment) -> BookingOut:
+    """Return a charge captured while these tickets were still only reserved."""
+    schedule_ids = sorted(
+        {
+            row[0]
+            for row in db.query(Ticket.schedule_id)
+            .filter(Ticket.booking_ref == booking_ref, Ticket.user_id == user.id)
+            .all()
+        }
+    )
+    if not schedule_ids:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Booking not found")
+    (
+        db.query(Schedule.id)
+        .filter(Schedule.id.in_(schedule_ids))
+        .order_by(Schedule.id)
+        .with_for_update()
+        .all()
+    )
+    tickets = _owned_group(db, booking_ref, user)
+    booking = _load_booking(db, booking_ref, user, lock=True)
+    if any(ticket.status == "used" for ticket in tickets):
+        db.rollback()
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Used tickets cannot be refunded")
+    if any(ticket.status == "paid" for ticket in tickets):
+        result = _refund_paid(db, tickets, booking)
+        invalidate_schedules([ticket.schedule_id for ticket in tickets])
+        return result
+    if booking is None or not payment.payment_intent:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "The charge could not be refunded, so the booking was left unchanged.",
+        )
+    released: list[str] = []
+    if not booking.refund_id:
+        try:
+            refund_id = refund_payment(
+                payment.payment_intent,
+                idempotency_key=f"refund-hold-{booking.booking_ref}",
+            )
+        except HTTPException:
+            db.rollback()
+            raise
+        except Exception:
+            db.rollback()
+            log.exception("Refund failed for %s", booking.booking_ref)
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                "The refund could not be issued. The booking was left unchanged.",
+            ) from None
+        if not refund_id:
+            db.rollback()
+            raise HTTPException(
+                status.HTTP_502_BAD_GATEWAY,
+                "The refund could not be issued. The booking was left unchanged.",
+            )
+        if not booking.payment_intent_id:
+            booking.payment_intent_id = payment.payment_intent
+        booking.refund_id = refund_id
+        booking.refund_amount = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
+        released = [ticket.seat_no for ticket in tickets if ticket.status == "reserved"]
+        for ticket in tickets:
+            if ticket.status == "reserved":
+                ticket.status = "cancelled"
+        record_booking_event(
+            db,
+            booking_ref=booking_ref,
+            event=CANCELLED,
+            detail=(
+                f"Refunded {seats_phrase(released)}"
+                if released
+                else "Refunded the Stripe charge after the hold was released"
+            ),
+            actor_user_id=user.id,
+        )
+        db.commit()
+        if released:
+            invalidate_schedules([ticket.schedule_id for ticket in tickets])
+    else:
+        pending = [ticket for ticket in tickets if ticket.status == "reserved"]
+        for ticket in pending:
+            ticket.status = "cancelled"
+        if pending:
+            record_booking_event(
+                db,
+                booking_ref=booking_ref,
+                event=CANCELLED,
+                detail=f"Passenger cancelled {seats_phrase([ticket.seat_no for ticket in pending])}",
+                actor_user_id=user.id,
+            )
+            db.commit()
+            invalidate_schedules([ticket.schedule_id for ticket in tickets])
+        else:
+            db.rollback()
+    for ticket in tickets:
+        db.refresh(ticket)
+    db.refresh(booking)
     return _with_preview(db, tickets, booking)
 
 

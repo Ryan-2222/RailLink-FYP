@@ -97,11 +97,17 @@ when the connection is still on REPEATABLE READ. The pool uses READ COMMITTED
 so the other statements in that transaction also see committed rows.
 
 A `reserved` ticket older than `HOLD_MINUTES` (10 by default), measured with
-MySQL's own clock, is set to `cancelled`, which frees only its segment. The API
-runs this pass every 30 seconds and before inventory-related requests. Paid and
-used tickets are not touched. The same pass inserts one `hold_expired` row per
-booking into `booking_events`. That table is append-only: held, paid,
-cancelled, hold_expired, and checked_in. `actor_user_id` is empty when the
-sweeper did it. Apply `database/03_user_data.sql` to an existing database to
-add the per-user tables and `business_rows` column, and
-`database/04_booking_events.sql` to add the audit log.
+MySQL's own clock, is set to `cancelled`, which frees only its segment, unless
+Stripe already has a succeeded Checkout Session for that booking. That charge
+is marked paid while the seats are still reserved, or refunded if they were
+already released. The API runs this pass every 30 seconds and before
+inventory-related requests. Paid and used tickets are not touched. The same
+pass inserts one `hold_expired` row per booking into `booking_events` when it
+actually releases a hold. That table is append-only: held, paid, cancelled,
+hold_expired, and checked_in. `actor_user_id` is empty when the sweeper did it.
+`bookings.checkout_session_ids` lists the Checkout Sessions started for the
+booking. Apply `database/03_user_data.sql` to an existing database to add the
+per-user tables and `business_rows` column, `database/04_booking_events.sql`
+to add the audit log, and `database/05_checkout_sessions.sql` to add
+`checkout_session_ids` on a database created before that column. The API also
+adds the column on startup.

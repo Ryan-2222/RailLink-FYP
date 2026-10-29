@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS bookings (
     contact_email VARCHAR(255) NULL,
     contact_phone VARCHAR(32) NULL,
     payment_intent_id VARCHAR(255) NULL,
+    checkout_session_ids TEXT NULL,
     refund_id VARCHAR(255) NULL,
     refund_amount DECIMAL(10, 2) NULL,
     reserved_email_sent_at DATETIME NULL,

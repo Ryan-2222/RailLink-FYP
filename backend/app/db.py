@@ -32,6 +32,32 @@ class Base(DeclarativeBase):
     pass
 
 
+def ensure_runtime_schema() -> None:
+    """Create missing tables, then add columns create_all will not add later.
+
+    Checkout sessions are stored on bookings. An existing database already has
+    that table, and create_all does not ALTER it.
+    """
+    from sqlalchemy import inspect, text
+    from sqlalchemy.exc import OperationalError
+
+    Base.metadata.create_all(bind=engine)
+    try:
+        columns = {column["name"] for column in inspect(engine).get_columns("bookings")}
+    except Exception:
+        return
+    if "checkout_session_ids" in columns:
+        return
+    try:
+        with engine.begin() as conn:
+            conn.execute(text("ALTER TABLE bookings ADD COLUMN checkout_session_ids TEXT NULL"))
+    except OperationalError as error:
+        message = str(getattr(error, "orig", error)).lower()
+        if "duplicate" in message or "exists" in message:
+            return
+        raise
+
+
 def get_db() -> Generator[Session, None, None]:
     db = SessionLocal()
     try:

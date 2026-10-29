@@ -3,7 +3,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _PHONE = re.compile(r"^[0-9+().\-\s]+$")
@@ -240,11 +240,34 @@ class TicketOut(BaseModel):
 
 
 class CheckoutOut(BaseModel):
+    """Hosted Checkout page.
+
+    `url` is what existing clients open. `session_id` is how a client confirms
+    later when it never loads the success URL. Both are always present.
+    """
+
     url: str
+    session_id: str = Field(min_length=1, max_length=255)
 
 
 class ConfirmIn(BaseModel):
-    session_id: str = Field(min_length=1, max_length=255)
+    """Identifies the Checkout Session to attach.
+
+    `session_id` is the id from the checkout response or the success URL.
+    Omit it to reconcile by booking reference. A webhook secret is not required.
+    """
+
+    session_id: str | None = Field(default=None, max_length=255)
+
+    @field_validator("session_id")
+    @classmethod
+    def session_id_is_present(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        text = value.strip()
+        if not text:
+            raise ValueError("session_id is empty")
+        return text
 
 
 class BookingOut(BaseModel):

@@ -91,7 +91,11 @@ def test_a_lapsed_hold_refunds_instead_of_paying(run, monkeypatch):
     assert cancelled.status_code == 200, cancelled.text
 
     refunds: list[str] = []
-    monkeypatch.setattr("app.routers.bookings.refund_payment", lambda intent: refunds.append(intent))
+    def fake_refund(intent, **_kwargs):
+        refunds.append(intent)
+        return "re_test_late"
+
+    monkeypatch.setattr("app.routers.bookings.refund_payment", fake_refund)
     payment = CheckoutPayment(
         booking_ref=booked["booking_ref"],
         user_id=run.user_id,

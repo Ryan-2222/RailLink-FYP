@@ -12,6 +12,7 @@ to ShenZhenbei (0-2) and ShenZhenbei to GuangZhouNan (2-4). Futian to
 Humen (1-3) overlaps both and is refused.
 """
 
+import logging
 from datetime import timedelta
 
 from sqlalchemy import func, select
@@ -20,7 +21,10 @@ from sqlalchemy.orm import Session, aliased
 from app.audit import HOLD_EXPIRED, record_booking_event, seats_phrase
 from app.config import settings
 from app.models import ACTIVE_TICKET_STATUSES, ScheduleStop, Ticket
+from app.paid_hold import StripeUnreadable, lookup_checkout, sessions_by_ref, settle_paid_checkout, settling_refs
 from app.search_cache import invalidate_schedules
+
+logger = logging.getLogger(__name__)
 
 
 def overlaps_segment(board_seq: int, alight_seq: int):
@@ -39,17 +43,23 @@ def overlaps_segment(board_seq: int, alight_seq: int):
     )
 
 
-def expire_reserved(db: Session, *, skip_locked: bool = False) -> int:
+def expire_reserved(
+    db: Session,
+    *,
+    skip_locked: bool = False,
+    keep_refs: frozenset[str] | None = None,
+) -> int:
     """Cancel unpaid tickets older than the hold limit, freeing their segments.
 
-    The status filter is what keeps a paid or used ticket. Rows are locked in
-    id order so two replicas running this together, one of them the background
-    sweeper, don't deadlock. The sweeper passes skip_locked so it leaves a row
-    a payment is already holding; a booking request waits, then sees whatever
-    that payment committed. A passenger cancel that commits while this pass is
-    waiting has already moved the row off `reserved`, so it is not selected and
-    is not logged a second time. Schedules that lose a hold are dropped from
-    the search cache.
+    The status filter is what keeps a paid or used ticket. A reserved ticket
+    whose Checkout Session has already succeeded is not cancelled either: that
+    charge is fulfilled, or refunded when the seats are already gone. Rows are
+    locked in id order so two replicas running this together, one of them the
+    background sweeper, don't deadlock. The sweeper passes skip_locked so it
+    leaves a row a payment is already holding; a booking request waits, then
+    sees whatever that payment committed. keep_refs is the booking a payment
+    is settling right now, so this pass does not cancel it out from under that
+    payment. Schedules that lose a hold are dropped from the search cache.
     """
     # created_at is set by MySQL, whose clock can be in a different time zone.
     cutoff = db.scalar(select(func.now())) - timedelta(minutes=settings.hold_minutes)
@@ -71,6 +81,37 @@ def expire_reserved(db: Session, *, skip_locked: bool = False) -> int:
         db.commit()
         return 0
 
+    keep = set(keep_refs or ()) | set(settling_refs())
+    actionable = [ticket for ticket in expired if ticket.booking_ref not in keep]
+    if not actionable:
+        db.commit()
+        return 0
+
+    watched = sessions_by_ref(db, {ticket.booking_ref for ticket in actionable})
+    if not watched:
+        count = _mark_expired(db, actionable)
+        db.commit()
+        invalidate_schedules(due)
+        return count
+
+    # Stripe is not called while these row locks are held.
+    plain = [ticket for ticket in actionable if ticket.booking_ref not in watched]
+    cancelled = 0
+    if plain:
+        cancelled += _mark_expired(db, plain)
+        db.commit()
+        invalidate_schedules(sorted({ticket.schedule_id for ticket in plain}))
+    else:
+        db.rollback()
+
+    for booking_ref, session_ids in watched.items():
+        cancelled += _settle_or_cancel(db, booking_ref, session_ids, cutoff, skip_locked)
+    return cancelled
+
+
+def _mark_expired(db: Session, expired: list[Ticket]) -> int:
+    if not expired:
+        return 0
     seats_by_ref: dict[str, list[str]] = {}
     for ticket in expired:
         ticket.status = "cancelled"
@@ -83,9 +124,62 @@ def expire_reserved(db: Session, *, skip_locked: bool = False) -> int:
             detail=f"Hold expired for {seats_phrase(seat_nos)}",
             actor_user_id=None,
         )
-    db.commit()
-    invalidate_schedules(due)
     return len(expired)
+
+
+def _settle_or_cancel(db: Session, booking_ref: str, session_ids: list[str], cutoff, skip_locked: bool) -> int:
+    """Fulfill a succeeded charge, or cancel the hold and refund if it landed late."""
+    try:
+        found = lookup_checkout(booking_ref, session_ids)
+    except StripeUnreadable:
+        logger.warning("Left hold %s reserved; Stripe could not be checked", booking_ref)
+        return 0
+    if found.paid is not None:
+        if not found.paid.user_id:
+            logger.warning("Left hold %s reserved; the Checkout session has no passenger", booking_ref)
+            return 0
+        _settle_quietly(booking_ref, found.paid)
+        return 0
+    cancelled = _cancel_ref(db, booking_ref, cutoff, skip_locked)
+    try:
+        again = lookup_checkout(booking_ref, session_ids)
+    except StripeUnreadable:
+        logger.warning("Released hold %s; Stripe could not be rechecked", booking_ref)
+        return cancelled
+    if again.paid is not None and again.paid.user_id:
+        _settle_quietly(booking_ref, again.paid)
+    return cancelled
+
+
+def _settle_quietly(booking_ref: str, payment) -> None:
+    try:
+        outcome = settle_paid_checkout(payment)
+    except Exception:
+        logger.warning("Could not settle the succeeded charge for %s", booking_ref)
+        return
+    logger.info("Settled Stripe checkout for %s (%s)", booking_ref, outcome)
+
+
+def _cancel_ref(db: Session, booking_ref: str, cutoff, skip_locked: bool) -> int:
+    rows = (
+        db.query(Ticket)
+        .filter(
+            Ticket.status == "reserved",
+            Ticket.booking_ref == booking_ref,
+            Ticket.created_at < cutoff,
+        )
+        .order_by(Ticket.id)
+        .with_for_update(skip_locked=skip_locked)
+        .all()
+    )
+    if not rows:
+        db.rollback()
+        return 0
+    count = _mark_expired(db, rows)
+    schedules = sorted({ticket.schedule_id for ticket in rows})
+    db.commit()
+    invalidate_schedules(schedules)
+    return count
 
 
 def taken_seats(

@@ -8,7 +8,8 @@ before that connection goes back in the pool.
 
 Search, the seat map, and booking still call expire_reserved on their own.
 They do not take this lock. A request can free a seat while a sweep is in
-progress on another replica, and neither path cancels a paid or used ticket.
+progress on another replica. A succeeded Stripe charge is fulfilled, or
+refunded if the seats are already gone. Paid and used tickets are not cancelled.
 """
 
 import asyncio
@@ -20,6 +21,7 @@ from sqlalchemy import text
 from app.config import settings
 from app.db import SessionLocal, engine
 from app.inventory import expire_reserved
+from app.paid_hold import refund_dropped_checkouts
 
 logger = logging.getLogger(__name__)
 EXPIRY_INTERVAL_SECONDS = 30
@@ -47,12 +49,19 @@ def expire_holds_once() -> int | None:
         try:
             # Skip rows a payment is updating. The request path waits instead,
             # so a booking still sees the seat freed before it checks.
-            return expire_reserved(db, skip_locked=True)
+            expired = expire_reserved(db, skip_locked=True)
         except Exception:
             db.rollback()
             raise
         finally:
             db.close()
+        # A hold released while Checkout was still open can be paid afterwards.
+        # The webhook is optional, so the sweep refunds that charge itself.
+        try:
+            refund_dropped_checkouts()
+        except Exception:
+            logger.exception("Could not refund a Stripe charge for a released hold")
+        return expired
     finally:
         if holding:
             try:

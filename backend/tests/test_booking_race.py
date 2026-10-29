@@ -50,8 +50,8 @@ def _repeatable_read_race(parties: int):
     original_lock = bookings_mod._lock_schedules
     real_expire = bookings_mod.expire_reserved
 
-    def expire_and_widen(db, *, skip_locked: bool = False):
-        found = real_expire(db, skip_locked=skip_locked)
+    def expire_and_widen(db, *, skip_locked: bool = False, keep_refs=None):
+        found = real_expire(db, skip_locked=skip_locked, keep_refs=keep_refs)
         db.execute(text("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
         db.commit()
         return found

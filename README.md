@@ -117,6 +117,8 @@ stripe listen --forward-to localhost:8000/stripe/webhook
 ```
 
 The CLI talks to the published API port. It does not go through the website. Put the printed `whsec_...` value in `STRIPE_WEBHOOK_SECRET` and recreate the API container.
+
+The webhook is optional. Checkout returns `url` and `session_id`. A client that misses the return URL sends that `session_id` to `POST /bookings/{ref}/confirm`, or calls `POST /bookings/{ref}/reconcile` with no body. Hold expiry asks Stripe before it releases a seat, and refunds a charge that succeeds after the seats are gone, so an empty webhook secret does not turn a paid Checkout into a dropped ticket.
 ## Demo accounts
 
 | Email | Password | Role |

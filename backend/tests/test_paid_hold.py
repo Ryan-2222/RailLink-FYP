@@ -58,6 +58,38 @@ def test_checkout_returns_the_session_id_with_the_url(run, monkeypatch):
     assert _session_ids(ref) == ["cs_test_1"]
 
 
+def test_checkout_keeps_the_empty_host_return_url_stripe_accepts(run, monkeypatch):
+    """return_base=raillink:/// must not be stripped down to raillink:.
+
+    Stripe rejects that as "Not a valid URL". The success and cancel URLs
+    keep the empty host: raillink:///checkout/{ref}.
+    """
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_paid_hold")
+    monkeypatch.setattr(settings, "stripe_webhook_secret", "")
+    booked = run.client.post("/bookings", json=_body(run, "01A"), headers=run.headers)
+    assert booked.status_code == 201, booked.text
+    ref = booked.json()["booking_ref"]
+    seen: dict = {}
+
+    def fake_create(**kwargs):
+        seen.update(kwargs)
+        return SimpleNamespace(id="cs_test_deep", url="https://checkout.stripe.test/cs_test_deep")
+
+    import stripe
+
+    monkeypatch.setattr(stripe.checkout.Session, "create", fake_create)
+    response = run.client.post(
+        f"/bookings/{ref}/checkout",
+        params={"return_base": "raillink:///"},
+        headers=run.headers,
+    )
+
+    assert response.status_code == 200, response.text
+    assert seen["success_url"] == f"raillink:///checkout/{ref}?session_id={{CHECKOUT_SESSION_ID}}"
+    assert seen["cancel_url"] == f"raillink:///checkout/{ref}"
+    assert response.json()["session_id"] == "cs_test_deep"
+
+
 def test_a_second_checkout_fulfills_a_session_that_is_already_paid(run, monkeypatch):
     ref, body, booked = _checkout(run, monkeypatch)
     _pay_session(monkeypatch, run, booked, body["session_id"])
@@ -212,6 +244,89 @@ def test_confirm_accepts_the_session_id_when_the_return_url_was_lost(run, monkey
     assert confirmed.status_code == 200, confirmed.text
     assert confirmed.json()["status"] == "paid"
     assert body["session_id"] in _session_ids(ref)
+
+
+def test_empty_reconcile_of_an_open_unpaid_session_is_not_a_stripe_outage(run, monkeypatch):
+    """The saved Checkout Session was retrieved and is simply unpaid.
+
+    Search is a fallback for a session id that was never stored. It must not
+    turn this into 503 when retrieve already succeeded. Confirm with no
+    session id uses the same path. The webhook secret stays unset.
+    """
+    ref, body, booked = _checkout(run, monkeypatch)
+    monkeypatch.setattr(settings, "stripe_webhook_secret", "")
+    _install_retrieve(monkeypatch, run, booked, paid_ids=set())
+    before = _unchanged_view(ref)
+
+    webhook = run.client.post(
+        "/stripe/webhook",
+        content=b"{}",
+        headers={"stripe-signature": "t=1,v1=deadbeef"},
+    )
+    assert webhook.status_code == 503, webhook.text
+
+    empty = run.client.post(f"/bookings/{ref}/reconcile", headers=run.headers)
+    assert empty.status_code == 409, empty.text
+    assert empty.json()["detail"] == "Stripe has no succeeded payment for this booking yet"
+    assert _unchanged_view(ref) == before
+
+    omitted = run.client.post(f"/bookings/{ref}/confirm", json={}, headers=run.headers)
+    assert omitted.status_code == 409, omitted.text
+    assert omitted.json()["detail"] == "Stripe has no succeeded payment for this booking yet"
+    assert _unchanged_view(ref) == before
+
+    no_body = run.client.post(f"/bookings/{ref}/confirm", headers=run.headers)
+    assert no_body.status_code == 409, no_body.text
+    assert no_body.json()["detail"] == "Stripe has no succeeded payment for this booking yet"
+    assert _unchanged_view(ref) == before
+
+    blank = run.client.post(f"/bookings/{ref}/reconcile", json={}, headers=run.headers)
+    assert blank.status_code == 409, blank.text
+    assert _unchanged_view(ref) == before
+    assert _booking(run, ref)["status"] == "reserved"
+    assert body["session_id"] in _session_ids(ref)
+
+
+def test_reconcile_is_503_only_when_stripe_cannot_be_checked(run, monkeypatch):
+    ref, _body_json, _booked = _checkout(run, monkeypatch)
+    before = _unchanged_view(ref)
+
+    def unreadable(*_args, **_kwargs):
+        raise RuntimeError("stripe down")
+
+    monkeypatch.setattr("app.paid_hold.retrieve_payment", unreadable)
+    refused = run.client.post(f"/bookings/{ref}/reconcile", headers=run.headers)
+    assert refused.status_code == 503, refused.text
+    assert refused.json()["detail"] == "Stripe could not be checked, so the booking was left unchanged."
+    assert _unchanged_view(ref) == before
+    assert _booking(run, ref)["status"] == "reserved"
+
+    _clear_sessions(ref)
+    lost = run.client.post(f"/bookings/{ref}/confirm", json={}, headers=run.headers)
+    assert lost.status_code == 503, lost.text
+    assert lost.json()["detail"] == "Stripe could not be checked, so the booking was left unchanged."
+    assert _booking(run, ref)["status"] == "reserved"
+    assert _row(ref).checkout_session_ids is None
+    assert _row(ref).refund_id is None
+
+
+def test_reconcile_still_accepts_a_paid_session_search_finds(run, monkeypatch):
+    ref, body, booked = _checkout(run, monkeypatch)
+    monkeypatch.setattr(settings, "stripe_webhook_secret", "")
+    found = "cs_test_found"
+    _install_retrieve(monkeypatch, run, booked, paid_ids={found})
+
+    def search(booking_ref: str) -> list[str]:
+        assert booking_ref == ref
+        return [body["session_id"], found]
+
+    monkeypatch.setattr("app.paid_hold.search_checkout_session_ids", search)
+
+    reconciled = run.client.post(f"/bookings/{ref}/reconcile", json={}, headers=run.headers)
+
+    assert reconciled.status_code == 200, reconciled.text
+    assert reconciled.json()["status"] == "paid"
+    assert _session_ids(ref) == [body["session_id"], found]
 
 
 def test_reconcile_finds_a_paid_session_on_stripe_by_booking_ref(run, monkeypatch):
@@ -387,3 +502,14 @@ def _ticket_status(booking_ref: str) -> str:
 def _booking(run, booking_ref: str) -> dict:
     rows = run.client.get("/bookings", headers=run.headers).json()
     return next(row for row in rows if row["booking_ref"] == booking_ref)
+
+
+def _unchanged_view(booking_ref: str) -> dict:
+    row = _row(booking_ref)
+    return {
+        "sessions": row.checkout_session_ids,
+        "intent": row.payment_intent_id,
+        "refund": row.refund_id,
+        "refund_amount": row.refund_amount,
+        "ticket": _ticket_status(booking_ref),
+    }

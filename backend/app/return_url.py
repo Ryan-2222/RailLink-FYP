@@ -16,13 +16,26 @@ _APP_SCHEMES = {"raillink", "exp"}
 
 
 def _clean(raw: str) -> str:
-    if raw.endswith("://"):
+    """Drop a trailing slash without eating an empty-host scheme prefix.
+
+    `raillink://` is already safe. `raillink:///` is the same prefix with an
+    empty host: str.rstrip("/") would remove every slash and leave `raillink:`.
+    """
+    marker = "://"
+    index = raw.find(marker)
+    if index == -1:
+        return raw.rstrip("/")
+    prefix = raw[: index + len(marker)]
+    rest = raw[index + len(marker) :]
+    if rest == "":
         return raw
-    return raw.rstrip("/")
+    if rest.strip("/") == "":
+        return prefix + "/"
+    return prefix + rest.rstrip("/")
 
 
 def _join(base: str, tail: str) -> str:
-    if base.endswith("://"):
+    if base.endswith("://") or base.endswith(":///"):
         return f"{base}{tail}"
     return f"{base.rstrip('/')}/{tail}"
 

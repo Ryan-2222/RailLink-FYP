@@ -15,10 +15,35 @@ def test_default_return_matches_the_web_client(monkeypatch):
 
 
 def test_phone_scheme_and_expo_go():
-    success, _cancel = checkout_urls(resolve_return_base("raillink://"), "RL-ABC123")
+    success, cancel = checkout_urls(resolve_return_base("raillink://"), "RL-ABC123")
     assert success == "raillink://checkout/RL-ABC123?session_id={CHECKOUT_SESSION_ID}"
+    assert cancel == "raillink://checkout/RL-ABC123"
     base = resolve_return_base("exp://192.168.1.20:8081/--")
-    assert checkout_urls(base, "RL-ABC123")[0].startswith("exp://192.168.1.20:8081/--/checkout/RL-ABC123?")
+    success, cancel = checkout_urls(base, "RL-ABC123")
+    assert success == "exp://192.168.1.20:8081/--/checkout/RL-ABC123?session_id={CHECKOUT_SESSION_ID}"
+    assert cancel == "exp://192.168.1.20:8081/--/checkout/RL-ABC123"
+
+
+def test_https_web_return_base_keeps_its_host(monkeypatch):
+    monkeypatch.setattr(settings, "public_app_url", "https://tickets.example.com/")
+    success, cancel = checkout_urls(resolve_return_base(None), "RL-ABC123")
+    assert success == "https://tickets.example.com/checkout/RL-ABC123?session_id={CHECKOUT_SESSION_ID}"
+    assert cancel == "https://tickets.example.com/checkout/RL-ABC123"
+    explicit = resolve_return_base("https://tickets.example.com/app/")
+    assert explicit == "https://tickets.example.com/app"
+    success, cancel = checkout_urls(explicit, "RL-ABC123")
+    assert success == "https://tickets.example.com/app/checkout/RL-ABC123?session_id={CHECKOUT_SESSION_ID}"
+    assert cancel == "https://tickets.example.com/app/checkout/RL-ABC123"
+
+
+def test_empty_host_prefix_keeps_three_slashes():
+    base = resolve_return_base("raillink:///")
+    assert base == "raillink:///"
+    success, cancel = checkout_urls(base, "RL-ABC123")
+    assert success == "raillink:///checkout/RL-ABC123?session_id={CHECKOUT_SESSION_ID}"
+    assert cancel == "raillink:///checkout/RL-ABC123"
+    # A trailing slash after a real path still comes off. The scheme does not.
+    assert resolve_return_base("exp://192.168.1.20:8081/--/") == "exp://192.168.1.20:8081/--"
 
 
 def test_lan_address_is_allowed_and_a_public_site_is_not():

@@ -832,16 +832,24 @@ def _reconcile_booking(db: Session, user: User, booking_ref: str) -> BookingOut:
     db.rollback()
 
     payment: CheckoutPayment | None = None
+    stored_checked = False
     if ids:
         try:
             payment = lookup_checkout(booking_ref, ids).paid
+            stored_checked = True
         except StripeUnreadable:
             raise _stripe_unavailable() from None
     if payment is None:
         try:
             extra = [session_id for session_id in search_sessions(booking_ref) if session_id not in ids]
         except StripeSearchFailed:
-            raise _stripe_unavailable() from None
+            if not stored_checked:
+                raise _stripe_unavailable() from None
+            # Saved sessions were retrieved and none has succeeded. Search only
+            # looks for an id that was never stored. Checkout Sessions are not
+            # a searchable Stripe resource, so that call fails even when
+            # retrieve worked. That is not "Stripe could not be checked".
+            extra = []
         if extra:
             try:
                 payment = lookup_checkout(booking_ref, extra).paid

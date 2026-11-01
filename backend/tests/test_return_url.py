@@ -1,5 +1,7 @@
 """The phone may choose where Stripe sends the passenger back. The web app does not."""
 
+from urllib.parse import urlparse
+
 import pytest
 from fastapi import HTTPException
 
@@ -36,12 +38,23 @@ def test_https_web_return_base_keeps_its_host(monkeypatch):
     assert cancel == "https://tickets.example.com/app/checkout/RL-ABC123"
 
 
-def test_empty_host_prefix_keeps_three_slashes():
+def test_empty_host_prefix_uses_the_checkout_host_stripe_accepts():
+    """return_base=raillink:/// must not be sent as raillink:///checkout/{ref}.
+
+    That URL has an empty host, and Stripe rejects it as "Not a valid URL".
+    The contract, same as return_base=raillink://, is:
+    success raillink://checkout/{ref}?session_id={CHECKOUT_SESSION_ID}
+    cancel raillink://checkout/{ref}
+    """
     base = resolve_return_base("raillink:///")
     assert base == "raillink:///"
     success, cancel = checkout_urls(base, "RL-ABC123")
-    assert success == "raillink:///checkout/RL-ABC123?session_id={CHECKOUT_SESSION_ID}"
-    assert cancel == "raillink:///checkout/RL-ABC123"
+    assert success == "raillink://checkout/RL-ABC123?session_id={CHECKOUT_SESSION_ID}"
+    assert cancel == "raillink://checkout/RL-ABC123"
+    parsed = urlparse(cancel)
+    assert parsed.scheme == "raillink"
+    assert parsed.netloc == "checkout"
+    assert parsed.path == "/RL-ABC123"
     # A trailing slash after a real path still comes off. The scheme does not.
     assert resolve_return_base("exp://192.168.1.20:8081/--/") == "exp://192.168.1.20:8081/--"
 

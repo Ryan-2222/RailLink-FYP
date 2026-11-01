@@ -3,6 +3,21 @@
 The web app keeps using PUBLIC_APP_URL. The phone passes return_base so the
 same endpoint can open raillink:// or the Expo dev client instead. Anything
 else is rejected: this value becomes the Stripe success URL.
+
+Stripe requires a host. These are the success and cancel URLs Checkout
+receives (`{CHECKOUT_SESSION_ID}` is Stripe's placeholder, sent literally):
+
+- https or http base: `{base}/checkout/{ref}` and the success URL adds
+  `?session_id={CHECKOUT_SESSION_ID}`
+- `exp://{host}/--`: `exp://{host}/--/checkout/{ref}` with that same query
+- `raillink://` and `raillink:///` (empty host): both become
+  `raillink://checkout/{ref}` and
+  `raillink://checkout/{ref}?session_id={CHECKOUT_SESSION_ID}`
+
+`raillink:///checkout/{ref}` has no host, and Stripe rejects it with
+"Not a valid URL". `raillink://checkout/{ref}` puts `checkout` in the host,
+which Checkout already accepts for `return_base=raillink://`. The phone's
+`parseCheckoutReturn` matches `checkout/{ref}` and `session_id` in that form.
 """
 
 import ipaddress
@@ -35,8 +50,17 @@ def _clean(raw: str) -> str:
 
 
 def _join(base: str, tail: str) -> str:
-    if base.endswith("://") or base.endswith(":///"):
-        return f"{base}{tail}"
+    """Join a return base and a path into a URL that has a host.
+
+    `raillink://` and `raillink:///` are empty-host prefixes. Appending the
+    path with a third slash yields `raillink:///checkout/{ref}`, which Stripe
+    rejects. The first path segment is the host instead:
+    `raillink://checkout/{ref}`. Bases that already have a host, including
+    `exp://192.168.1.20:8081/--` and https, keep a slash before the path.
+    """
+    scheme, sep, rest = base.partition("://")
+    if sep and rest.strip("/") == "":
+        return f"{scheme}://{tail}"
     return f"{base.rstrip('/')}/{tail}"
 
 

@@ -48,6 +48,60 @@ const seatsLeft = (offer: JourneyOffer) => Math.min(...offer.legs.map((leg) => l
 const hasDeparted = (offer: JourneyOffer, now: string) => Boolean(offer.depart_at && offer.depart_at.slice(0, 16) <= now)
 const minutesOf = (offer: JourneyOffer) => durationMinutes(offer.depart_at, offer.arrive_at) ?? Number.MAX_SAFE_INTEGER
 
+type JourneyGroupId = 'direct' | 'one' | 'multi'
+
+interface JourneyGroup {
+  id: JourneyGroupId
+  title: string
+  detail: string
+  offers: JourneyOffer[]
+}
+
+/** "1 change" stays singular. Two or more reads as a count. */
+function changeLabel(changes: number): string {
+  return changes === 1 ? '1 change' : `${changes} changes`
+}
+
+/**
+ * Direct, then one interchange, then two or more changes.
+ * The list is already sorted, and that order is kept inside each section.
+ * The 2+ section is omitted when every indirect journey is a single change,
+ * and an empty section is omitted so a filter does not leave a blank heading.
+ */
+function groupJourneyOffers(offers: JourneyOffer[]): JourneyGroup[] {
+  const direct: JourneyOffer[] = []
+  const one: JourneyOffer[] = []
+  const multi: JourneyOffer[] = []
+  for (const offer of offers) {
+    const changes = offer.changes ?? 0
+    if (changes >= 2) multi.push(offer)
+    else if (changes === 1) one.push(offer)
+    else direct.push(offer)
+  }
+  const groups: JourneyGroup[] = []
+  if (direct.length > 0) {
+    groups.push({ id: 'direct', title: 'Direct', detail: 'No change of train', offers: direct })
+  }
+  if (one.length > 0) {
+    groups.push({
+      id: 'one',
+      title: multi.length > 0 ? '1 change' : 'Interchange',
+      detail: 'One change of train',
+      offers: one,
+    })
+  }
+  if (multi.length > 0) {
+    groups.push({ id: 'multi', title: '2+ changes', detail: 'Two or more changes', offers: multi })
+  }
+  return groups
+}
+
+const GROUP_CHROME: Record<JourneyGroupId, { surface: string; mark: string }> = {
+  direct: { surface: 'bg-brand-100 max-lg:ring-brand-700', mark: 'bg-brand-700' },
+  one: { surface: 'bg-amber-100 max-lg:ring-amber-600', mark: 'bg-amber-600' },
+  multi: { surface: 'bg-slate-200 max-lg:ring-slate-600', mark: 'bg-slate-600' },
+}
+
 export function ResultsPage() {
   const [params, setParams] = useSearchParams()
   const from = params.get('from') ?? ''
@@ -83,7 +137,10 @@ export function ResultsPage() {
   }
 
   const now = nowLocalStamp()
-  const shown = offers
+  const groupHeading = useId()
+  // Sort first, then classify. Section order stays direct, one change, then
+  // two or more, and the selected sort only reorders journeys inside a section.
+  const sorted = offers
     .filter((offer) => !filters.directOnly || offer.changes === 0)
     .filter((offer) => !filters.hideDeparted || !hasDeparted(offer, now))
     .filter((offer) => !filters.hideSoldOut || seatsLeft(offer) > 0)
@@ -95,6 +152,8 @@ export function ResultsPage() {
           ? Number(a.fare) - Number(b.fare)
           : (a.depart_at ?? '').localeCompare(b.depart_at ?? ''),
     )
+  const groups = groupJourneyOffers(sorted)
+  const shown = groups.flatMap((group) => group.offers)
   const hidden = offers.length - shown.length
   const filtering = hidden > 0 || filters.sort !== 'depart'
 
@@ -198,39 +257,71 @@ export function ResultsPage() {
               }
             />
           ) : (
-            <div className="lg:overflow-x-auto lg:rounded-lg lg:border lg:border-slate-200 lg:bg-white">
-              <div
-                aria-hidden="true"
-                className={cx(
-                  ROW_GRID,
-                  'hidden border-b border-slate-200 bg-slate-50 py-2 text-xs font-semibold tracking-wide text-slate-600 uppercase',
-                )}
-              >
-                <span>Depart</span>
-                <span>Arrive</span>
-                <span>Duration</span>
-                <span>Train</span>
-                <span>Seats</span>
-                <span className="text-right">Fare</span>
-                <span className="w-[9.5rem]" />
-              </div>
-              <ul className="space-y-3 lg:space-y-0 lg:divide-y lg:divide-slate-200">
-                {shown.map((offer) => (
-                  <JourneyRow
-                    key={offer.legs.map((leg) => `${leg.schedule_id}-${leg.board_station_id}-${leg.alight_station_id}`).join('+')}
-                    offer={offer}
-                    from={from}
-                    to={to}
-                    passengers={passengers ?? 1}
-                    highlighted={offer.legs.some((leg) => leg.train_code === highlight)}
-                    open={chosen === offerId(offer)}
-                    inspected={inspected === offer}
-                    fastest={markFastest && minutesOf(offer) === fastest}
-                    cheapest={markCheapest && Number(offer.fare) === cheapest}
-                    onToggle={() => select(chosen === offerId(offer) ? null : offerId(offer))}
-                  />
-                ))}
-              </ul>
+            <div className="space-y-6">
+              {groups.map((group) => {
+                const headingId = `${groupHeading}-${group.id}`
+                const chrome = GROUP_CHROME[group.id]
+                const count = group.offers.length
+                return (
+                  <section
+                    key={group.id}
+                    aria-labelledby={headingId}
+                    className="lg:overflow-x-auto lg:rounded-lg lg:border lg:border-slate-200 lg:bg-white"
+                  >
+                    <div
+                      className={cx(
+                        'mb-3 flex items-stretch gap-3 px-4 py-3 max-lg:rounded-lg max-lg:ring-1 max-lg:ring-inset lg:mb-0 lg:border-b lg:border-slate-200',
+                        chrome.surface,
+                      )}
+                    >
+                      <span aria-hidden="true" className={cx('w-1.5 shrink-0 rounded-full', chrome.mark)} />
+                      <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+                        <div className="min-w-0">
+                          <h2 id={headingId} className="text-base font-semibold text-slate-900">
+                            {group.title}
+                          </h2>
+                          <p className="text-sm text-slate-700">{group.detail}</p>
+                        </div>
+                        <p className="text-sm font-medium text-slate-700">
+                          {count} {count === 1 ? 'journey' : 'journeys'}
+                        </p>
+                      </div>
+                    </div>
+                    <div
+                      aria-hidden="true"
+                      className={cx(
+                        ROW_GRID,
+                        'hidden border-b border-slate-200 bg-slate-50 py-2 text-xs font-semibold tracking-wide text-slate-600 uppercase',
+                      )}
+                    >
+                      <span>Depart</span>
+                      <span>Arrive</span>
+                      <span>Duration</span>
+                      <span>Train</span>
+                      <span>Seats</span>
+                      <span className="text-right">Fare</span>
+                      <span className="w-[9.5rem]" />
+                    </div>
+                    <ul className="space-y-3 lg:space-y-0 lg:divide-y lg:divide-slate-200">
+                      {group.offers.map((offer) => (
+                        <JourneyRow
+                          key={offer.legs.map((leg) => `${leg.schedule_id}-${leg.board_station_id}-${leg.alight_station_id}`).join('+')}
+                          offer={offer}
+                          from={from}
+                          to={to}
+                          passengers={passengers ?? 1}
+                          highlighted={offer.legs.some((leg) => leg.train_code === highlight)}
+                          open={chosen === offerId(offer)}
+                          inspected={inspected === offer}
+                          fastest={markFastest && minutesOf(offer) === fastest}
+                          cheapest={markCheapest && Number(offer.fare) === cheapest}
+                          onToggle={() => select(chosen === offerId(offer) ? null : offerId(offer))}
+                        />
+                      ))}
+                    </ul>
+                  </section>
+                )
+              })}
             </div>
           )}
         </div>
@@ -506,10 +597,10 @@ function JourneyRow({
       >
         <div className="col-span-2 flex items-start justify-between gap-2 @min-[50rem]/board:col-span-1 @min-[50rem]/board:col-start-4 @min-[50rem]/board:row-start-1 @min-[50rem]/board:items-center @min-[50rem]/board:justify-start">
           <div className="min-w-0">
-            <h2 id={headingId} className="text-sm font-semibold text-slate-800">
+            <h3 id={headingId} className="text-sm font-semibold text-slate-800">
               {transfer && (
                 <span className="mr-2 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-950">
-                  1 change
+                  {changeLabel(offer.changes)}
                 </span>
               )}
               <span className="sr-only">{transfer ? 'Journey ' : 'Train '}</span>
@@ -518,7 +609,7 @@ function JourneyRow({
                 , departs {hhmm(offer.depart_at)}, arrives {hhmm(offer.arrive_at)}, {spokenDuration(minutes)}
                 {transfer ? `, change at ${offer.interchange}` : ''}
               </span>
-            </h2>
+            </h3>
             {transfer && (
               <p className="mt-0.5 text-sm font-medium text-amber-950">
                 Change at {stationLabel(offer.interchange)} · wait {offer.wait_minutes} min
@@ -557,7 +648,7 @@ function JourneyRow({
         <div aria-hidden="true" className="col-span-2 text-sm text-slate-600 @min-[50rem]/board:col-span-1 @min-[50rem]/board:col-start-3 @min-[50rem]/board:row-start-1">
           <span className="text-slate-800">{formatDuration(minutes)}</span>
           <span className="@min-[50rem]/board:hidden"> · </span>
-          <span className="@min-[50rem]/board:block @min-[50rem]/board:text-xs">{transfer ? `${offer.changes} change` : 'Direct'}</span>
+          <span className="@min-[50rem]/board:block @min-[50rem]/board:text-xs">{transfer ? changeLabel(offer.changes) : 'Direct'}</span>
           {fastest && <span className="ml-2 text-xs font-semibold text-brand-800 @min-[50rem]/board:ml-0 @min-[50rem]/board:block">Fastest</span>}
         </div>
 
@@ -627,7 +718,7 @@ function JourneyDetails({ offer, passengers, action = false }: { offer: JourneyO
           <span className="sr-only"> to </span> {hhmm(offer.arrive_at)} {stationLabel(offer.destination)}
         </p>
         <p className="text-slate-600">
-          {formatDate(offer.service_date)} · {formatDuration(minutes)} · {offer.changes > 0 ? `${offer.changes} change` : 'Direct'}
+          {formatDate(offer.service_date)} · {formatDuration(minutes)} · {offer.changes > 0 ? changeLabel(offer.changes) : 'Direct'}
         </p>
       </div>
 

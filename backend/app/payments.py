@@ -104,31 +104,41 @@ def create_checkout(
     cents = amount_cents(tickets)
     journey = journey_text(tickets)
     success, cancel = checkout_urls(origin, ref)
-    session = stripe.checkout.Session.create(
-        mode="payment",
-        customer_email=user.email,
-        client_reference_id=ref,
-        line_items=[
-            {
-                "quantity": 1,
-                "price_data": {
-                    "currency": "hkd",
-                    "unit_amount": cents,
-                    "product_data": {
-                        "name": f"RailLink {ref}",
-                        "description": journey,
+    try:
+        session = stripe.checkout.Session.create(
+            mode="payment",
+            customer_email=user.email,
+            client_reference_id=ref,
+            line_items=[
+                {
+                    "quantity": 1,
+                    "price_data": {
+                        "currency": "hkd",
+                        "unit_amount": cents,
+                        "product_data": {
+                            "name": f"RailLink {ref}",
+                            "description": journey,
+                        },
                     },
-                },
-            }
-        ],
-        metadata={"booking_ref": ref, "user_id": str(user.id)},
-        success_url=success,
-        cancel_url=cancel,
-        # The shortest lifetime Stripe allows. The seat hold is shorter. A payment
-        # that succeeds after the seats were released is refunded.
-        expires_at=int(time.time()) + 30 * 60,
-        idempotency_key=idempotency_key or None,
-    )
+                }
+            ],
+            metadata={"booking_ref": ref, "user_id": str(user.id)},
+            success_url=success,
+            cancel_url=cancel,
+            # The shortest lifetime Stripe allows. The seat hold is shorter. A payment
+            # that succeeds after the seats were released is refunded.
+            expires_at=int(time.time()) + 30 * 60,
+            idempotency_key=idempotency_key or None,
+        )
+    except stripe.error.InvalidRequestError as error:
+        # A bad return URL used to surface as an unhandled 500. The message
+        # stays generic: Stripe's own text can include a request id.
+        if "url" in str(error).lower():
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Stripe rejected the return URL.",
+            ) from None
+        raise
     session_id = str(getattr(session, "id", "") or "")
     url = str(session.url or "")
     if not url or not session_id or any(character.isspace() for character in session_id):

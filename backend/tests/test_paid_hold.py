@@ -58,11 +58,11 @@ def test_checkout_returns_the_session_id_with_the_url(run, monkeypatch):
     assert _session_ids(ref) == ["cs_test_1"]
 
 
-def test_checkout_keeps_the_empty_host_return_url_stripe_accepts(run, monkeypatch):
-    """return_base=raillink:/// must not be stripped down to raillink:.
+def test_checkout_sends_stripe_a_hosted_raillink_return_url(run, monkeypatch):
+    """return_base=raillink:/// is stored as an empty host, then sent with one.
 
-    Stripe rejects that as "Not a valid URL". The success and cancel URLs
-    keep the empty host: raillink:///checkout/{ref}.
+    Stripe accepted return_base=raillink:// and rejected raillink:///checkout/{ref}.
+    Both prefixes therefore send the host form Stripe already accepted.
     """
     monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_paid_hold")
     monkeypatch.setattr(settings, "stripe_webhook_secret", "")
@@ -85,9 +85,31 @@ def test_checkout_keeps_the_empty_host_return_url_stripe_accepts(run, monkeypatc
     )
 
     assert response.status_code == 200, response.text
-    assert seen["success_url"] == f"raillink:///checkout/{ref}?session_id={{CHECKOUT_SESSION_ID}}"
-    assert seen["cancel_url"] == f"raillink:///checkout/{ref}"
+    assert seen["success_url"] == f"raillink://checkout/{ref}?session_id={{CHECKOUT_SESSION_ID}}"
+    assert seen["cancel_url"] == f"raillink://checkout/{ref}"
     assert response.json()["session_id"] == "cs_test_deep"
+
+
+def test_stripe_invalid_return_url_is_a_client_error(run, monkeypatch):
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_paid_hold")
+    booked = run.client.post("/bookings", json=_body(run, "01B"), headers=run.headers)
+    assert booked.status_code == 201, booked.text
+    ref = booked.json()["booking_ref"]
+
+    def fake_create(**_kwargs):
+        import stripe
+
+        raise stripe.error.InvalidRequestError("Not a valid URL", "success_url")
+
+    import stripe
+
+    monkeypatch.setattr(stripe.checkout.Session, "create", fake_create)
+    response = run.client.post(f"/bookings/{ref}/checkout", headers=run.headers)
+
+    assert response.status_code == 400, response.text
+    assert response.json()["detail"] == "Stripe rejected the return URL."
+    assert _booking(run, ref)["status"] == "reserved"
+    assert _row(ref).checkout_session_ids is None
 
 
 def test_a_second_checkout_fulfills_a_session_that_is_already_paid(run, monkeypatch):

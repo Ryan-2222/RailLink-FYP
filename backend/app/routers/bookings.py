@@ -675,7 +675,13 @@ def cancel(
     return _cancel_unpaid(booking_ref, db, user)
 
 
-def _cancel_unpaid(booking_ref: str, db: Session, user: User) -> BookingOut:
+def _cancel_unpaid(
+    booking_ref: str,
+    db: Session,
+    user: User,
+    *,
+    allow_refund: bool = True,
+) -> BookingOut:
     schedule_ids = sorted(
         {
             row[0]
@@ -709,6 +715,14 @@ def _cancel_unpaid(booking_ref: str, db: Session, user: User) -> BookingOut:
         return reply
     schedule_ids = [ticket.schedule_id for ticket in tickets]
     if any(ticket.status == "paid" for ticket in tickets):
+        # The website refunds here. Chat passes allow_refund=False so a paid
+        # booking cannot be refunded from the assistant.
+        if not allow_refund:
+            db.rollback()
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Paid bookings cannot be cancelled in this chat. Refunds stay on the website.",
+            )
         result = _refund_paid(db, tickets, booking)
         invalidate_schedules(schedule_ids)
         return result

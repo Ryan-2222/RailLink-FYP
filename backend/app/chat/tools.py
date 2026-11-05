@@ -1,8 +1,9 @@
 """Tools the assistant may call. Each one checks its arguments, then either
 reads through the existing schedule and account code or stores a confirmation
-card. prepare_hold does not insert a ticket. The hold runs later, through the
-same booking path as POST /bookings, and only after the passenger confirms.
-Nothing here talks to Stripe or sends mail.
+card. prepare_hold does not insert a ticket. prepare_cancel does not cancel
+one. Those run later, through the same booking paths as the website, and only
+after the passenger confirms. Nothing here talks to Stripe, writes the account
+email, or uses an admin route.
 """
 
 import json
@@ -19,7 +20,7 @@ from app.config import settings
 from app.idempotency import run_once
 from app.inventory import expire_reserved
 from app.models import Station, User, segment_fare
-from app.routers.bookings import _create, _owned_group
+from app.routers.bookings import _cancel_unpaid, _create, _owned_group, list_bookings
 from app.routers.me import list_passengers
 from app.routers.schedules import _load_schedule, seat_map, segments_between
 from app.schemas import BookingIn, ChatCardOut
@@ -61,6 +62,18 @@ class HoldArgs(BaseModel):
 class CheckoutArgs(BaseModel):
     model_config = ConfigDict(extra="forbid")
     booking_ref: str = Field(min_length=1, max_length=32)
+
+
+class CancelArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    booking_ref: str = Field(min_length=1, max_length=32)
+
+
+class BookingListArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+_BOOKING_REF = re.compile(r"RL-[0-9A-F]+")
 
 
 def _detail(error: HTTPException) -> str:
@@ -161,6 +174,33 @@ def list_seats(db: Session, user: User, args: SeatArgs) -> dict:
 def saved_passengers(db: Session, user: User) -> dict:
     rows = list_passengers(db, user)
     return {"passengers": [{"id": row.id, "name": row.name} for row in rows]}
+
+
+def list_my_bookings(db: Session, user: User) -> dict:
+    """This account's bookings only. No other passenger, and no ticket code."""
+    rows = list_bookings(db, user)
+    return {"bookings": [_booking_summary(row) for row in rows]}
+
+
+def _booking_summary(row) -> dict:
+    tickets = row.tickets
+    first = tickets[0]
+    trains: list[str] = []
+    for ticket in tickets:
+        if ticket.train_code not in trains:
+            trains.append(ticket.train_code)
+    return {
+        "booking_ref": row.booking_ref,
+        "status": row.status,
+        "train_code": " · ".join(trains),
+        "service_date": first.service_date.isoformat(),
+        "origin": first.origin,
+        "destination": first.destination,
+        "seats": [ticket.seat_no for ticket in tickets],
+        "passengers": [ticket.passenger_name for ticket in tickets],
+        "hold_expires_at": row.hold_expires_at.isoformat(timespec="minutes") if row.hold_expires_at else None,
+        "total_fare": f"{row.total_fare:.2f}",
+    }
 
 
 def _hold_lines(schedule, board, alight, pairs: list[tuple[str, str]], total: Decimal, locale: str) -> list[str]:
@@ -290,6 +330,60 @@ def prepare_checkout(db: Session, user: User, args: CheckoutArgs, locale: str) -
     }
 
 
+def _cancel_block_reason(tickets) -> str | None:
+    statuses = {ticket.status for ticket in tickets}
+    if statuses & {"paid", "used"}:
+        return "Paid bookings cannot be cancelled in this chat. Refunds stay on the website."
+    if "reserved" not in statuses:
+        return "That hold has already ended."
+    return None
+
+
+def _cancel_lines(tickets, locale: str) -> list[str]:
+    first = tickets[0]
+    total = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
+    route = f"{first.board_stop.station.name} → {first.alight_stop.station.name}"
+    when = (
+        f"{first.schedule.train.code} · {first.schedule.service_date.isoformat()}"
+        f" · {_clock(first.board_stop.depart_at)}–{_clock(first.alight_stop.arrive_at)}"
+    )
+    if locale == "zh":
+        who = [f"{ticket.passenger_name} · 座位 {ticket.seat_no}" for ticket in tickets]
+        head = f"訂單 {first.booking_ref}"
+        note = "未付款預留 · 確認後才會取消"
+    else:
+        who = [f"{ticket.passenger_name} · seat {ticket.seat_no}" for ticket in tickets]
+        head = f"Booking {first.booking_ref}"
+        note = "Unpaid hold · not cancelled until you confirm"
+    return [head, when, route, *who, f"HK${total:.2f} · {note}"]
+
+
+def prepare_cancel(db: Session, user: User, args: CancelArgs, locale: str) -> dict:
+    """Store a card for this passenger's unpaid hold. Do not cancel it yet."""
+    expire_reserved(db)
+    try:
+        tickets = _owned_group(db, args.booking_ref.strip(), user)
+    except HTTPException as error:
+        db.rollback()
+        return {"error": _detail(error)}
+    reason = _cancel_block_reason(tickets)
+    if reason is not None:
+        db.rollback()
+        return {"error": reason}
+    lines = _cancel_lines(tickets, locale)
+    ref = tickets[0].booking_ref
+    # The row lock was only for the check. The passenger has not confirmed yet.
+    db.rollback()
+    action = pending_store.stage(user.id, "cancel", {"booking_ref": ref}, lines, locale)
+    return {
+        "status": "awaiting_confirmation",
+        "action_id": action.action_id,
+        "booking_ref": ref,
+        "summary": lines,
+        "message": "The hold is not cancelled yet. Ask the passenger to confirm.",
+    }
+
+
 def perform_hold(db: Session, user: User, action: PendingAction) -> dict:
     """Hold the seats on the confirmed card. The chat service sends the reservation email afterwards."""
     body = BookingIn.model_validate(action.payload)
@@ -309,6 +403,23 @@ def perform_hold(db: Session, user: User, action: PendingAction) -> dict:
     return payload
 
 
+def perform_cancel(db: Session, user: User, action: PendingAction) -> dict:
+    """Cancel the confirmed card through the website's unpaid-cancel path.
+
+    The card stores one booking reference. Refunds stay on the website, so a
+    paid booking is refused inside _cancel_unpaid before it can refund.
+    """
+    ref = str(action.payload.get("booking_ref") or "").strip()
+    if _BOOKING_REF.fullmatch(ref) is None:
+        raise HTTPException(400, "That booking cannot be cancelled from the chat.")
+    # Same first step as POST /bookings/{ref}/cancel.
+    expire_reserved(db)
+    booking = _cancel_unpaid(ref, db, user, allow_refund=False)
+    if booking.status != "cancelled":
+        raise HTTPException(400, "That booking cannot be cancelled from the chat.")
+    return {"booking_ref": booking.booking_ref, "status": booking.status}
+
+
 def perform_checkout(db: Session, user: User, action: PendingAction) -> str:
     """Open the in-app checkout page for this hold. Pay on that page starts Stripe."""
     # The card was prepared for this passenger. Stripe starts from the page,
@@ -326,11 +437,19 @@ def card_for(action: PendingAction) -> ChatCardOut:
             title, confirm, cancel = "要鎖定這些座位嗎？", "鎖定座位", "先不要"
         else:
             title, confirm, cancel = "Hold these seats?", "Hold these seats", "Not now"
+        kind = "hold"
+    elif action.kind == "cancel":
+        if action.locale == "zh":
+            title, confirm, cancel = "要取消這個預留嗎？", "取消預留", "保留座位"
+        else:
+            title, confirm, cancel = "Cancel this hold?", "Cancel this hold", "Keep the hold"
+        kind = "cancel"
     elif action.locale == "zh":
         title, confirm, cancel = "前往結帳？", "查看並付款", "稍後再付"
+        kind = "checkout"
     else:
         title, confirm, cancel = "Continue to checkout?", "Review and pay", "Not now"
-    kind = "hold" if action.kind == "hold" else "checkout"
+        kind = "checkout"
     return ChatCardOut(
         action_id=action.action_id,
         kind=kind,
@@ -382,6 +501,22 @@ TOOL_SPECS = [
             "parameters": CheckoutArgs.model_json_schema(),
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_my_bookings",
+            "description": "List bookings and unpaid holds on the signed-in account only. Use this to find a hold the passenger describes. It does not list other people or every ticket in the system.",
+            "parameters": BookingListArgs.model_json_schema(),
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "prepare_cancel",
+            "description": "Prepare a confirmation card that cancels one unpaid hold on this account. Does not cancel anything until the passenger confirms. Refuses paid bookings, other people's bookings, and unknown references. Do not send a fare.",
+            "parameters": CancelArgs.model_json_schema(),
+        },
+    },
 ]
 
 
@@ -393,15 +528,37 @@ _REFUSED_TOOLS = frozenset({
     "send_email",
     "cancel_booking",
     "create_checkout",
+    "update_email",
+    "change_email",
+    "set_email",
+    "update_account",
+    "update_profile",
+    "update_user",
+    "list_all_tickets",
+    "list_all_bookings",
+    "list_users",
+    "check_in",
+    "scan_ticket",
+    "open_gate",
+    "update_config",
+    "set_config",
+    "set_fare",
 })
+_REFUSED_PREFIXES = ("admin_", "staff_")
+
+
+def _blocked_tool(name: str) -> bool:
+    folded = name.strip().casefold()
+    return folded in _REFUSED_TOOLS or folded.startswith(_REFUSED_PREFIXES)
 
 
 def run_tool(db: Session, user: User, name: str, arguments: dict, locale: str) -> dict:
-    if name in _REFUSED_TOOLS:
+    if _blocked_tool(name):
         return {
             "error": (
                 "That action is not available in this chat. "
-                "Holds wait for confirmation, and payment happens on the checkout page."
+                "The assistant can prepare a confirmation for this passenger's own hold, checkout, or unpaid cancellation. "
+                "It cannot change the account, take payment, refund a paid booking, send email, or use admin tools."
             )
         }
     try:
@@ -412,10 +569,15 @@ def run_tool(db: Session, user: User, name: str, arguments: dict, locale: str) -
         if name == "list_saved_passengers":
             PassengerArgs.model_validate(arguments)
             return saved_passengers(db, user)
+        if name == "list_my_bookings":
+            BookingListArgs.model_validate(arguments)
+            return list_my_bookings(db, user)
         if name == "prepare_hold":
             return prepare_hold(db, user, HoldArgs.model_validate(arguments), locale)
         if name == "prepare_checkout":
             return prepare_checkout(db, user, CheckoutArgs.model_validate(arguments), locale)
+        if name == "prepare_cancel":
+            return prepare_cancel(db, user, CancelArgs.model_validate(arguments), locale)
     except ValidationError:
         return {"error": "Those arguments are not valid. Check the types and try again."}
     except HTTPException as error:

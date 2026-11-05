@@ -1,4 +1,4 @@
-"""One prepared hold or payment per passenger, waiting for a real confirmation.
+"""One prepared hold, cancellation, or checkout per passenger, waiting for a real confirmation.
 
 The action keeps the idempotency key that the booking or Stripe call will
 use, so a second click does the work once. Memory is enough here: the API
@@ -25,6 +25,7 @@ class PendingAction:
     created_at: float = field(default_factory=time.time)
     cancelled: bool = False
     done: bool = False
+    running: bool = False
     result: dict | None = None
 
 
@@ -91,9 +92,27 @@ class PendingStore:
                 del self._open[user_id]
             return True
 
+    def try_start(self, action: PendingAction) -> str:
+        """Let one confirm run. A second caller does not start the work again."""
+        with self._lock:
+            if action.cancelled:
+                return "cancelled"
+            if action.done:
+                return "done"
+            if action.running:
+                return "running"
+            action.running = True
+            return "started"
+
+    def abort_start(self, action: PendingAction) -> None:
+        with self._lock:
+            if not action.done:
+                action.running = False
+
     def mark_done(self, action: PendingAction, result: dict) -> None:
         with self._lock:
             action.done = True
+            action.running = False
             action.result = result
             if self._open.get(action.user_id) == action.action_id:
                 del self._open[action.user_id]

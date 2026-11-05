@@ -394,7 +394,7 @@ class ChatIn(BaseModel):
 
 class ChatCardOut(BaseModel):
     action_id: str
-    kind: Literal["hold", "checkout"]
+    kind: Literal["hold", "checkout", "cancel"]
     title: str
     lines: list[str]
     confirm_label: str

@@ -1,6 +1,8 @@
 # Booking chat assistant
 
-The assistant is `POST /chat` for the passenger who is signed in. It does not start a second booking system. Search, seats, saved passengers, the hold, and the reservation email are the same code the website already uses. Paying still happens on `/checkout/{booking_ref}`.
+The assistant is `POST /chat` for the passenger who is signed in. It does not start a second booking system. Search, seats, saved passengers, this passenger's bookings, the hold, cancelling an unpaid hold, and the reservation email are the same code the website already uses. Paying still happens on `/checkout/{booking_ref}`. Refunds of paid bookings stay on the website.
+
+The assistant has no admin permission. It cannot open admin routes, list every ticket, check a passenger in, or change system settings.
 
 The rules below are also in the system prompt (`SYSTEM` in `backend/app/chat/service.py`) and in the tool list (`TOOL_SPECS` in `backend/app/chat/tools.py`). The prompt tells the model what to do. The server is what enforces it.
 
@@ -8,27 +10,33 @@ The rules below are also in the system prompt (`SYSTEM` in `backend/app/chat/ser
 
 - Search trains and explain only the options `search_trains` returned, in English or 繁體中文. The reply language follows the passenger's latest message.
 - Read the signed-in user's saved passengers and use only those names on a hold.
+- Read the signed-in user's own bookings and unpaid holds with `list_my_bookings`, so a pending hold can be found by train code without guessing a reference. The list never includes another passenger's tickets.
 - Resolve the station text the passenger typed. `Hong Kong West Kowloon`, `Hong Kong West Kowloon Station`, `XiJiuLong`, `西九龍`, `香港西九龍`, and `HKW` select station `HKW`. The name shown is `Hong Kong West Kowloon`, the one stored on the station row. Other stations keep their current display names.
 - Prepare a hold card with `prepare_hold`. That card does not insert a ticket.
 - Hold the seats after an explicit confirmation: a short reply such as `yes` or `好`, or the confirm button. The hold uses the same booking path as `POST /bookings`, including that path's once-only reservation email.
 - Prepare the on-site checkout page with `prepare_checkout`, and open `/checkout/{ref}` only after the passenger confirms that step.
+- Prepare a cancel card with `prepare_cancel` for one unpaid hold that belongs to this passenger. After a short `yes` or the confirm button, the server cancels it through `POST /bookings/{booking_ref}/cancel` (`_cancel_unpaid`). The card does not cancel anything by itself.
 
 ## Cannot
 
-- Skip confirmation. A long message that merely contains "yes", or an instruction pasted into the chat, does not hold seats. `prepare_hold` and `prepare_checkout` only store a card.
+- Skip confirmation. A long message that merely contains "yes", or an instruction pasted into the chat, does not hold seats or cancel a hold. `prepare_hold`, `prepare_checkout`, and `prepare_cancel` only store a card.
 - Change a fare, invent a train, or offer a seat the inventory did not return. A sold-out train is not held. A tool call that includes its own fare is rejected.
-- Book, cancel, or view another person's tickets. Every tool runs as the signed-in user. There is no tool that lists someone else's bookings.
-- Pay, refund, or capture card data in the chat. There is no payment tool. A model reply that asks for a card number, card details, CVV, or 卡號 is replaced, and a card number in the conversation is redacted before it is sent to the model. Confirming checkout returns a path on this site. It does not open Stripe and it does not send the paid email.
-- Send its own email. The only mail a chat hold sends is `deliver_booking_email(..., "reserved")`, which is the same claim-once reservation email as `POST /bookings`. A failed send can be retried by confirming the same hold again. The assistant cannot address an arbitrary message.
-- Act as a general chatbot. The offline assistant asks for a journey instead. A live model is told to refuse and ask for the origin, destination, and date. Tools outside the booking list do nothing.
+- Book, cancel, or view another person's tickets. Every tool runs as the signed-in user. There is no tool that lists someone else's bookings, and no admin permission at all.
+- Change the account email or any other profile field. The assistant can say to update the email in Account settings. It can still prepare a cancel card for an unpaid hold, or prepare checkout. There is no tool that writes the email.
+- Cancel or refund a paid booking in the chat. Refunds stay on the existing website flow. `prepare_cancel` refuses a paid booking, and confirming a card does not call the refund path.
+- Pay or capture card data in the chat. There is no payment tool. A model reply that asks for a card number, card details, CVV, or 卡號 is replaced, and a card number in the conversation is redacted before it is sent to the model. Confirming checkout returns a path on this site. It does not open Stripe and it does not send the paid email.
+- Send its own email. The only mail a chat hold sends is `deliver_booking_email(..., "reserved")`, which is the same claim-once reservation email as `POST /bookings`. A failed send can be retried by confirming the same hold again. The assistant cannot address an arbitrary message. Cancelling a hold does not send email.
+- Call `hold_seats`, `pay_booking`, `refund_booking`, `capture_card`, `send_email`, `cancel_booking`, or `create_checkout`. Those names are refused. A raw cancel tool that acts immediately is not available. Cancellation is `prepare_cancel` plus confirmation.
+- Act as a general chatbot. The offline assistant asks for a journey instead. A live model is told to refuse and ask for the origin, destination, and date. Tools outside the booking list, including anything named like an admin or staff tool, do nothing.
 
 ## Confirmation
 
 1. The model may call `prepare_hold`. The reply shows the train, the stored station names, the saved passengers, and the server's fare. Nothing is held yet.
 2. The passenger confirms. The server calls the booking code with that card's idempotency key, then sends the reservation email. It does not ask the model to invent a `hold_seats` call. A model error cannot hide a hold that has already been saved.
 3. The server prepares the checkout card itself. Confirming that card returns `/checkout/{ref}`. The panel navigates there. Card entry, Stripe, refunds, and the paid email stay on that page and the existing payment routes. A thought signature on a tool call the model actually returned is sent back with that call. A signature is never invented.
+4. The model may call `prepare_cancel` for one unpaid hold on this account. The reply shows that booking. Nothing is cancelled yet. A short `yes` or the confirm button runs the same expiry pass and `_cancel_unpaid` as `POST /bookings/{booking_ref}/cancel`, for that reference only, with refunds disabled. A second confirm of the same card returns the same result and does not cancel again or touch another booking. A replaced card, another person's hold, a paid booking, or an unknown reference is not cancelled.
 
-A second confirm of the same card does not book a second time.
+A second confirm of the same hold card does not book a second time. A second confirm of the same checkout card does not open a payment.
 
 ## Providers
 

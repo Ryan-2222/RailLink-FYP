@@ -221,7 +221,7 @@ export interface ChatTurn {
 
 export interface ChatCard {
   action_id: string
-  kind: 'hold' | 'checkout'
+  kind: 'hold' | 'checkout' | 'cancel'
   title: string
   lines: string[]
   confirm_label: string

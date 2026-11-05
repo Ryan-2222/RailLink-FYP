@@ -10,9 +10,10 @@ import { ChatIcon, XIcon } from '@/components/icons'
 import { Button, cx } from '@/components/ui'
 
 /**
- * The assistant can search and book, but only as the person who is signed in.
- * Confirming payment leaves this panel for the in-app checkout page.
- * Card numbers are never collected here.
+ * The assistant can search, hold, and cancel an unpaid hold, but only as the
+ * person who is signed in, and only after they confirm. Confirming payment
+ * leaves this panel for the in-app checkout page. Card numbers and the
+ * account email are never collected here.
  *
  * The shell owns `open` so the top bar can toggle the panel and make room for
  * it. From 1280px the panel docks beside the page. Below that it covers the
@@ -51,14 +52,21 @@ export function ChatPanel({
   if (!session) return null
 
   const apply = async (reply: ChatReply) => {
+    const previous = card
     setMessages((current) => [...current, { role: 'assistant', content: reply.reply }])
     setCard(reply.card)
     if (reply.hold?.hold_expires_at) rememberHold(session.userId, reply.hold)
+    const released = previous?.kind === 'cancel' && reply.booking_ref && !reply.hold ? reply.booking_ref : null
+    if (released) holdStore.remove(released)
     const next = checkoutPath(reply)
     if (reply.booking_ref || next) {
       // The order list was loaded before this hold existed. Refresh it before
       // opening checkout, or that page thinks the booking belongs to someone else.
       await qc.invalidateQueries({ queryKey: ['bookings'] }).catch(() => undefined)
+    }
+    if (released) {
+      await qc.invalidateQueries({ queryKey: ['search'] }).catch(() => undefined)
+      await qc.invalidateQueries({ queryKey: ['seats'] }).catch(() => undefined)
     }
     if (next) {
       setOpen(false)
@@ -134,7 +142,7 @@ export function ChatPanel({
             </span>
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-slate-900">RailLink assistant</p>
-              <p className="text-xs text-slate-600">English or 繁體中文 · confirms before booking</p>
+              <p className="text-xs text-slate-600">English or 繁體中文 · confirms before it changes a booking</p>
             </div>
             <button
               type="button"
@@ -149,7 +157,7 @@ export function ChatPanel({
           <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 px-4 py-4" aria-live="polite">
             {messages.length === 0 && (
               <p className="text-sm text-slate-600">
-                Ask for a train and a saved passenger. I will check with you before holding seats. Payment opens on the checkout page, not here.
+                Ask for a train, a saved passenger, or to cancel an unpaid hold. I will check with you before holding or cancelling seats. Payment and account email stay outside this chat.
               </p>
             )}
             {messages.map((message, index) => (

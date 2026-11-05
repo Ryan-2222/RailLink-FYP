@@ -512,9 +512,15 @@ def test_the_prompt_tools_and_page_limit_match_the_design():
         "search_trains",
         "list_seats",
         "list_saved_passengers",
+        "list_my_bookings",
         "prepare_hold",
         "prepare_checkout",
+        "prepare_cancel",
     }
+    assert "no admin permission" in prompt
+    assert "account email" in prompt
+    assert "prepare_cancel" in prompt
+    assert "list_my_bookings" in prompt
     search = next(tool for tool in TOOL_SPECS if tool["function"]["name"] == "search_trains")
     assert "XiJiuLong" in search["function"]["description"]
     assert "西九龍" in search["function"]["description"]
@@ -537,6 +543,9 @@ def test_the_prompt_tools_and_page_limit_match_the_design():
     assert redact_pan("my card is 4242 4242 4242 4242 thanks") == "my card is [redacted] thanks"
     assert redact_pan("travel on 2026-10-21") == "travel on 2026-10-21"
     root = Path(__file__).resolve().parents[2]
+    doc = (root / "docs/booking-chat-assistant.md").read_text().lower()
+    for phrase in ("prepare_cancel", "list_my_bookings", "account email", "no admin permission", "unpaid hold"):
+        assert phrase in doc
     endpoints = (root / "frontend/src/lib/api/endpoints.ts").read_text()
     web_nginx = (root / "frontend/nginx.conf").read_text()
     replica_nginx = (root / "deploy/replicas/nginx.conf").read_text()
@@ -692,3 +701,105 @@ def test_a_real_tool_call_keeps_the_thought_signature_the_model_returned(monkeyp
     assert sent["tool_calls"][0]["extra_content"] == extra
     assert sent["tool_calls"][0]["function"]["name"] == "search_trains"
     assert "hold_seats" not in json.dumps(sent)
+
+
+def test_fake_provider_cancels_the_named_hold_and_does_not_change_email():
+    provider = FakeProvider()
+    first = provider.complete(
+        [
+            {"role": "system", "content": "The passenger is writing in English."},
+            {"role": "user", "content": "I have a pending G6531 seat hold but my email is wrong."},
+        ],
+        [],
+    )
+    assert first.tool_calls == []
+    reply = (first.content or "").lower()
+    assert "account" in reply
+    assert "email" in reply
+    assert "cancel" in reply
+    assert "update_email" not in reply
+
+    asked = provider.complete(
+        [
+            {"role": "system", "content": "The passenger is writing in English."},
+            {"role": "user", "content": "I have a pending G6531 seat hold but my email is wrong."},
+            {"role": "assistant", "content": first.content},
+            {"role": "user", "content": "can you help me to cancel it?"},
+        ],
+        [],
+    )
+    assert asked.tool_calls[0].name == "list_my_bookings"
+    listed = {
+        "bookings": [
+            {
+                "booking_ref": "RL-AAA111",
+                "status": "reserved",
+                "train_code": "G6531",
+                "origin": "Hong Kong West Kowloon",
+                "destination": "Futian",
+            },
+            {
+                "booking_ref": "RL-BBB222",
+                "status": "reserved",
+                "train_code": "G1001",
+                "origin": "Futian",
+                "destination": "Humen",
+            },
+            {
+                "booking_ref": "RL-CCC333",
+                "status": "paid",
+                "train_code": "G6531",
+                "origin": "Hong Kong West Kowloon",
+                "destination": "Futian",
+            },
+        ]
+    }
+    chosen = provider.complete(
+        [
+            {"role": "system", "content": "The passenger is writing in English."},
+            {"role": "user", "content": "I have a pending G6531 seat hold but my email is wrong."},
+            {"role": "assistant", "content": first.content},
+            {"role": "user", "content": "can you help me to cancel it?"},
+            {
+                "role": "assistant",
+                "tool_calls": [{"id": "call_1", "function": {"name": "list_my_bookings", "arguments": "{}"}}],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": json.dumps(listed)},
+        ],
+        [],
+    )
+    assert chosen.tool_calls[0].name == "prepare_cancel"
+    assert chosen.tool_calls[0].arguments == {"booking_ref": "RL-AAA111"}
+
+    ambiguous = dict(listed)
+    ambiguous["bookings"] = [
+        *listed["bookings"],
+        {
+            "booking_ref": "RL-DDD444",
+            "status": "reserved",
+            "train_code": "G6531",
+            "origin": "Hong Kong West Kowloon",
+            "destination": "Futian",
+        },
+    ]
+    unsure = provider.complete(
+        [
+            {"role": "user", "content": "can you help me to cancel the G6531 hold?"},
+            {
+                "role": "assistant",
+                "tool_calls": [{"id": "call_1", "function": {"name": "list_my_bookings", "arguments": "{}"}}],
+            },
+            {"role": "tool", "tool_call_id": "call_1", "content": json.dumps(ambiguous)},
+        ],
+        [],
+    )
+    assert unsure.tool_calls == []
+    assert "RL-AAA111" in (unsure.content or "")
+    assert "RL-DDD444" in (unsure.content or "")
+
+    direct = provider.complete(
+        [{"role": "user", "content": "Cancel unpaid hold RL-ABC123"}],
+        [],
+    )
+    assert direct.tool_calls[0].name == "prepare_cancel"
+    assert direct.tool_calls[0].arguments == {"booking_ref": "RL-ABC123"}

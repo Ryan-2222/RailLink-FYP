@@ -191,11 +191,12 @@ def _choose_seats(text: str, free: list[dict], count: int) -> list[str] | None:
 
 def _help(chinese: bool) -> str:
     if chinese:
-        return "你可以說「明天從香港西九龍到福田，用已儲存的乘客訂第一班車」。鎖定座位和付款之前，我都會先問你一聲。"
+        return "你可以說「明天從香港西九龍到福田，用已儲存的乘客訂第一班車」，或取消一個未付款預留。鎖定、取消和付款之前，我都會先問你一聲。"
     return (
         "Tell me the stations, the date, and who is travelling. For example: "
         "book the first train from Hong Kong West Kowloon to Futian tomorrow "
-        "for my saved passenger. I will ask before holding seats or opening payment."
+        "for my saved passenger. I can also cancel an unpaid hold. "
+        "I will ask before holding seats, cancelling a hold, or opening payment."
     )
 
 
@@ -263,6 +264,116 @@ def _hold_question(chinese: bool, hold: dict) -> str:
     return f"I can hold these seats, but they are not held yet. Reply yes, or use the button.\n{lines}"
 
 
+def _wants_cancel(text: str) -> bool:
+    return bool(re.search(r"\bcancel\b|取消", text, re.IGNORECASE))
+
+
+def _wants_email_change(text: str) -> bool:
+    has_email = bool(re.search(r"\be-?mail\b|電郵|郵箱|邮箱", text, re.IGNORECASE))
+    has_change = bool(re.search(r"wrong|incorrect|change|update|fix|錯|更改|不對|不对", text, re.IGNORECASE))
+    return has_email and has_change
+
+
+def _conversation(messages: list[dict]) -> str:
+    return "\n".join(
+        str(message.get("content") or "")
+        for message in messages
+        if message.get("role") in {"user", "assistant"} and message.get("content")
+    )
+
+
+def _booking_refs(text: str) -> list[str]:
+    found: list[str] = []
+    for match in re.finditer(r"\b(RL-[0-9A-F]+)\b", text, re.IGNORECASE):
+        ref = match.group(1).upper()
+        if ref not in found:
+            found.append(ref)
+    return found
+
+
+def _mentions_train_code(text: str) -> bool:
+    return bool(re.search(r"\b[A-Za-z]\d{3,5}\b", text))
+
+
+def _pick_hold(text: str, bookings: list[dict]) -> str | None:
+    """One unpaid hold the passenger actually named. Do not guess among several."""
+    reserved = [row for row in bookings if row.get("status") == "reserved"]
+    refs = _booking_refs(text)
+    if refs:
+        named = [row for row in reserved if str(row.get("booking_ref", "")).upper() in set(refs)]
+        if len(named) == 1:
+            return str(named[0]["booking_ref"])
+        if len(named) > 1:
+            return None
+        if len(refs) == 1:
+            return refs[0]
+        return None
+    mentioned = []
+    for row in reserved:
+        codes = [part.strip() for part in str(row.get("train_code") or "").split("·") if part.strip()]
+        if any(re.search(rf"\b{re.escape(code)}\b", text, re.IGNORECASE) for code in codes):
+            mentioned.append(row)
+    if len(mentioned) == 1:
+        return str(mentioned[0]["booking_ref"])
+    if len(mentioned) > 1:
+        return None
+    if _mentions_train_code(text):
+        return None
+    if len(reserved) == 1:
+        return str(reserved[0]["booking_ref"])
+    return None
+
+
+def _email_settings(chinese: bool) -> str:
+    if chinese:
+        return (
+            "我不能在聊天裡查看或更改帳戶電郵。請到帳戶設定更新。"
+            "未付款的預留仍可以取消，或前往結帳。"
+        )
+    return (
+        "I can't view or change your account email in this chat. "
+        "Update it in Account settings. "
+        "I can still cancel an unpaid hold or continue to checkout."
+    )
+
+
+def _which_hold(chinese: bool, bookings: list[dict]) -> str:
+    reserved = [row for row in bookings if row.get("status") == "reserved"]
+    if not reserved:
+        if chinese:
+            return "這個帳戶沒有未付款的預留可以取消。已付款的訂單要在網站上申請退款。我也不能在聊天裡更改帳戶電郵。"
+        return (
+            "This account has no unpaid hold to cancel. "
+            "A paid booking is refunded on the website, not in this chat. "
+            "I also can't change your account email here."
+        )
+    lines = [
+        f"{row.get('booking_ref')} · {row.get('train_code')} · {row.get('origin')} → {row.get('destination')}"
+        for row in reserved
+    ]
+    joined = "\n".join(lines)
+    if chinese:
+        return f"你有多於一個未付款預留。請告訴我訂單編號，我才會準備取消確認。\n{joined}"
+    return (
+        "You have more than one unpaid hold. Tell me the booking reference "
+        "and I will prepare the cancellation.\n" + joined
+    )
+
+
+def _cancel_question(chinese: bool, cancel: dict, *, email: bool) -> str:
+    lines = "\n".join(cancel.get("summary") or [])
+    if chinese:
+        body = f"我可以取消下面的未付款預留，但現在還沒有取消。請回覆「好」，或按按鈕確認。\n{lines}"
+    else:
+        body = (
+            "I can cancel this unpaid hold, but it is not cancelled yet. "
+            "Reply yes, or use the button.\n" + lines
+        )
+    if not email:
+        return body
+    return _email_settings(chinese) + "\n\n" + body
+
+
 def _pay_question(chinese: bool, checkout: dict) -> str:
     lines = "\n".join(checkout.get("summary") or [])
     if chinese:
@@ -305,6 +416,10 @@ class FakeProvider:
             return ModelTurn(content=_hold_question(chinese, hold))
         if hold and hold.get("error") and not held:
             return ModelTurn(content=_explain(chinese, str(hold["error"])))
+
+        cancel_turn = self._cancel_turn(chinese, messages, payloads, user_text)
+        if cancel_turn is not None:
+            return cancel_turn
 
         search = next((payload for name, payload in reversed(payloads) if name == "search_trains"), None)
         passengers = next((payload for name, payload in reversed(payloads) if name == "list_saved_passengers"), None)
@@ -376,6 +491,39 @@ class FakeProvider:
                 "passenger_names": chosen_names,
             },
         )
+
+    def _cancel_turn(
+        self,
+        chinese: bool,
+        messages: list[dict],
+        payloads: list[tuple[str, dict]],
+        user_text: str,
+    ) -> ModelTurn | None:
+        cancel = next((payload for name, payload in reversed(payloads) if name == "prepare_cancel"), None)
+        if cancel and cancel.get("status") == "awaiting_confirmation":
+            return ModelTurn(content=_cancel_question(chinese, cancel, email=_wants_email_change(user_text)))
+        if cancel and cancel.get("error"):
+            return ModelTurn(content=_explain(chinese, str(cancel["error"])))
+        if _wants_cancel(user_text):
+            return self._plan_cancel(chinese, _conversation(messages), payloads)
+        if _wants_email_change(user_text) and not payloads:
+            return ModelTurn(content=_email_settings(chinese))
+        return None
+
+    def _plan_cancel(self, chinese: bool, conversation: str, payloads: list[tuple[str, dict]]) -> ModelTurn:
+        listed = next((payload for name, payload in reversed(payloads) if name == "list_my_bookings"), None)
+        refs = _booking_refs(conversation)
+        if listed is None and len(refs) == 1:
+            return self._call("prepare_cancel", {"booking_ref": refs[0]})
+        if listed is None:
+            return self._call("list_my_bookings", {})
+        if listed.get("error"):
+            return ModelTurn(content=_explain(chinese, str(listed["error"])))
+        bookings = listed.get("bookings") if isinstance(listed.get("bookings"), list) else []
+        chosen = _pick_hold(conversation, bookings)
+        if not chosen:
+            return ModelTurn(content=_which_hold(chinese, bookings))
+        return self._call("prepare_cancel", {"booking_ref": chosen})
 
     def _call(self, name: str, arguments: dict) -> ModelTurn:
         self._n += 1

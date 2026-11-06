@@ -6,9 +6,11 @@ where they get off, so the same seat can be sold again on a later hop. That
 overlap is the same rule as inventory.py. Holds and cancellations are not sales.
 
 The booking pool uses READ COMMITTED. This report runs several statements, so
-it switches the connection to REPEATABLE READ and puts it back afterwards.
-InnoDB then serves every statement from one snapshot, and the next booking
-still sees committed rows.
+one connection is switched to REPEATABLE READ for those reads and put back
+afterwards. InnoDB then serves every statement from one snapshot, and the next
+booking still sees committed rows. The connection stays checked out until the
+level is restored, including when a query fails. Committing a session after
+SET SESSION would return that connection to the pool still on REPEATABLE READ.
 """
 
 from datetime import date, datetime
@@ -143,31 +145,38 @@ def utc_today(db: Session) -> date:
 
 
 def build_analytics(db: Session, from_date: date, to_date: date) -> AnalyticsOut:
-    _repeatable_read(db)
+    # A Session commit releases its connection. The four reads share one
+    # connection taken from the same pool, then that connection is closed.
+    connection = db.get_bind().connect()
     try:
-        params = {"from_date": from_date, "to_date": to_date}
-        segments = db.execute(text(_SEGMENTS_SQL), params).mappings().all()
-        days = db.execute(text(_DAYS_SQL), params).mappings().all()
-        pairs = db.execute(text(_PAIRS_SQL), params).mappings().all()
-        statuses = db.execute(text(_STATUS_SQL), params).mappings().all()
-        return _assemble(segments, days, pairs, statuses, from_date, to_date)
+        _set_isolation(connection, "REPEATABLE READ")
+        try:
+            params = {"from_date": from_date, "to_date": to_date}
+            segments = connection.execute(text(_SEGMENTS_SQL), params).mappings().all()
+            days = connection.execute(text(_DAYS_SQL), params).mappings().all()
+            pairs = connection.execute(text(_PAIRS_SQL), params).mappings().all()
+            statuses = connection.execute(text(_STATUS_SQL), params).mappings().all()
+            return _assemble(segments, days, pairs, statuses, from_date, to_date)
+        finally:
+            _set_isolation(connection, "READ COMMITTED")
     finally:
-        _read_committed(db)
+        connection.close()
 
 
-def _repeatable_read(db: Session) -> None:
-    # SET SESSION applies to the next transaction. Commit the statement that
-    # changes it, then the four reads share one snapshot.
-    db.rollback()
-    db.execute(text("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
-    db.commit()
+def _set_isolation(connection, level: str) -> None:
+    """Set the session isolation level on a connection that stays checked out.
 
-
-def _read_committed(db: Session) -> None:
-    # Bookings depend on READ COMMITTED. This connection goes back to the pool.
-    db.rollback()
-    db.execute(text("SET SESSION TRANSACTION ISOLATION LEVEL READ COMMITTED"))
-    db.commit()
+    MySQL only applies the new level to the next transaction, and SQLAlchemy
+    will not change it while a transaction is already open. Roll back the
+    snapshot (the report does not write), then let the dialect issue
+    SET SESSION. Closing the connection resets the level again, so a failure
+    while restoring still returns READ COMMITTED to the pool.
+    """
+    if connection.dialect.name != "mysql":
+        return
+    if connection.in_transaction():
+        connection.rollback()
+    connection.execution_options(isolation_level=level)
 
 
 def _assemble(segment_rows, day_rows, pair_rows, status_rows, from_date: date, to_date: date) -> AnalyticsOut:

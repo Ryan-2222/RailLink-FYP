@@ -924,7 +924,13 @@ def cancel(
     return _cancel_unpaid(booking_ref, db, user)
 
 
-def _cancel_unpaid(booking_ref: str, db: Session, user: User) -> BookingOut:
+def _cancel_unpaid(
+    booking_ref: str,
+    db: Session,
+    user: User,
+    *,
+    allow_refund: bool = True,
+) -> BookingOut:
     statuses = [
         row[0]
         for row in db.query(Ticket.status)
@@ -944,6 +950,8 @@ def _cancel_unpaid(booking_ref: str, db: Session, user: User) -> BookingOut:
     )
     # Ask Stripe before releasing a hold that already started checkout. A
     # succeeded charge is refunded. If Stripe cannot be read, the seats stay.
+    # allow_refund only blocks a ticket that is already paid. A reserved hold
+    # whose Checkout Session succeeded is still settled here.
     if session_ids and (reserved_hold or dropped_unrefunded):
         db.rollback()
         try:
@@ -994,6 +1002,14 @@ def _cancel_unpaid(booking_ref: str, db: Session, user: User) -> BookingOut:
         return reply
     schedule_ids = [ticket.schedule_id for ticket in tickets]
     if any(ticket.status == "paid" for ticket in tickets):
+        # The website refunds here. Chat passes allow_refund=False so a paid
+        # booking cannot be refunded from the assistant.
+        if not allow_refund:
+            db.rollback()
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                "Paid bookings cannot be cancelled in this chat. Refunds stay on the website.",
+            )
         result = _refund_paid(db, tickets, booking)
         invalidate_schedules(schedule_ids)
         return result

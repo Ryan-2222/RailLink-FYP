@@ -76,8 +76,13 @@ def _redis(monkeypatch, client, key="booking:worker:heartbeat"):
     monkeypatch.setattr("app.health.time.time", lambda: NOW)
 
 
-def test_health_stays_a_plain_ok():
-    assert health() == {"ok": True}
+def test_health_says_this_process_is_up():
+    # /health names the process so a load balancer can be checked. The old
+    # exact {"ok": True} comparison was left behind when that field was added.
+    body = health()
+    assert body["ok"] is True
+    assert set(body) == {"ok", "instance"}
+    assert isinstance(body["instance"], str) and body["instance"]
 
 
 def test_health_routes_are_registered():

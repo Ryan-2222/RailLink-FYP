@@ -11,6 +11,7 @@ from app.config import settings
 from app.db import Base, engine
 from app import models  # noqa: F401  — register tables with Base.metadata
 from app.clock import router as clock_router
+from app.demo_window import demo_window_loop, refresh_demo_window
 from app.health import readiness
 from app.hold_expiry import hold_expiry_loop
 from app.routers import admin, analytics, auth, bookings, chat, journeys, me, schedules, stations, stripe_webhook, traffic, waiting
@@ -31,15 +32,21 @@ def _wait_for_db() -> None:
 async def lifespan(_app: FastAPI):
     _wait_for_db()
     Base.metadata.create_all(bind=engine)
+    # An old volume's seed dates stay where they were. Fill today and the
+    # next six days before the first search, without deleting bookings.
+    refresh_demo_window()
     expiry_task = asyncio.create_task(hold_expiry_loop())
+    window_task = asyncio.create_task(demo_window_loop())
     try:
         yield
     finally:
         expiry_task.cancel()
-        try:
-            await expiry_task
-        except asyncio.CancelledError:
-            pass
+        window_task.cancel()
+        for task in (expiry_task, window_task):
+            try:
+                await task
+            except asyncio.CancelledError:
+                pass
 
 
 app = FastAPI(

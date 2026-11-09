@@ -2,6 +2,11 @@
 -- Passwords (bcrypt): admin123 / user12345
 -- Schedules: today + next 6 days, one run per train per day.
 --
+-- Safe to run again on a volume that was seeded on an earlier day.
+-- Missing runs for today and the next 6 days are inserted. Bookings, users,
+-- and runs that already exist are left in place. The API does the same
+-- insert on startup (see backend/app/demo_window.py).
+--
 -- Stopping patterns (fare_from_origin is cumulative from the first stop):
 --   G6531  Hong Kong West Kowloon - Futian - ShenZhenbei - Humen - GuangZhouNan
 --   G6532  GuangZhouNan - Humen - ShenZhenbei - Futian - Hong Kong West Kowloon

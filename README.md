@@ -100,10 +100,24 @@ docker compose down -v
 docker compose up --build
 ```
 
-The seed covers seven days from the day the volume was created. To add runs for the current week without deleting bookings:
+Demo trains stay on today and the next 6 days. The first seed uses `CURDATE()`. After that, the API inserts any missing demo runs for that window when it starts, and again about once an hour, using the database clock. It does not delete users, bookings, or older runs, and it does not rewrite a run that is already there.
+
+To fill that window on a database that is already running, without recreating the volume:
+
+```bash
+docker compose restart api
+```
+
+Or re-apply the same seed. It is safe to run more than once:
 
 ```bash
 docker exec -i fyp-mysql mysql -urailway -prailway railway < database/02_seed.sql
+```
+
+From `backend/`, with `DATABASE_URL` pointing at that database:
+
+```bash
+python -m app.demo_window
 ```
 
 ## Stripe test mode
@@ -135,7 +149,7 @@ Search by station name or code. Seeded runs:
 
 Hong Kong West Kowloon is station `HKW`. `XiJiuLong`, `西九龍`, `香港西九龍`, West Kowloon, and the older wording `Hong Kong West Kowloon Station` still find it.
 
-Any earlier stop to any later stop on the same run is bookable, so `FTN` → `Humen` finds G6531 and charges the fare for that segment only. Use today's date. The seed covers seven days.
+Any earlier stop to any later stop on the same run is bookable, so `FTN` → `Humen` finds G6531 and charges the fare for that segment only. Use today's date. Demo runs cover today and the next 6 days, including on a volume created earlier.
 
 In Swagger: login → Authorize → `Bearer <access_token>`.
 

@@ -1,5 +1,7 @@
 -- Connecting trains for one-change journeys. Safe to run more than once.
 -- Fresh databases also get these rows from 02_seed.sql.
+-- The API refresh (backend/app/demo_window.py) inserts these trains for
+-- today and the next 6 days as well, without deleting bookings.
 --
 --   docker exec -i fyp-mysql mysql -urailway -prailway railway < database/04_transfer_services.sql
 

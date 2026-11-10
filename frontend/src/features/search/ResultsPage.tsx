@@ -291,7 +291,9 @@ export function ResultsPage() {
                       aria-hidden="true"
                       className={cx(
                         ROW_GRID,
-                        'hidden border-b border-slate-200 bg-slate-50 py-2 text-xs font-semibold tracking-wide text-slate-600 uppercase',
+                        // `hidden` loses to the container `grid` rule, so the headings
+                        // stayed display:none on a wide board. The class sets display.
+                        'results-board-head border-b border-slate-200 bg-slate-50 py-2 text-xs font-semibold tracking-wide text-slate-600 uppercase',
                       )}
                     >
                       <span>Depart</span>

@@ -115,6 +115,22 @@
   padding-bottom: max(env(safe-area-inset-bottom), 0.5rem);
 }
 
+/*
+ * Journey column headings follow the results board, not the viewport.
+ * At 1440px the board is wide enough for the timetable columns (about 824px)
+ * while a `hidden` utility stays `display: none` and beats the container
+ * query that shows the grid. These rules set display themselves.
+ */
+.results-board-head {
+  display: none;
+}
+
+@container board (min-width: 50rem) {
+  .results-board-head {
+    display: grid;
+  }
+}
+
 @utility tap {
   min-height: 44px;
   min-width: 44px;

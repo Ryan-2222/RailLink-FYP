@@ -1,10 +1,7 @@
-from datetime import date, datetime, time, timedelta
-from decimal import Decimal
-
 from sqlalchemy.orm import Session
 
 from app.db import Base, SessionLocal, engine
-from app.models import Schedule, ScheduleStop, Station, Train, User
+from app.models import Station, User
 from app.security import hash_password
 
 STATIONS = [
@@ -120,67 +117,24 @@ def _station(db: Session, code: str, name: str) -> Station:
     return station
 
 
-def _train(db: Session, code: str, capacity: int) -> Train:
-    train = db.query(Train).filter(Train.code == code).first()
-    if train:
-        return train
-    train = Train(code=code, capacity=capacity)
-    db.add(train)
-    db.flush()
-    return train
-
-
-def _at(service_date: date, minutes: int | None) -> datetime | None:
-    if minutes is None:
-        return None
-    return datetime.combine(service_date, time.min) + timedelta(minutes=minutes)
-
-
-def _schedule(
-    db: Session,
-    train: Train,
-    service_date: date,
-    stations: dict[str, Station],
-    pattern: list[tuple[str, int | None, int | None, str]],
-) -> None:
-    exists = (
-        db.query(Schedule)
-        .filter(Schedule.train_id == train.id, Schedule.service_date == service_date)
-        .first()
-    )
-    if exists:
-        return
-    schedule = Schedule(train_id=train.id, service_date=service_date)
-    schedule.stops = [
-        ScheduleStop(
-            station_id=stations[code].id,
-            seq=seq,
-            arrive_at=_at(service_date, arrive_min),
-            depart_at=_at(service_date, depart_min),
-            fare_from_origin=Decimal(fare),
-        )
-        for seq, (code, arrive_min, depart_min, fare) in enumerate(pattern)
-    ]
-    db.add(schedule)
-
-
 def run() -> None:
+    """Create demo users and any missing runs for today and the next 6 days.
+
+    Existing schedules are left alone, including ones that already have
+    bookings. Station names are set to the names in STATIONS.
+    """
+    from app.demo_window import ensure_demo_schedules
+
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
         _user(db, "admin@example.com", "admin123", True)
         _user(db, "user@example.com", "user12345", False)
-
-        stations = {code: _station(db, code, name) for code, name in STATIONS}
-
-        today = date.today()
-        for train_code, (capacity, pattern) in PATTERNS.items():
-            train = _train(db, train_code, capacity)
-            for day in range(7):
-                _schedule(db, train, today + timedelta(days=day), stations, pattern)
-
+        for code, name in STATIONS:
+            _station(db, code, name)
+        added = ensure_demo_schedules(db)
         db.commit()
-        print("Seed OK. Logins:")
+        print(f"Seed OK. {added} new runs. Logins:")
         print("  admin@example.com / admin123")
         print("  user@example.com / user12345")
     finally:

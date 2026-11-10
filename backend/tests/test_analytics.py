@@ -19,9 +19,11 @@ import secrets
 from datetime import date, datetime, time
 from decimal import Decimal
 
+import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
+from app.analytics import build_analytics
 from app.db import SessionLocal, engine
 from app.main import app
 from app.models import Schedule, ScheduleStop, Ticket, Train, User
@@ -156,6 +158,7 @@ def test_the_default_window_is_seven_days(run):
 
 
 def test_analytics_restores_read_committed(run):
+    _assert_pool_is_read_committed()
     admin = _admin(run)
     response = admin["client"].get(
         "/admin/analytics",
@@ -163,7 +166,22 @@ def test_analytics_restores_read_committed(run):
         headers=admin["headers"],
     )
     assert response.status_code == 200, response.text
+    _assert_pool_is_read_committed()
 
+
+def test_a_failed_analytics_query_restores_read_committed(run, monkeypatch):
+    _assert_pool_is_read_committed()
+    monkeypatch.setattr("app.analytics._SEGMENTS_SQL", "SELECT missing_column FROM schedules")
+    db = SessionLocal()
+    try:
+        with pytest.raises(Exception):
+            build_analytics(db, date(2099, 5, 1), date(2099, 5, 1))
+    finally:
+        db.close()
+    _assert_pool_is_read_committed()
+
+
+def _assert_pool_is_read_committed() -> None:
     levels = []
     held = []
     try:
@@ -174,6 +192,7 @@ def test_analytics_restores_read_committed(run):
     finally:
         for conn in held:
             conn.close()
+    assert levels, "the pool should have connections to check"
     assert set(levels) == {"READ-COMMITTED"}
 
 

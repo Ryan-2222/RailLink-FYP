@@ -3,18 +3,23 @@
 Recreated on 22 Sep 2026 with `docker compose down -v && docker compose up -d`.
 The old volume is gone. Current database: `railway` on `localhost:3306`.
 
-## Schedules are not generated every day
+## Demo runs stay on the current week
 
-Nothing in the running API creates tomorrow's trains. The seed SQL inserts
-**one run per train for today and the next 6 days**, once, when the MySQL
-volume is empty. After that the rows just sit there.
+The seed SQL inserts **one run per demo train for today and the next 6 days**
+when the MySQL volume is first created. Those dates used to stay frozen, so a
+search after that week found nothing. The API now inserts any missing demo
+runs for the same window when it starts, and again about once an hour. It uses
+the database clock (`CURDATE()`). Existing runs are not rewritten, and users,
+bookings, and older dates stay. Re-applying `database/02_seed.sql` does the
+same insert. Further dates are still added with `POST /admin/schedules`.
 
 `schedules` has a unique key on `(train_id, service_date)`, so a train code
 can run **once on a given date**. A return journey needs its own train code
-(G6531 goes north, G6532 comes back). Further days are added through
-`POST /admin/schedules`, not by a daily job.
+(G6531 goes north, G6532 comes back).
 
-Loaded now: 4 trains × 7 days = **28 schedules**. G6551 adds 2 stops per day, so **98 stops**, **0 tickets**.
+The demo set is the trains in `02_seed.sql` (the through trains and the
+connecting pairs). Each has a run on each day of the window. Older days remain
+when the window moves forward, so the row count grows.
 
 ## What changed
 

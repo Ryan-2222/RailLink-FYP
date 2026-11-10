@@ -17,8 +17,9 @@ import { Button, cx } from '@/components/ui'
  *
  * The shell owns `open` so the top bar can toggle the panel and make room for
  * it. From 1280px the panel docks beside the page. Below that it covers the
- * right edge, and on a phone it is a full-height sheet. The launcher stays in
- * the top bar, including on a phone, so it does not cover the hold button.
+ * right edge, and on a phone it is a sheet that starts under the top bar.
+ * The header's close control stays clickable. The launcher stays in the top
+ * bar, including on a phone, so it does not cover the hold button.
  */
 export function ChatPanel({
   id,
@@ -131,8 +132,10 @@ export function ChatPanel({
           id={id}
           aria-label="Booking assistant"
           className={cx(
-            'fixed inset-0 z-50 flex flex-col bg-white print:hidden',
-            'md:inset-auto md:top-16 md:right-0 md:bottom-0 md:z-40 md:w-[25rem] md:border-l md:border-slate-200 md:shadow-xl',
+            // top-14 matches the phone header (h-14). inset-0 covered that
+            // header, so "Close booking assistant" received no clicks.
+            'fixed top-14 right-0 bottom-0 left-0 z-50 flex flex-col bg-white print:hidden',
+            'md:inset-auto md:top-16 md:right-0 md:bottom-0 md:left-auto md:z-40 md:w-[25rem] md:border-l md:border-slate-200 md:shadow-xl',
             'xl:top-0 xl:shadow-none',
           )}
         >

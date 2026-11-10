@@ -29,12 +29,13 @@ Demo login: `user@example.com` / `user12345`, admin `admin@example.com` / `admin
 
 With Compose on port 5173, `npx playwright install chromium` once, then `npm run e2e`. That test clicks through search and sign-in.
 
-The seed only covers seven days from when the database was created. To add
-runs for the current week without touching existing data, re-run the
-idempotent seed:
+Demo runs stay on today and the next 6 days. The API adds any missing ones
+when it starts, and does not delete bookings. If a search for today is empty
+because the volume was created earlier, restart the API or re-apply the seed:
 
 ```bash
-# from the repository root
+docker compose restart api
+# or, from the repository root
 docker exec -i fyp-mysql mysql -urailway -prailway railway < database/02_seed.sql
 ```
 
@@ -53,7 +54,7 @@ The same routes and the same markup serve every width. Only the arrangement chan
 
 | Width | Arrangement |
 | --- | --- |
-| Under 768px | One column, bottom tab bar, assistant as a full-screen sheet |
+| Under 768px | One column, bottom tab bar, assistant as a sheet under the header |
 | 768px and up | Top navigation, assistant as a panel over the right edge |
 | 1024px and up | Two panes: results with a filter rail, booking with a price column, tickets as list and pass, admin with a sidebar |
 | 1280px and up | Three panes on results and booking. The results list uses timetable columns once its pane is wide enough; otherwise each journey keeps its train and change on the card. The assistant docks beside the page instead of covering it |

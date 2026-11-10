@@ -26,7 +26,25 @@ export function AppShell() {
   const location = useLocation()
   const first = useRef(true)
   const [assistantOpen, setAssistantOpen] = useState(false)
+  const mobileAssistantRef = useRef<HTMLButtonElement>(null)
+  const desktopAssistantRef = useRef<HTMLButtonElement>(null)
+  const assistantWasOpen = useRef(false)
   useWalletSync()
+
+  // Opening moves focus into the panel. Closing returns it to the launcher
+  // that is actually on screen, including the phone header control.
+  useEffect(() => {
+    if (assistantOpen) {
+      assistantWasOpen.current = true
+      return
+    }
+    if (!assistantWasOpen.current) return
+    assistantWasOpen.current = false
+    const visible = [mobileAssistantRef.current, desktopAssistantRef.current].find(
+      (button) => button !== null && button.getClientRects().length > 0,
+    )
+    visible?.focus()
+  }, [assistantOpen])
 
   // Move focus to the new page's heading so screen readers announce it.
   useEffect(() => {
@@ -71,6 +89,7 @@ export function AppShell() {
           </NavLink>
           {session && (
             <button
+              ref={mobileAssistantRef}
               type="button"
               aria-expanded={assistantOpen}
               aria-controls={ASSISTANT_ID}
@@ -97,6 +116,7 @@ export function AppShell() {
               {session && (
                 <li>
                   <button
+                    ref={desktopAssistantRef}
                     type="button"
                     aria-expanded={assistantOpen}
                     aria-controls={ASSISTANT_ID}

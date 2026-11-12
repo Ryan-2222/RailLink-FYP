@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from 'react'
+import Constants from 'expo-constants'
 import { Platform } from 'react-native'
 import { normalizeApiBase } from '../../../shared/src/returnLink'
 import { plain } from './storage'
@@ -16,8 +17,10 @@ function emit() {
 export function defaultApiBase(): string {
   const fromEnv = process.env.EXPO_PUBLIC_API_BASE?.trim()
   if (fromEnv) return fromEnv.replace(/\/+$/, '')
-  // Android emulator reaches the host machine as 10.0.2.2. A real phone needs the LAN address.
-  if (Platform.OS === 'android') return 'http://10.0.2.2:8000'
+  // 10.0.2.2 is only the Android emulator's name for the computer.
+  // A real phone cannot use it, or 127.0.0.1. Set EXPO_PUBLIC_API_BASE to
+  // http://<LAN-IP>:8000, or save that address under Account. No /api suffix.
+  if (Platform.OS === 'android' && Constants.isDevice === false) return 'http://10.0.2.2:8000'
   return 'http://127.0.0.1:8000'
 }
 

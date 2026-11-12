@@ -19,7 +19,6 @@
     },
     "android": {
       "package": "hk.edu.hkbu.raillink",
-      "usesCleartextTraffic": true,
       "adaptiveIcon": {
         "backgroundColor": "#115e59",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -40,6 +39,14 @@
         {
           "cameraPermission": "Allow RailLink to scan ticket QR codes at the gate.",
           "recordAudioAndroid": false
+        }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
         }
       ]
     ]

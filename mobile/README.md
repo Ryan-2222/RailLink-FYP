@@ -31,11 +31,11 @@ Open the project in Expo Go, or press `a` for an Android emulator. The API addre
 | Android emulator | `http://10.0.2.2:8000` |
 | A real phone | `http://<your computer's LAN IP>:8000` |
 
-The phone build allows plain `http://` so a student project can talk to a laptop. Use HTTPS once the API is deployed.
+The phone build allows plain `http://` so a student project can talk to a laptop. Android gets that from the `expo-build-properties` plugin when you make a new native build; Expo Go already allows it. Put the computer's LAN address in `EXPO_PUBLIC_API_BASE` before you start Expo. Do not add `/api`. Use HTTPS once the API is deployed.
 
 Demo accounts (same as the API seed): `user@example.com` / `user12345`, admin `admin@example.com` / `admin123`.
 
-Stripe Checkout is the sandbox. Card `4242 4242 4242 4242`, any future date, any CVC. The API must have `STRIPE_SECRET_KEY=sk_test_...`. The phone sends `return_base` so Stripe can open `raillink://` (or the Expo Go `exp://` URL) instead of the website. The website does not send that parameter and still returns to `PUBLIC_APP_URL`.
+Stripe Checkout is the sandbox. Card `4242 4242 4242 4242`, any future date, any CVC. The API must have `STRIPE_SECRET_KEY=sk_test_...`. The phone sends `return_base` so Stripe can open the app again. A standalone build comes back to `raillink:///checkout/<ref>`. Expo Go comes back to its `exp://` address. The website does not send that parameter and still returns to `PUBLIC_APP_URL`.
 
 ## Tests
 

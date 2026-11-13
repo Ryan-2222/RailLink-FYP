@@ -19,10 +19,6 @@ import { colors } from '@/lib/theme'
 
 WebBrowser.maybeCompleteAuthSession()
 
-function stripeReturnBase() {
-  return returnBaseFrom(Linking.createURL('checkout'))
-}
-
 export default function CheckoutScreen() {
   const params = useLocalSearchParams<{ ref?: string; session_id?: string }>()
   const ref = one(params.ref)
@@ -110,14 +106,15 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
           api.confirmPayment(ctx.ref, sessionId).then(finish).catch(fail)
           return
         }
+        const redirect = Linking.createURL('checkout')
         api
-          .startCheckout(ctx.ref, ctx.payKey, stripeReturnBase())
+          .startCheckout(ctx.ref, ctx.payKey, returnBaseFrom(redirect))
           .then(async ({ url }) => {
             if (Platform.OS === 'web') {
               window.location.assign(url)
               return
             }
-            const result = await WebBrowser.openAuthSessionAsync(url, Linking.createURL('checkout'))
+            const result = await WebBrowser.openAuthSessionAsync(url, redirect)
             if (result.type === 'success') {
               const parsed = parseCheckoutReturn(result.url)
               if (parsed?.sessionId) {
@@ -128,7 +125,8 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
             }
             send({
               type: 'PAY_FAILED',
-              message: 'Stripe closed before payment finished. If you already paid, open Orders and refresh.',
+              message:
+                'Stripe closed before this phone could confirm the payment. The booking is confirmed when this screen sends the Stripe return, or when Stripe notifies the server.',
             })
           })
           .catch(fail)

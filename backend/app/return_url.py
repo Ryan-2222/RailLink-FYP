@@ -16,13 +16,16 @@ _APP_SCHEMES = {"raillink", "exp"}
 
 
 def _clean(raw: str) -> str:
-    if raw.endswith("://"):
+    # scheme:/// is an empty host. rstrip would turn raillink:/// into raillink:.
+    if raw.endswith("://") or raw.endswith(":///"):
         return raw
     return raw.rstrip("/")
 
 
 def _join(base: str, tail: str) -> str:
-    if base.endswith("://"):
+    # Keep scheme:// and scheme:/// so the Stripe URL still starts with the
+    # auth-session redirect. Android compares that prefix as a string.
+    if base.endswith("://") or base.endswith(":///"):
         return f"{base}{tail}"
     return f"{base.rstrip('/')}/{tail}"
 

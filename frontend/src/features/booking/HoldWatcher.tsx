@@ -1,9 +1,11 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router'
+import { ApiError } from '@/lib/api/client'
 import { api } from '@/lib/api/endpoints'
 import { useSession } from '@/lib/auth'
 import { bookingHoldExpiresAt, holdStore, useHolds, type Hold } from '@/lib/holds'
+import { holdReleasePlan } from '../../../../shared/src/holds.ts'
 import { useServerNow } from '@/lib/hooks'
 import { useBookings } from '@/lib/queries'
 import { stationLabel } from '@/lib/stations'
@@ -73,19 +75,36 @@ export function HoldWatcher() {
   }, [])
 
   useEffect(() => {
+    const ready = bookings.isFetchedAfterMount
     for (const hold of active) {
-      const fresh = bookings.isFetchedAfterMount ? bookings.data : undefined
-      const booking = fresh?.find((item) => item.booking_ref === hold.ref)
-      const deadline = (booking && bookingHoldExpiresAt(booking)) ?? hold.expiresAt
-      if (deadline > now || released.current.has(hold.ref)) continue
+      if (released.current.has(hold.ref)) continue
+      const booking = ready ? bookings.data?.find((item) => item.booking_ref === hold.ref) : undefined
+      const plan = holdReleasePlan(booking, hold.expiresAt, now, ready)
+      if (plan.action === 'wait') continue
+      if (plan.action === 'keep') continue
+      if (plan.action === 'drop') {
+        holdStore.remove(hold.ref)
+        setExpired((current) => (current?.ref === hold.ref ? null : current))
+        continue
+      }
       released.current.add(hold.ref)
       holdStore.markExpired(hold.ref)
-      setExpired(hold)
       api
-        .cancel(hold.ref)
-        .catch(() => {
-          // Already paid, already expired, or offline: the server's own
-          // expiry covers the last two.
+        .cancel(hold.ref, { unpaidOnly: true })
+        .then((updated) => {
+          if (updated.status !== 'cancelled') {
+            holdStore.remove(hold.ref)
+            return
+          }
+          setExpired(hold)
+        })
+        .catch((error: unknown) => {
+          // 409 means the booking was paid before this timer landed.
+          // Anything else did not confirm a release, so do not say the seats
+          // were freed or that nothing was charged.
+          if (error instanceof ApiError && (error.status === 409 || error.status === 400)) {
+            holdStore.remove(hold.ref)
+          }
         })
         .finally(() => {
           void qc.invalidateQueries({ queryKey: ['bookings'] })

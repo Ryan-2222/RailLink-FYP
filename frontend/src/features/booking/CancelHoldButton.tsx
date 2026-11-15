@@ -48,7 +48,7 @@ export function CancelHoldButton({
     onBusyChange?.(true)
     setError(null)
     api
-      .cancel(bookingRef)
+      .cancel(bookingRef, { unpaidOnly: true })
       .then((booking) => {
         holdStore.remove(bookingRef)
         if (session) {
@@ -124,7 +124,7 @@ function cancelHoldError(error: unknown): string {
   if (error instanceof ApiError && error.status === 404) {
     return 'That hold could not be found on your account. It may already have been released.'
   }
-  if (error instanceof ApiError && error.status === 400) {
+  if (error instanceof ApiError && (error.status === 400 || error.status === 409)) {
     return 'Only an unpaid hold can be cancelled. If you already paid, the seats stay booked.'
   }
   if (error instanceof ApiError) return errorMessage(error)

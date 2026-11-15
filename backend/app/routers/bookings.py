@@ -661,17 +661,31 @@ def _release_paid(tickets: list[Ticket]) -> None:
 @router.post("/{booking_ref}/cancel", response_model=BookingOut)
 def cancel(
     booking_ref: str,
+    unpaid_only: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> BookingOut:
     """Release the signed-in passenger's unpaid hold.
 
     A second call, or a call after the hold has already expired, is a success:
-    the seats are already free, so nothing else has to change.
+    the seats are already free, so nothing else has to change. Without
+    unpaid_only, a paid booking is refunded. With unpaid_only, a paid booking
+    is left as it is, so a stale phone hold cannot refund a ticket.
     """
     # Same first step as booking and payment, so an expired hold is cancelled
     # before we decide there is nothing left to release.
     expire_reserved(db)
+    if unpaid_only:
+        # A phone hold timer uses this. It must not refund, and the message
+        # is not the chat assistant's.
+        return _cancel_unpaid(
+            booking_ref,
+            db,
+            user,
+            allow_refund=False,
+            paid_status=status.HTTP_409_CONFLICT,
+            paid_detail="This booking is already paid",
+        )
     return _cancel_unpaid(booking_ref, db, user)
 
 
@@ -681,6 +695,8 @@ def _cancel_unpaid(
     user: User,
     *,
     allow_refund: bool = True,
+    paid_status: int = status.HTTP_400_BAD_REQUEST,
+    paid_detail: str = "Paid bookings cannot be cancelled in this chat. Refunds stay on the website.",
 ) -> BookingOut:
     schedule_ids = sorted(
         {
@@ -716,13 +732,11 @@ def _cancel_unpaid(
     schedule_ids = [ticket.schedule_id for ticket in tickets]
     if any(ticket.status == "paid" for ticket in tickets):
         # The website refunds here. Chat passes allow_refund=False so a paid
-        # booking cannot be refunded from the assistant.
+        # booking cannot be refunded from the assistant. A phone hold timer
+        # does the same, with its own status and message.
         if not allow_refund:
             db.rollback()
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "Paid bookings cannot be cancelled in this chat. Refunds stay on the website.",
-            )
+            raise HTTPException(paid_status, paid_detail)
         result = _refund_paid(db, tickets, booking)
         invalidate_schedules(schedule_ids)
         return result

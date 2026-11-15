@@ -265,6 +265,43 @@ def test_a_departed_train_cannot_be_refunded(run, monkeypatch):
     assert _find(run, booked["booking_ref"])["status"] == "paid"
 
 
+def test_a_stale_hold_release_does_not_refund_a_paid_ticket(run, monkeypatch):
+    calls = _capture_refunds(monkeypatch)
+    booked = _book(run, "01A")
+    _fulfill(run, booked, "pi_already_paid")
+
+    refused = run.client.post(
+        f"/bookings/{booked['booking_ref']}/cancel",
+        params={"unpaid_only": "true"},
+        headers=run.headers,
+    )
+    kept = _find(run, booked["booking_ref"])
+
+    assert refused.status_code == 409, refused.text
+    assert "paid" in refused.json()["detail"].lower()
+    assert calls == []
+    assert kept["status"] == "paid"
+    assert kept["refund_id"] is None
+
+    refunded = run.client.post(f"/bookings/{booked['booking_ref']}/cancel", headers=run.headers)
+    assert refunded.status_code == 200, refunded.text
+    assert refunded.json()["status"] == "cancelled"
+    assert calls[0]["intent"] == "pi_already_paid"
+
+
+def test_unpaid_only_still_releases_a_reserved_hold(run, monkeypatch):
+    calls = _capture_refunds(monkeypatch)
+    booked = _book(run, "01B")
+    released = run.client.post(
+        f"/bookings/{booked['booking_ref']}/cancel",
+        params={"unpaid_only": "true"},
+        headers=run.headers,
+    )
+    assert released.status_code == 200, released.text
+    assert released.json()["status"] == "cancelled"
+    assert calls == []
+
+
 def test_pay_mock_and_a_reserved_hold_do_not_call_stripe(run, monkeypatch):
     def explode(*_args, **_kwargs):
         raise AssertionError("stripe refund should not run")

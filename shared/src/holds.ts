@@ -45,3 +45,31 @@ export function holdDeadline(
   }
   return serverAt(sentAt) + holdMinutes * 60_000
 }
+
+export type HoldReleaseAction = 'wait' | 'drop' | 'keep' | 'release'
+
+export interface HoldReleasePlan {
+  action: HoldReleaseAction
+  /** Server deadline while the booking is still an unpaid hold. */
+  deadline: number | null
+}
+
+/**
+ * A local timer must not cancel a booking the server has already settled.
+ * `release` is only an unpaid hold whose server deadline has passed.
+ * The caller sends that as an unpaid-only cancel, so a payment that lands
+ * in between is not refunded.
+ */
+export function holdReleasePlan(
+  booking: { status: string; hold_expires_at: string | null } | undefined,
+  localExpiresAt: number,
+  now: number,
+  serverListReady: boolean,
+): HoldReleasePlan {
+  if (!serverListReady || !booking) return { action: 'wait', deadline: null }
+  if (booking.status !== 'reserved') return { action: 'drop', deadline: null }
+  const parsed = booking.hold_expires_at ? parseServerInstant(booking.hold_expires_at) : Number.NaN
+  const deadline = Number.isNaN(parsed) ? localExpiresAt : parsed
+  if (deadline > now) return { action: 'keep', deadline }
+  return { action: 'release', deadline }
+}

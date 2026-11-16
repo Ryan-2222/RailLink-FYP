@@ -133,14 +133,19 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
       },
       cancelling: (ctx, send) => {
         api
-          .cancel(ctx.ref)
+          .cancel(ctx.ref, { unpaidOnly: true })
           .then((cancelled) => {
             queryClient.setQueryData<Booking[]>(keys.bookings(userId), (list) =>
               list?.map((item) => (item.booking_ref === cancelled.booking_ref ? cancelled : item)),
             )
             send({ type: 'CANCEL_OK' })
           })
-          .catch((error: unknown) => send({ type: 'CANCEL_FAILED', message: errorMessage(error) }))
+          .catch((error: unknown) => {
+            if (error instanceof ApiError && error.status === 409) {
+              void queryClient.invalidateQueries({ queryKey: ['bookings'] })
+            }
+            send({ type: 'CANCEL_FAILED', message: errorMessage(error) })
+          })
       },
       cancelled: () => {
         holdStore.remove(booking.booking_ref)

@@ -3,7 +3,7 @@ import { createApi } from '../src/endpoints'
 import { ApiError, createRequest, isOfflineError, NetworkError } from '../src/apiClient'
 import { buildLayout } from '../src/seatLayout'
 import { placeSeats } from '../src/seatGeometry'
-import { holdDeadline, parseServerInstant } from '../src/holds'
+import { holdDeadline, holdReleasePlan, parseServerInstant } from '../src/holds'
 import { serverClock } from '../src/serverClock'
 import { checkoutMachine, conflictSeats, initialCheckout, initialSelect, passengerProblems, selectMachine } from '../src/booking'
 import { newIdempotencyKey } from '../src/fsm'
@@ -66,6 +66,28 @@ describe('holds and the server clock', () => {
     expect(serverClock.uncertainty()).toBeLessThan(first ?? 9999)
     serverClock.sample('Thu, 01 Jan 2026 00:05:00 GMT', 3_000, 3_100)
     expect(serverClock.offset()).not.toBe(0)
+  })
+
+  it('does not release a hold that is already paid or still open on the server', () => {
+    const past = 1_000
+    const now = 5_000
+    expect(holdReleasePlan(undefined, past, now, false)).toEqual({ action: 'wait', deadline: null })
+    expect(holdReleasePlan({ status: 'paid', hold_expires_at: null }, past, now, true)).toEqual({
+      action: 'drop',
+      deadline: null,
+    })
+    expect(holdReleasePlan({ status: 'cancelled', hold_expires_at: null }, past, now, true).action).toBe('drop')
+    expect(
+      holdReleasePlan({ status: 'reserved', hold_expires_at: '2026-10-20T08:10:00' }, past, Date.parse('2026-10-20T08:09:00Z'), true),
+    ).toMatchObject({ action: 'keep' })
+    const due = holdReleasePlan(
+      { status: 'reserved', hold_expires_at: '2026-10-20T08:10:00' },
+      past,
+      Date.parse('2026-10-20T08:10:00Z'),
+      true,
+    )
+    expect(due.action).toBe('release')
+    expect(due.deadline).toBe(Date.parse('2026-10-20T08:10:00Z'))
   })
 
   it('syncs from GET /time and ignores a failed sample', async () => {
@@ -136,15 +158,41 @@ describe('booking machine', () => {
   })
 })
 
+/** Mirrors backend `_join` so the Stripe URL keeps the auth-session prefix. */
+function stripeSuccess(base: string, ref: string) {
+  const path = `checkout/${ref}`
+  const joined = base.endsWith('://') || base.endsWith(':///') ? `${base}${path}` : `${base.replace(/\/+$/, '')}/${path}`
+  return `${joined}?session_id=cs_test_1`
+}
+
 describe('checkout return and the API address', () => {
   it('turns a linking URL into the Stripe return base', () => {
     expect(returnBaseFrom('raillink://checkout')).toBe('raillink://')
+    expect(returnBaseFrom('raillink:///checkout')).toBe('raillink:///')
     expect(returnBaseFrom('exp://127.0.0.1:8081/--/checkout')).toBe('exp://127.0.0.1:8081/--')
     expect(returnBaseFrom('http://127.0.0.1:8081/checkout')).toBe('http://127.0.0.1:8081')
   })
 
+  it('keeps the auth-session redirect as a prefix of the Stripe URL', () => {
+    const redirects = [
+      'raillink:///checkout',
+      'raillink://checkout',
+      'exp://127.0.0.1:8081/--/checkout',
+      'http://127.0.0.1:8081/checkout',
+    ]
+    for (const redirect of redirects) {
+      const success = stripeSuccess(returnBaseFrom(redirect), 'RL-AB12CD')
+      expect(success.startsWith(redirect)).toBe(true)
+      expect(parseCheckoutReturn(success)).toEqual({ ref: 'RL-AB12CD', sessionId: 'cs_test_1' })
+    }
+  })
+
   it('reads the booking ref and session id from a return URL', () => {
     expect(parseCheckoutReturn('raillink://checkout/RL-AB12CD?session_id=cs_test_1')).toEqual({
+      ref: 'RL-AB12CD',
+      sessionId: 'cs_test_1',
+    })
+    expect(parseCheckoutReturn('raillink:///checkout/RL-AB12CD?session_id=cs_test_1')).toEqual({
       ref: 'RL-AB12CD',
       sessionId: 'cs_test_1',
     })
@@ -171,6 +219,9 @@ describe('API client', () => {
         expect(headers['Idempotency-Key']).toBe('key-1')
         return new Response(JSON.stringify({ booking_ref: 'RL-1' }), { status: 201 })
       }
+      if (String(_url).includes('/cancel')) {
+        return new Response(JSON.stringify({ booking_ref: 'RL-1', status: 'cancelled' }), { status: 200 })
+      }
       return new Response(JSON.stringify({ detail: 'Not authenticated' }), { status: 401 })
     })
     const client = createRequest({
@@ -187,6 +238,11 @@ describe('API client', () => {
     )
     await expect(api.me()).rejects.toBeInstanceOf(ApiError)
     expect(onUnauthorized).toHaveBeenCalledOnce()
+    await api.cancel('RL-1')
+    await api.cancel('RL-1', { unpaidOnly: true })
+    const urls = fetchImpl.mock.calls.map((call) => String(call[0]))
+    expect(urls).toContain('http://api.test/bookings/RL-1/cancel')
+    expect(urls).toContain('http://api.test/bookings/RL-1/cancel?unpaid_only=true')
   })
 
   it('turns a dropped connection into a network error', async () => {

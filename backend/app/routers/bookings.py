@@ -909,6 +909,7 @@ def _release_paid(tickets: list[Ticket]) -> None:
 @router.post("/{booking_ref}/cancel", response_model=BookingOut)
 def cancel(
     booking_ref: str,
+    unpaid_only: bool = False,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> BookingOut:
@@ -916,11 +917,27 @@ def cancel(
 
     A second call, or a call after the hold has already expired, is a success:
     the seats are already free, so nothing else has to change. A hold Stripe
-    has already captured is refunded instead of being dropped.
+    has already captured is refunded instead of being dropped, unless
+    unpaid_only is set. Without unpaid_only, a paid booking is refunded. With
+    unpaid_only, a paid booking is left as it is, so a stale phone hold cannot
+    refund a ticket.
     """
     # Same first step as booking and payment, so an expired hold is cancelled
     # before we decide there is nothing left to release.
     expire_reserved(db)
+    if unpaid_only:
+        # A phone hold timer uses this. It must not refund, and the message
+        # is not the chat assistant's. A succeeded Checkout Session is marked
+        # paid instead of being refunded.
+        return _cancel_unpaid(
+            booking_ref,
+            db,
+            user,
+            allow_refund=False,
+            paid_status=status.HTTP_409_CONFLICT,
+            paid_detail="This booking is already paid",
+            refund_captured=False,
+        )
     return _cancel_unpaid(booking_ref, db, user)
 
 
@@ -930,6 +947,9 @@ def _cancel_unpaid(
     user: User,
     *,
     allow_refund: bool = True,
+    paid_status: int = status.HTTP_400_BAD_REQUEST,
+    paid_detail: str = "Paid bookings cannot be cancelled in this chat. Refunds stay on the website.",
+    refund_captured: bool = True,
 ) -> BookingOut:
     statuses = [
         row[0]
@@ -967,6 +987,17 @@ def _cancel_unpaid(
         if found is not None and found.paid is not None:
             if found.paid.user_id != user.id:
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "This payment is for a different booking")
+            if not refund_captured:
+                # A phone hold timer must not refund a charge that already
+                # succeeded. Mark the booking paid, or report that the seats
+                # were already gone and the charge was refunded.
+                outcome = settle_paid_checkout(found.paid)
+                if outcome == "paid":
+                    raise HTTPException(paid_status, paid_detail)
+                raise HTTPException(
+                    paid_status,
+                    "The hold ended before payment finished, so the test charge was refunded.",
+                )
             return _refund_captured(db, booking_ref, user, found.paid)
 
     schedule_ids = sorted(
@@ -1003,13 +1034,11 @@ def _cancel_unpaid(
     schedule_ids = [ticket.schedule_id for ticket in tickets]
     if any(ticket.status == "paid" for ticket in tickets):
         # The website refunds here. Chat passes allow_refund=False so a paid
-        # booking cannot be refunded from the assistant.
+        # booking cannot be refunded from the assistant. A phone hold timer
+        # does the same, with its own status and message.
         if not allow_refund:
             db.rollback()
-            raise HTTPException(
-                status.HTTP_400_BAD_REQUEST,
-                "Paid bookings cannot be cancelled in this chat. Refunds stay on the website.",
-            )
+            raise HTTPException(paid_status, paid_detail)
         result = _refund_paid(db, tickets, booking)
         invalidate_schedules(schedule_ids)
         return result

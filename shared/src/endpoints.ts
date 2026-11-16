@@ -63,8 +63,15 @@ export function createApi(request: RequestFn, requestTimed: RequestTimedFn) {
         method: 'POST',
         body: { session_id: sessionId },
       }),
-    cancel: (ref: string) =>
-      request<Booking>(`/bookings/${encodeURIComponent(ref)}/cancel`, { method: 'POST' }),
+    /**
+     * `unpaidOnly` releases a hold and refuses to refund a ticket that is
+     * already paid. The orders screen omits it so a passenger can still refund.
+     */
+    cancel: (ref: string, options?: { unpaidOnly?: boolean }) =>
+      request<Booking>(
+        `/bookings/${encodeURIComponent(ref)}/cancel${qs({ unpaid_only: options?.unpaidOnly ? 'true' : undefined })}`,
+        { method: 'POST' },
+      ),
 
     admin: {
       scan: (code: string) =>

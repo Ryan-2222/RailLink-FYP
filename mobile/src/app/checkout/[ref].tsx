@@ -19,6 +19,18 @@ import { colors } from '@/lib/theme'
 
 WebBrowser.maybeCompleteAuthSession()
 
+/**
+ * The local timer marks a hold expired before the unpaid-only cancel returns,
+ * so "released" is only fair once this visit's booking is cancelled.
+ * A refund message names a real charge, and stays even after that.
+ */
+function holdEndedCopy(status: string, error: string | null): string {
+  if (error && /refund/i.test(error)) return error
+  if (status === 'cancelled') return 'The seats were released.'
+  if (error) return error
+  return 'The seats may be gone.'
+}
+
 export default function CheckoutScreen() {
   const params = useLocalSearchParams<{ ref?: string; session_id?: string }>()
   const ref = one(params.ref)
@@ -192,7 +204,7 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
   return (
     <ScrollView contentContainerStyle={styles.page}>
       {value === 'expired' ? (
-        <Alert title="This hold has ended">The seats were released.</Alert>
+        <Alert title="This hold has ended">{holdEndedCopy(booking.status, context.error)}</Alert>
       ) : Number.isFinite(expiresAt) ? (
         <HoldTimer expiresAt={expiresAt} />
       ) : null}

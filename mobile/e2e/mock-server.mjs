@@ -172,6 +172,17 @@ function takenSeats(boardSeq, alightSeq) {
   return taken
 }
 
+function markPaid(booking) {
+  booking.status = 'paid'
+  for (const ticket of booking.tickets) {
+    if (ticket.status === 'reserved' || ticket.status === 'paid') {
+      ticket.status = 'paid'
+      ticket.ticket_code =
+        ticket.ticket_code || `RAILLINK:2:${booking.ref}:${ticket.id}:G6531:${ticket.service_date}:${ticket.seat_no}:signed`
+    }
+  }
+}
+
 function publicBooking(booking) {
   const statuses = new Set(booking.tickets.map((ticket) => ticket.status))
   return {
@@ -387,7 +398,28 @@ async function route(req, res, url, path) {
     const sessionId = `cs_test_${ref}`
     booking.sessionId = sessionId
     const back = `${base}/checkout/${ref}?session_id=${sessionId}`
-    return send(res, 200, { url: `http://127.0.0.1:${PORT}/stripe?return=${encodeURIComponent(back)}` })
+    return send(res, 200, {
+      url: `http://127.0.0.1:${PORT}/stripe?return=${encodeURIComponent(back)}`,
+      session_id: sessionId,
+    })
+  }
+
+  const reconcile = path.match(/^\/bookings\/([^/]+)\/reconcile$/)
+  if (req.method === 'POST' && reconcile) {
+    const ref = decodeURIComponent(reconcile[1])
+    const booking = bookings.find((item) => item.ref === ref && item.userId === user.id)
+    if (!booking) return send(res, 404, { detail: 'Booking not found' })
+    if (booking.tickets.every((ticket) => ticket.status === 'paid')) return send(res, 200, publicBooking(booking))
+    const body = await readBody(req)
+    if (body.session_id && body.session_id !== booking.sessionId) {
+      return send(res, 400, { detail: 'This payment is for a different booking' })
+    }
+    if (!booking.sessionId) return send(res, 409, { detail: 'Stripe has no succeeded payment for this booking yet' })
+    if (booking.status === 'cancelled') {
+      return send(res, 409, { detail: 'The hold ended before payment finished, so the test charge was refunded.' })
+    }
+    markPaid(booking)
+    return send(res, 200, publicBooking(booking))
   }
 
   const confirm = path.match(/^\/bookings\/([^/]+)\/confirm$/)
@@ -398,13 +430,7 @@ async function route(req, res, url, path) {
     const body = await readBody(req)
     if (body.session_id !== booking.sessionId) return send(res, 400, { detail: 'This payment is for a different booking' })
     if (booking.status === 'cancelled') return send(res, 409, { detail: 'The hold ended before payment finished, so the test charge was refunded.' })
-    booking.status = 'paid'
-    for (const ticket of booking.tickets) {
-      if (ticket.status === 'reserved' || ticket.status === 'paid') {
-        ticket.status = 'paid'
-        ticket.ticket_code = ticket.ticket_code || `RAILLINK:2:${ref}:${ticket.id}:G6531:${ticket.service_date}:${ticket.seat_no}:signed`
-      }
-    }
+    markPaid(booking)
     return send(res, 200, publicBooking(booking))
   }
 

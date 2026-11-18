@@ -5,12 +5,20 @@ import * as WebBrowser from 'expo-web-browser'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { HoldTimer } from '@/components/HoldTimer'
 import { Alert, Button, Card, ConfirmDialog, Loading } from '@/components/ui'
-import { ApiError, api, errorMessage, isOfflineError } from '@/lib/api'
+import { ApiError, api, errorMessage } from '@/lib/api'
+import { checkoutSessions } from '@/lib/checkoutSessions'
 import { useSession } from '@/lib/auth'
 import { useMachine } from '@/lib/fsm'
 import { holdStore, useHolds } from '@/lib/holds'
 import { useOnline } from '@/lib/online'
 import { one } from '@/lib/params'
+import {
+  adoptPaidBooking,
+  readPaymentFailure,
+  settleBooking,
+  startCheckoutAndRemember,
+} from '@/lib/paymentClient'
+import { classifyFailure, failureCopy } from '@/lib/paymentRecovery'
 import { useBookings } from '@/lib/queries'
 import { keys, queryClient } from '@/lib/queryClient'
 import { checkoutMachine, formatMoney, initialCheckout, journeyOf, parseCheckoutReturn, parseServerInstant, returnBaseFrom, type Booking } from '@/lib/rail'
@@ -68,6 +76,8 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
   const holds = useHolds()
   const hold = holds.find((item) => item.ref === booking.booking_ref)
   const [askCancel, setAskCancel] = useState(false)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [settling, setSettling] = useState(false)
   const started = useRef(false)
   const alreadyPaid = booking.status === 'paid'
   const gone = booking.status === 'cancelled' || hold?.state === 'expired'
@@ -92,56 +102,69 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
     },
     {
       paying: (ctx, send) => {
-        const finish = async (paid: Booking) => {
-          if (paid.status !== 'paid') throw new Error('The payment was not accepted')
-          queryClient.setQueryData<Booking[]>(keys.bookings(userId), (list) =>
-            list?.map((item) => (item.booking_ref === paid.booking_ref ? paid : item)) ?? [paid],
-          )
-          walletStore.saveBooking(paid, userId)
-          holdStore.remove(paid.booking_ref)
+        const finish = (paid: Booking) => {
+          if (!adoptPaidBooking(paid, userId)) {
+            send({ type: 'PAY_FAILED', message: 'The payment was not accepted' })
+            return
+          }
           refresh()
           send({ type: 'PAY_OK' })
         }
         const fail = (error: unknown) => {
-          const holdGone = error instanceof ApiError && (error.status === 409 || /hold ended|cancel/i.test(error.message))
+          const failure = readPaymentFailure(error)
+          const kind = classifyFailure(failure)
+          if (kind === 'refunded' || kind === 'mismatch' || ('message' in failure && /already paid/i.test(failure.message))) {
+            void queryClient.invalidateQueries({ queryKey: ['bookings'] })
+          }
           send({
             type: 'PAY_FAILED',
-            holdGone,
-            message: holdGone
-              ? errorMessage(error)
-              : isOfflineError(error)
-                ? 'The connection dropped before payment was confirmed. Check your orders before trying again.'
-                : errorMessage(error),
+            holdGone: kind === 'refunded' || kind === 'mismatch',
+            message: failureCopy(failure, { checkoutStarted: checkoutSessions.started(ctx.ref) }),
+          })
+        }
+        const settle = async (known: string | null) => {
+          const outcome = await settleBooking(ctx.ref, known)
+          if (outcome.type === 'paid') {
+            finish(outcome.booking)
+            return
+          }
+          if (outcome.type === 'refunded') void queryClient.invalidateQueries({ queryKey: ['bookings'] })
+          send({
+            type: 'PAY_FAILED',
+            holdGone: outcome.type === 'refunded',
+            message:
+              outcome.type === 'cancel'
+                ? 'Stripe has no succeeded payment for this booking yet.'
+                : outcome.copy,
           })
         }
         if (sessionId) {
-          api.confirmPayment(ctx.ref, sessionId).then(finish).catch(fail)
+          void checkoutSessions
+            .remember(ctx.ref, userId, sessionId)
+            .then(() => settle(sessionId))
+            .catch(fail)
           return
         }
         const redirect = Linking.createURL('checkout')
-        api
-          .startCheckout(ctx.ref, ctx.payKey, returnBaseFrom(redirect))
-          .then(async ({ url }) => {
+        void (async () => {
+          try {
+            const startedCheckout = await startCheckoutAndRemember(ctx.ref, userId, ctx.payKey, returnBaseFrom(redirect))
             if (Platform.OS === 'web') {
-              window.location.assign(url)
+              window.location.assign(startedCheckout.url)
               return
             }
-            const result = await WebBrowser.openAuthSessionAsync(url, redirect)
+            const result = await WebBrowser.openAuthSessionAsync(startedCheckout.url, redirect)
+            let returned: string | null = null
             if (result.type === 'success') {
-              const parsed = parseCheckoutReturn(result.url)
-              if (parsed?.sessionId) {
-                const paid = await api.confirmPayment(ctx.ref, parsed.sessionId)
-                await finish(paid)
-                return
-              }
+              returned = parseCheckoutReturn(result.url)?.sessionId ?? null
+              if (returned) await checkoutSessions.remember(ctx.ref, userId, returned)
             }
-            send({
-              type: 'PAY_FAILED',
-              message:
-                'Stripe closed before this phone could confirm the payment. The booking is confirmed when this screen sends the Stripe return, or when Stripe notifies the server.',
-            })
-          })
-          .catch(fail)
+            const known = returned || checkoutSessions.lookup(ctx.ref) || null
+            await settle(typeof known === 'string' ? known : null)
+          } catch (error) {
+            fail(error)
+          }
+        })()
       },
       cancelling: (ctx, send) => {
         api
@@ -161,6 +184,7 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
       },
       cancelled: () => {
         holdStore.remove(booking.booking_ref)
+        void checkoutSessions.forget(booking.booking_ref)
         refresh()
         router.replace('/orders')
       },
@@ -204,7 +228,7 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
   return (
     <ScrollView contentContainerStyle={styles.page}>
       {value === 'expired' ? (
-        <Alert title="This hold has ended">{holdEndedCopy(booking.status, context.error)}</Alert>
+        <Alert title="This hold has ended">{notice ?? holdEndedCopy(booking.status, context.error)}</Alert>
       ) : Number.isFinite(expiresAt) ? (
         <HoldTimer expiresAt={expiresAt} />
       ) : null}
@@ -224,7 +248,7 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
         <Text style={styles.total}>Total {formatMoney(booking.total_fare)}</Text>
         <Text style={styles.meta}>Booking reference {booking.booking_ref}</Text>
       </Card>
-      {context.error && value !== 'expired' ? <Alert>{context.error}</Alert> : null}
+      {value !== 'expired' && (notice || context.error) ? <Alert>{notice ?? context.error}</Alert> : null}
       {value !== 'expired' && (
         <Card>
           <Text style={styles.meta}>
@@ -233,7 +257,7 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
           <Button
             label={value === 'paying' ? (sessionId ? 'Confirming payment…' : 'Opening Stripe…') : `Pay ${formatMoney(booking.total_fare)}`}
             busy={value === 'paying'}
-            disabled={!online || value === 'cancelling'}
+            disabled={!online || value === 'cancelling' || settling}
             onPress={() => send({ type: 'PAY' })}
           />
           {!online ? <Text style={styles.meta}>Connect to the internet to pay.</Text> : null}
@@ -241,7 +265,7 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
             label="Cancel and release seats"
             tone="danger"
             busy={value === 'cancelling'}
-            disabled={value === 'paying'}
+            disabled={value === 'paying' || settling}
             onPress={() => setAskCancel(true)}
           />
         </Card>
@@ -250,14 +274,38 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
       {askCancel && (
         <ConfirmDialog
           title="Release these seats?"
-          body="Other passengers will be able to book them straight away. You have not been charged."
+          body={
+            checkoutSessions.started(booking.booking_ref)
+              ? 'If Stripe has already taken the payment, the ticket stays. If it has not, the seats are released.'
+              : 'Other passengers will be able to book them straight away. You have not been charged.'
+          }
           confirmLabel="Release seats"
           cancelLabel="Keep my hold"
           danger
           onCancel={() => setAskCancel(false)}
           onConfirm={() => {
             setAskCancel(false)
-            send({ type: 'CANCEL' })
+            const ref = booking.booking_ref
+            if (!checkoutSessions.started(ref)) {
+              send({ type: 'CANCEL' })
+              return
+            }
+            setSettling(true)
+            void settleBooking(ref, checkoutSessions.lookup(ref) ?? null)
+              .then((outcome) => {
+                if (outcome.type === 'paid') {
+                  adoptPaidBooking(outcome.booking, userId)
+                  refresh()
+                  return
+                }
+                if (outcome.type === 'cancel') {
+                  send({ type: 'CANCEL' })
+                  return
+                }
+                setNotice(outcome.copy)
+                if (outcome.type === 'refunded') void queryClient.invalidateQueries({ queryKey: ['bookings'] })
+              })
+              .finally(() => setSettling(false))
           }}
         />
       )}

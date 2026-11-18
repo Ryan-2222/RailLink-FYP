@@ -3,7 +3,9 @@ import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { usePathname, useRouter } from 'expo-router'
 import { ApiError, api } from '@/lib/api'
 import { useSession } from '@/lib/auth'
+import { checkoutSessions } from '@/lib/checkoutSessions'
 import { holdStore, useHolds } from '@/lib/holds'
+import { adoptPaidBooking, settleBooking } from '@/lib/paymentClient'
 import { queryClient } from '@/lib/queryClient'
 import { useBookings } from '@/lib/queries'
 import { colors } from '@/lib/theme'
@@ -14,7 +16,8 @@ import { ConfirmDialog } from './ui'
 
 /**
  * Lives beside the navigator, so a hold expires on time whichever screen is open.
- * At zero the seats are released. The server would also do that on its own.
+ * A checkout that this phone started is confirmed or reconciled before any cancel.
+ * Cancelling a reserved booking that Stripe has already captured refunds the charge.
  */
 export function HoldWatcher() {
   const session = useSession()
@@ -22,14 +25,18 @@ export function HoldWatcher() {
   const holds = useHolds().filter((hold) => hold.userId === session?.userId)
   const active = holds.filter((hold) => hold.state === 'active')
   const now = useServerNow(active.length > 0)
-  const [expired, setExpired] = useState<Hold | null>(null)
-  const released = useRef(new Set<string>())
+  const [expired, setExpired] = useState<{ hold: Hold; body: string } | null>(null)
+  const done = useRef(new Set<string>())
+  const working = useRef(new Set<string>())
+  const pauseUntil = useRef(new Map<string, number>())
   const router = useRouter()
+  const userId = session?.userId
 
   useEffect(() => {
     const ready = bookings.isFetchedAfterMount
     for (const hold of active) {
-      if (released.current.has(hold.ref)) continue
+      if (done.current.has(hold.ref) || working.current.has(hold.ref)) continue
+      if ((pauseUntil.current.get(hold.ref) ?? 0) > Date.now()) continue
       const booking = ready ? bookings.data?.find((item) => item.booking_ref === hold.ref) : undefined
       const plan = holdReleasePlan(booking, hold.expiresAt, now, ready)
       if (plan.action === 'wait') continue
@@ -41,50 +48,45 @@ export function HoldWatcher() {
       }
       if (plan.action === 'drop') {
         holdStore.remove(hold.ref)
-        setExpired((current) => (current?.ref === hold.ref ? null : current))
+        void checkoutSessions.forget(hold.ref)
+        setExpired((current) => (current?.hold.ref === hold.ref ? null : current))
         continue
       }
-      released.current.add(hold.ref)
-      holdStore.markExpired(hold.ref)
-      api
-        .cancel(hold.ref, { unpaidOnly: true })
-        .then((updated) => {
-          if (updated.status !== 'cancelled') {
-            holdStore.remove(hold.ref)
+      working.current.add(hold.ref)
+      void releaseHold(hold, userId)
+        .catch(() => ({ type: 'retry' as const }))
+        .then((result) => {
+          if (result.type === 'retry') {
+            pauseUntil.current.set(hold.ref, Date.now() + 20_000)
             return
           }
-          setExpired(hold)
-        })
-        .catch((error: unknown) => {
-          // 409 means the booking was paid before this timer landed.
-          // Anything else did not confirm a release, so do not say the seats
-          // were freed or that nothing was charged.
-          if (error instanceof ApiError && (error.status === 409 || error.status === 400)) {
-            holdStore.remove(hold.ref)
-          }
+          done.current.add(hold.ref)
+          pauseUntil.current.delete(hold.ref)
+          if (result.type === 'tell') setExpired({ hold, body: result.body })
         })
         .finally(() => {
+          working.current.delete(hold.ref)
           void queryClient.invalidateQueries({ queryKey: ['bookings'] })
           void queryClient.invalidateQueries({ queryKey: ['seats'] })
           void queryClient.invalidateQueries({ queryKey: ['search'] })
         })
     }
-  }, [active, now, bookings.data, bookings.isFetchedAfterMount])
+  }, [active, now, bookings.data, bookings.isFetchedAfterMount, userId])
 
   return (
     <>
       {expired && (
         <ConfirmDialog
           title="Your hold has ended"
-          body={`The seats on ${expired.journey.trainCode} (${expired.journey.origin} to ${expired.journey.destination}) were not paid in time, so they have been released. Nothing was charged.`}
+          body={expired.body}
           confirmLabel="Back to search"
           cancelLabel="Close"
           onCancel={() => {
-            holdStore.remove(expired.ref)
+            holdStore.remove(expired.hold.ref)
             setExpired(null)
           }}
           onConfirm={() => {
-            holdStore.remove(expired.ref)
+            holdStore.remove(expired.hold.ref)
             setExpired(null)
             router.replace('/')
           }}
@@ -92,6 +94,54 @@ export function HoldWatcher() {
       )}
     </>
   )
+}
+
+type ReleaseResult = { type: 'retry' } | { type: 'quiet' } | { type: 'tell'; body: string }
+
+async function releaseHold(hold: Hold, userId: number | undefined): Promise<ReleaseResult> {
+  const known = checkoutSessions.lookup(hold.ref)
+  if (known !== undefined) {
+    const outcome = await settleBooking(hold.ref, known)
+    if (outcome.type === 'paid') {
+      if (userId !== undefined) adoptPaidBooking(outcome.booking, userId)
+      else holdStore.remove(hold.ref)
+      await checkoutSessions.forget(hold.ref)
+      return { type: 'quiet' }
+    }
+    if (outcome.type === 'leave') return { type: 'retry' }
+    if (outcome.type === 'refunded') {
+      holdStore.markExpired(hold.ref)
+      await checkoutSessions.forget(hold.ref)
+      return { type: 'tell', body: outcome.copy }
+    }
+  }
+  try {
+    const updated = await api.cancel(hold.ref, { unpaidOnly: true })
+    if (updated.status !== 'cancelled') {
+      holdStore.remove(hold.ref)
+      return { type: 'quiet' }
+    }
+    holdStore.markExpired(hold.ref)
+    await checkoutSessions.forget(hold.ref)
+    if (updated.refund_id) {
+      return { type: 'tell', body: 'The hold ended and the card charge was refunded. The seats have been released.' }
+    }
+    const where = `${hold.journey.trainCode} (${hold.journey.origin} to ${hold.journey.destination})`
+    return {
+      type: 'tell',
+      body: `The seats on ${where} were not paid in time, so they have been released. Nothing was charged.`,
+    }
+  } catch (error) {
+    // 503 means Stripe could not be read after checkout. Cancelling then would
+    // refund a charge the phone could not see, so the hold stays.
+    if (error instanceof ApiError && error.status === 503) return { type: 'retry' }
+    if (error instanceof ApiError && (error.status === 409 || error.status === 400)) {
+      holdStore.remove(hold.ref)
+      await checkoutSessions.forget(hold.ref)
+      return { type: 'quiet' }
+    }
+    return { type: 'retry' }
+  }
 }
 
 export function HoldBanner() {

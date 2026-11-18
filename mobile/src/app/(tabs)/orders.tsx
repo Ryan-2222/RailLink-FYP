@@ -1,10 +1,13 @@
+import { useCallback, useState } from 'react'
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { useRouter } from 'expo-router'
+import { useFocusEffect, useRouter } from 'expo-router'
 import { HoldBanner } from '@/components/HoldWatcher'
 import { Alert, Button, Loading } from '@/components/ui'
 import { errorMessage } from '@/lib/api'
 import { useSession } from '@/lib/auth'
 import { useHolds } from '@/lib/holds'
+import { reconcileStartedHolds } from '@/lib/paymentClient'
+import type { PaymentNote } from '@/lib/paymentRecovery'
 import { useBookings } from '@/lib/queries'
 import { formatDate, formatMoney, hhmm, parseServerInstant, type Booking } from '@/lib/rail'
 import { colors, space } from '@/lib/theme'
@@ -21,6 +24,29 @@ export default function OrdersScreen() {
   const bookings = useBookings()
   const router = useRouter()
   const list = bookings.data ?? []
+  const [notes, setNotes] = useState<Record<string, PaymentNote>>({})
+  const [checking, setChecking] = useState(false)
+
+  const userId = session?.userId
+  const refetchBookings = bookings.refetch
+  const refresh = useCallback(async () => {
+    if (!userId) return
+    setChecking(true)
+    try {
+      await refetchBookings()
+      setNotes(await reconcileStartedHolds(userId))
+    } catch {
+      // A failed bookings load is already shown on this screen.
+    } finally {
+      setChecking(false)
+    }
+  }, [refetchBookings, userId])
+
+  useFocusEffect(
+    useCallback(() => {
+      void refresh()
+    }, [refresh]),
+  )
 
   if (!session) {
     return (
@@ -37,7 +63,7 @@ export default function OrdersScreen() {
     <ScrollView
       contentContainerStyle={styles.page}
       refreshControl={
-        <RefreshControl refreshing={bookings.isRefetching} onRefresh={() => void bookings.refetch()} />
+        <RefreshControl refreshing={bookings.isRefetching || checking} onRefresh={() => void refresh()} />
       }
     >
       <HoldBanner />
@@ -59,7 +85,7 @@ export default function OrdersScreen() {
                 {group.title}
               </Text>
               {items.map((booking) => (
-                <OrderCard key={booking.booking_ref} booking={booking} />
+                <OrderCard key={booking.booking_ref} booking={booking} note={notes[booking.booking_ref]} />
               ))}
             </View>
           )
@@ -69,7 +95,7 @@ export default function OrdersScreen() {
   )
 }
 
-function OrderCard({ booking }: { booking: Booking }) {
+function OrderCard({ booking, note }: { booking: Booking; note?: PaymentNote }) {
   const first = booking.tickets[0]
   const holds = useHolds()
   const hold = holds.find((item) => item.ref === booking.booking_ref)
@@ -92,6 +118,11 @@ function OrderCard({ booking }: { booking: Booking }) {
       ))}
       <Text style={styles.fare}>{formatMoney(booking.total_fare)}</Text>
       <Text style={styles.ref}>{booking.booking_ref}</Text>
+      {note ? (
+        <Alert tone={note.tone} title={note.title}>
+          {note.text}
+        </Alert>
+      ) : null}
       {booking.status === 'reserved' && (
         <View style={styles.actions}>
           {expires && hold?.state !== 'expired' ? <Text style={styles.meta}>Hold still open</Text> : null}

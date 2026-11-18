@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router'
 import { Alert, Button, Card, ConfirmDialog, Field } from '@/components/ui'
 import { useApiBase, apiBaseStore, defaultApiBase } from '@/lib/apiBase'
 import { authStore, useSession } from '@/lib/auth'
+import { checkoutSessions } from '@/lib/checkoutSessions'
 import { holdStore } from '@/lib/holds'
 import { queryClient } from '@/lib/queryClient'
 import { colors } from '@/lib/theme'
@@ -35,6 +36,7 @@ export default function AccountScreen() {
     if (userId) {
       holdStore.removeUser(userId)
       walletStore.removeUser(userId)
+      await checkoutSessions.forgetUser(userId)
     }
     await authStore.signOut()
     queryClient.clear()

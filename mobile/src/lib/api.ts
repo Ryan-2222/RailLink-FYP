@@ -2,8 +2,10 @@ import { createApi } from '../../../shared/src/endpoints'
 import { createRequest } from '../../../shared/src/apiClient'
 import { syncServerClock as syncClock } from '../../../shared/src/clockSync'
 import { serverClock } from '../../../shared/src/serverClock'
+import type { Booking } from '../../../shared/src/types'
 import { apiBaseStore } from './apiBase'
 import { authStore } from './auth'
+import { checkoutPath, reconcilePath, sessionBody } from './paymentRecovery'
 
 const transport = createRequest({
   baseUrl: () => apiBaseStore.current(),
@@ -12,7 +14,31 @@ const transport = createRequest({
   onResponse: (dateHeader, sentAt, receivedAt) => serverClock.sample(dateHeader, sentAt, receivedAt),
 })
 
-export const api = createApi(transport.request, transport.requestTimed)
+const core = createApi(transport.request, transport.requestTimed)
+
+function startCheckout(ref: string, idempotencyKey: string, returnBase?: string) {
+  return transport.request<{ url: string; session_id?: string }>(checkoutPath(ref, returnBase), {
+    method: 'POST',
+    headers: { 'Idempotency-Key': idempotencyKey },
+  })
+}
+
+function reconcile(ref: string, sessionId?: string | null) {
+  return transport.request<Booking>(reconcilePath(ref), {
+    method: 'POST',
+    body: sessionBody(sessionId),
+  })
+}
+
+/**
+ * The shared client still types checkout as `{ url }` and has no reconcile call.
+ * This phone reads `session_id` and can settle a booking by ref without the webhook secret.
+ */
+export const api = {
+  ...core,
+  startCheckout,
+  reconcile,
+}
 
 export function syncServerClock(samples = 2) {
   return syncClock(transport.requestTimed, samples)

@@ -1,5 +1,6 @@
 import { apiBaseStore } from './apiBase'
 import { authStore } from './auth'
+import { checkoutSessions } from './checkoutSessions'
 import { holdStore } from './holds'
 import { walletStore } from './wallet'
 
@@ -12,7 +13,13 @@ function emit() {
 }
 
 export async function hydrateDevice() {
-  await Promise.all([authStore.hydrate(), apiBaseStore.hydrate(), holdStore.hydrate(), walletStore.hydrate()])
+  await Promise.all([
+    authStore.hydrate(),
+    apiBaseStore.hydrate(),
+    holdStore.hydrate(),
+    walletStore.hydrate(),
+    checkoutSessions.hydrate(),
+  ])
   ready = true
   emit()
 }

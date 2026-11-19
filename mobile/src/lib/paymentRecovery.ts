@@ -112,6 +112,17 @@ export async function runSettle<T extends { status: string }>(args: {
   return searchByRef()
 }
 
+/**
+ * A note from an earlier reconcile stays only while the hold is still unpaid.
+ * A paid card keeps the note when this refresh itself got a paid booking.
+ */
+export function visiblePaymentNote(status: string, note: PaymentNote | undefined): PaymentNote | undefined {
+  if (!note) return undefined
+  if (status === 'reserved') return note
+  if (status === 'paid' && note.tone === 'ok') return note
+  return undefined
+}
+
 /** A refresh may say the payment is confirmed only when the server returned a paid booking. */
 export function noteForReconcile(booking: { status: string } | null, failure: Failure | null): PaymentNote {
   if (booking?.status === 'paid') {

@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
-import * as Linking from 'expo-linking'
 import * as WebBrowser from 'expo-web-browser'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { HoldTimer } from '@/components/HoldTimer'
 import { Alert, Button, Card, ConfirmDialog, Loading } from '@/components/ui'
 import { ApiError, api, errorMessage } from '@/lib/api'
+import { currentCheckoutRedirect } from '@/lib/checkoutRedirectNative'
 import { checkoutSessions } from '@/lib/checkoutSessions'
 import { useSession } from '@/lib/auth'
 import { useMachine } from '@/lib/fsm'
@@ -145,7 +145,7 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
             .catch(fail)
           return
         }
-        const redirect = Linking.createURL('checkout')
+        const redirect = currentCheckoutRedirect()
         void (async () => {
           try {
             const startedCheckout = await startCheckoutAndRemember(ctx.ref, userId, ctx.payKey, returnBaseFrom(redirect))

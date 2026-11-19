@@ -6,6 +6,7 @@ import {
   confirmPath,
   failureCopy,
   noteForReconcile,
+  visiblePaymentNote,
   reconcilePath,
   rememberedSession,
   runSettle,
@@ -134,6 +135,19 @@ test('orders refresh claims a confirmed payment only when the server returned pa
   const down = noteForReconcile(null, { status: 503, message: 'Stripe could not be checked, so the booking was left unchanged.' })
   assert.equal(down.tone, 'error')
   assert.match(down.text, /could not be checked/)
+})
+
+test('a reconcile note leaves the card once the hold is no longer reserved', () => {
+  const stale = {
+    tone: 'error' as const,
+    title: 'Payment not confirmed',
+    text: 'Stripe could not be checked, so the booking was left unchanged.',
+  }
+  assert.equal(visiblePaymentNote('cancelled', stale), undefined)
+  assert.equal(visiblePaymentNote('paid', stale), undefined)
+  assert.equal(visiblePaymentNote('reserved', stale), stale)
+  const confirmed = { tone: 'ok' as const, title: 'Payment confirmed', text: 'The server returned this booking as paid.' }
+  assert.equal(visiblePaymentNote('paid', confirmed), confirmed)
 })
 
 test('offline copy does not say a refresh already confirmed the payment', () => {

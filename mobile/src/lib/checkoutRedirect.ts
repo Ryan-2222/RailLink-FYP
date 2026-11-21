@@ -85,3 +85,24 @@ export function expoGoCheckoutUrl(facts: CheckoutLinkFacts): string | null {
 export function checkoutRedirect(facts: CheckoutLinkFacts, createUrl: (path: string) => string): string {
   return expoGoCheckoutUrl(facts) ?? createUrl('/checkout')
 }
+
+/**
+ * Android's auth-session polyfill resolves only when the incoming URL starts
+ * with the redirect string. Stripe turns an empty-host base `raillink:///`
+ * into `raillink://checkout/{ref}`, which does not start with `raillink:///checkout`.
+ * The prefix that return starts with is `raillink://checkout/{ref}`. Expo Go
+ * URLs already extend `exp://host/--/checkout`, so they stay unchanged.
+ */
+export function authSessionPrefix(redirect: string, bookingRef: string): string {
+  const path = redirect.split(/[?#]/)[0] ?? ''
+  if (
+    path === 'raillink:///' ||
+    path === 'raillink:///checkout' ||
+    path === 'raillink:///checkout/' ||
+    path === 'raillink://checkout' ||
+    path === 'raillink://checkout/'
+  ) {
+    return `raillink://checkout/${bookingRef}`
+  }
+  return redirect
+}

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { checkoutRedirect, experienceCheckout, type CheckoutLinkFacts } from '../src/lib/checkoutRedirect.ts'
-import { returnBaseFrom } from '../../shared/src/returnLink.ts'
+import { authSessionPrefix, checkoutRedirect, experienceCheckout, type CheckoutLinkFacts } from '../src/lib/checkoutRedirect.ts'
+import { parseCheckoutReturn, returnBaseFrom } from '../../shared/src/returnLink.ts'
 
 const lan = 'exp://192.168.3.164:8081'
 
@@ -148,4 +148,28 @@ test('web keeps the page origin and does not use an exp linking URI', () => {
   )
   assert.equal(redirect, 'http://127.0.0.1:8081/checkout')
   assert.equal(returnBaseFrom(redirect), 'http://127.0.0.1:8081')
+})
+
+test('Android accepts raillink://checkout/{ref} from an empty-host auth session', () => {
+  const redirect = 'raillink:///checkout'
+  const ref = 'RL-73BA55'
+  const prefix = authSessionPrefix(redirect, ref)
+  const success = `raillink://checkout/${ref}?session_id=cs_test_1`
+  const cancel = `raillink://checkout/${ref}`
+  assert.equal(prefix, `raillink://checkout/${ref}`)
+  assert.equal(success.startsWith('raillink:///checkout'), false)
+  assert.equal(success.startsWith(prefix), true)
+  assert.equal(cancel.startsWith(prefix), true)
+  assert.equal(authSessionPrefix('raillink:///', ref), prefix)
+  assert.deepEqual(parseCheckoutReturn(success), { ref, sessionId: 'cs_test_1' })
+  assert.equal(`raillink://checkout/RL-OTHER?session_id=cs_test_2`.startsWith(prefix), false)
+})
+
+test('Expo Go auth prefix stays the experience checkout path', () => {
+  const redirect = `${lan}/--/checkout`
+  const prefix = authSessionPrefix(redirect, 'RL-5ADF2B')
+  assert.equal(prefix, redirect)
+  const success = `${returnBaseFrom(redirect)}/checkout/RL-5ADF2B?session_id=cs_test_1`
+  assert.equal(success.startsWith(prefix), true)
+  assert.deepEqual(parseCheckoutReturn(success), { ref: 'RL-5ADF2B', sessionId: 'cs_test_1' })
 })

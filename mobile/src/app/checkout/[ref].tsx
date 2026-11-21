@@ -5,6 +5,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router'
 import { HoldTimer } from '@/components/HoldTimer'
 import { Alert, Button, Card, ConfirmDialog, Loading } from '@/components/ui'
 import { ApiError, api, errorMessage } from '@/lib/api'
+import { authSessionPrefix } from '@/lib/checkoutRedirect'
 import { currentCheckoutRedirect } from '@/lib/checkoutRedirectNative'
 import { checkoutSessions } from '@/lib/checkoutSessions'
 import { useSession } from '@/lib/auth'
@@ -152,6 +153,9 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
         const bookingRef = booking.booking_ref
         const redirect = currentCheckoutRedirect()
         const returnBase = returnBaseFrom(redirect)
+        // Android compares the whole return URL to this string. Expo Go's
+        // exp:// URL is already that prefix. An empty-host raillink base is not.
+        const sessionPrefix = Platform.OS === 'android' ? authSessionPrefix(redirect, bookingRef) : redirect
         void (async () => {
           try {
             const plan = planThisCheckout(bookingRef, returnBase)
@@ -177,7 +181,7 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
               return
             }
             await WebBrowser.coolDownAsync().catch(() => undefined)
-            const result = await WebBrowser.openAuthSessionAsync(url, redirect)
+            const result = await WebBrowser.openAuthSessionAsync(url, sessionPrefix)
             let returned: string | null = null
             if (result.type === 'success') {
               returned = parseCheckoutReturn(result.url)?.sessionId ?? null

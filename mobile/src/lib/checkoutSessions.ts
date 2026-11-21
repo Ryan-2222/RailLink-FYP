@@ -1,9 +1,16 @@
+import type { CheckoutAttempt } from './checkoutAttempt'
 import { rememberedSession } from './paymentRecovery'
 import { plain } from './storage'
 
 const KEY = 'raillink.checkoutSessions'
 
-type Attempt = { userId: number; sessionId: string | null }
+type Attempt = {
+  userId: number
+  sessionId: string | null
+  url: string | null
+  returnBase: string | null
+  key: string | null
+}
 
 let attempts: Record<string, Attempt> = {}
 
@@ -35,9 +42,61 @@ export const checkoutSessions = {
     return Object.prototype.hasOwnProperty.call(attempts, ref)
   },
 
+  /** Saved Stripe page for this booking only. Missing fields are from older builds. */
+  attempt(ref: string): CheckoutAttempt | null {
+    const current = attempts[ref]
+    if (!current?.url || !current.returnBase || !current.key) return null
+    return {
+      ref,
+      returnBase: current.returnBase,
+      key: current.key,
+      url: current.url,
+      sessionId: current.sessionId,
+    }
+  },
+
+  attempts(): Record<string, CheckoutAttempt> {
+    const saved: Record<string, CheckoutAttempt> = {}
+    for (const [ref, current] of Object.entries(attempts)) {
+      if (!current?.key) continue
+      saved[ref] = {
+        ref,
+        returnBase: current.returnBase ?? '',
+        key: current.key,
+        url: current.url,
+        sessionId: current.sessionId,
+      }
+    }
+    return saved
+  },
+
   async remember(ref: string, userId: number, sessionId: string | null) {
-    const current = Object.prototype.hasOwnProperty.call(attempts, ref) ? attempts[ref]?.sessionId : undefined
-    attempts = { ...attempts, [ref]: { userId, sessionId: rememberedSession(current, sessionId) } }
+    const current = attempts[ref]
+    attempts = {
+      ...attempts,
+      [ref]: {
+        userId,
+        sessionId: rememberedSession(current?.sessionId, sessionId),
+        url: current?.url ?? null,
+        returnBase: current?.returnBase ?? null,
+        key: current?.key ?? null,
+      },
+    }
+    await persist()
+  },
+
+  async saveCheckout(ref: string, userId: number, attempt: CheckoutAttempt) {
+    if (attempt.ref !== ref) return
+    attempts = {
+      ...attempts,
+      [ref]: {
+        userId,
+        sessionId: attempt.sessionId,
+        url: attempt.url,
+        returnBase: attempt.returnBase,
+        key: attempt.key,
+      },
+    }
     await persist()
   },
 

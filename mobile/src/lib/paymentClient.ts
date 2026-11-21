@@ -1,4 +1,6 @@
+import { newIdempotencyKey } from '../../../shared/src/fsm'
 import { ApiError, api, isOfflineError } from '@/lib/api'
+import { planCheckoutAttempt } from '@/lib/checkoutAttempt'
 import { checkoutSessions } from '@/lib/checkoutSessions'
 import { holdStore } from '@/lib/holds'
 import {
@@ -31,6 +33,10 @@ export function adoptPaidBooking(booking: Booking, userId: number): boolean {
   void queryClient.invalidateQueries({ queryKey: ['search'] })
   void queryClient.invalidateQueries({ queryKey: ['seats'] })
   return true
+}
+
+export function planThisCheckout(ref: string, returnBase: string) {
+  return planCheckoutAttempt(checkoutSessions.attempts(), { ref, returnBase }, newIdempotencyKey)
 }
 
 export async function startCheckoutAndRemember(ref: string, userId: number, idempotencyKey: string, returnBase?: string) {

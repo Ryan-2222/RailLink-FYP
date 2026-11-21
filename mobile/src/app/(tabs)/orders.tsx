@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
 import { HoldBanner } from '@/components/HoldWatcher'
@@ -7,7 +7,7 @@ import { errorMessage } from '@/lib/api'
 import { useSession } from '@/lib/auth'
 import { useHolds } from '@/lib/holds'
 import { reconcileStartedHolds } from '@/lib/paymentClient'
-import type { PaymentNote } from '@/lib/paymentRecovery'
+import { visiblePaymentNote, type PaymentNote } from '@/lib/paymentRecovery'
 import { useBookings } from '@/lib/queries'
 import { formatDate, formatMoney, hhmm, parseServerInstant, type Booking } from '@/lib/rail'
 import { colors, space } from '@/lib/theme'
@@ -48,6 +48,21 @@ export default function OrdersScreen() {
     }, [refresh]),
   )
 
+  useEffect(() => {
+    setNotes((current) => {
+      const next: Record<string, PaymentNote> = {}
+      for (const [ref, note] of Object.entries(current)) {
+        const booking = list.find((item) => item.booking_ref === ref)
+        const visible = visiblePaymentNote(booking?.status ?? '', note)
+        if (visible) next[ref] = visible
+      }
+      const same =
+        Object.keys(current).length === Object.keys(next).length &&
+        Object.keys(next).every((ref) => next[ref] === current[ref])
+      return same ? current : next
+    })
+  }, [list])
+
   if (!session) {
     return (
       <View style={styles.page}>
@@ -85,7 +100,11 @@ export default function OrdersScreen() {
                 {group.title}
               </Text>
               {items.map((booking) => (
-                <OrderCard key={booking.booking_ref} booking={booking} note={notes[booking.booking_ref]} />
+                <OrderCard
+                  key={booking.booking_ref}
+                  booking={booking}
+                  note={visiblePaymentNote(booking.status, notes[booking.booking_ref])}
+                />
               ))}
             </View>
           )

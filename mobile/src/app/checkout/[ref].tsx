@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
-import * as Linking from 'expo-linking'
 import * as WebBrowser from 'expo-web-browser'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { HoldTimer } from '@/components/HoldTimer'
 import { Alert, Button, Card, ConfirmDialog, Loading } from '@/components/ui'
 import { ApiError, api, errorMessage } from '@/lib/api'
+import { authSessionPrefix } from '@/lib/checkoutRedirect'
+import { currentCheckoutRedirect } from '@/lib/checkoutRedirectNative'
 import { checkoutSessions } from '@/lib/checkoutSessions'
 import { useSession } from '@/lib/auth'
 import { useMachine } from '@/lib/fsm'
@@ -15,6 +16,7 @@ import { one } from '@/lib/params'
 import {
   adoptPaidBooking,
   readPaymentFailure,
+  planThisCheckout,
   settleBooking,
   startCheckoutAndRemember,
 } from '@/lib/paymentClient'
@@ -59,7 +61,7 @@ export default function CheckoutScreen() {
       </View>
     )
   }
-  return <Checkout booking={booking} sessionId={sessionId} userId={session.userId} />
+  return <Checkout key={ref} booking={booking} sessionId={sessionId} userId={session.userId} />
 }
 
 function RedirectToLogin({ next }: { next: string }) {
@@ -102,6 +104,9 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
     },
     {
       paying: (ctx, send) => {
+        // The machine keeps one payKey for the life of this screen. Stripe also
+        // stamps expires_at, so sending that key again is not a safe retry.
+        void ctx.payKey
         const finish = (paid: Booking) => {
           if (!adoptPaidBooking(paid, userId)) {
             send({ type: 'PAY_FAILED', message: 'The payment was not accepted' })
@@ -119,11 +124,11 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
           send({
             type: 'PAY_FAILED',
             holdGone: kind === 'refunded' || kind === 'mismatch',
-            message: failureCopy(failure, { checkoutStarted: checkoutSessions.started(ctx.ref) }),
+            message: failureCopy(failure, { checkoutStarted: checkoutSessions.started(booking.booking_ref) }),
           })
         }
         const settle = async (known: string | null) => {
-          const outcome = await settleBooking(ctx.ref, known)
+          const outcome = await settleBooking(booking.booking_ref, known)
           if (outcome.type === 'paid') {
             finish(outcome.booking)
             return
@@ -140,26 +145,49 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
         }
         if (sessionId) {
           void checkoutSessions
-            .remember(ctx.ref, userId, sessionId)
+            .remember(booking.booking_ref, userId, sessionId)
             .then(() => settle(sessionId))
             .catch(fail)
           return
         }
-        const redirect = Linking.createURL('checkout')
+        const bookingRef = booking.booking_ref
+        const redirect = currentCheckoutRedirect()
+        const returnBase = returnBaseFrom(redirect)
+        // Android compares the whole return URL to this string. Expo Go's
+        // exp:// URL is already that prefix. An empty-host raillink base is not.
+        const sessionPrefix = Platform.OS === 'android' ? authSessionPrefix(redirect, bookingRef) : redirect
         void (async () => {
           try {
-            const startedCheckout = await startCheckoutAndRemember(ctx.ref, userId, ctx.payKey, returnBaseFrom(redirect))
+            const plan = planThisCheckout(bookingRef, returnBase)
+            let url: string
+            let knownSession: string | null
+            if (plan.type === 'reopen') {
+              url = plan.url
+              knownSession = plan.sessionId
+            } else {
+              const startedCheckout = await startCheckoutAndRemember(bookingRef, userId, plan.key, returnBase)
+              knownSession = startedCheckout.session_id ?? null
+              url = startedCheckout.url
+              await checkoutSessions.saveCheckout(bookingRef, userId, {
+                ref: bookingRef,
+                returnBase,
+                key: plan.key,
+                url,
+                sessionId: knownSession,
+              })
+            }
             if (Platform.OS === 'web') {
-              window.location.assign(startedCheckout.url)
+              window.location.assign(url)
               return
             }
-            const result = await WebBrowser.openAuthSessionAsync(startedCheckout.url, redirect)
+            await WebBrowser.coolDownAsync().catch(() => undefined)
+            const result = await WebBrowser.openAuthSessionAsync(url, sessionPrefix)
             let returned: string | null = null
             if (result.type === 'success') {
               returned = parseCheckoutReturn(result.url)?.sessionId ?? null
-              if (returned) await checkoutSessions.remember(ctx.ref, userId, returned)
+              if (returned) await checkoutSessions.remember(bookingRef, userId, returned)
             }
-            const known = returned || checkoutSessions.lookup(ctx.ref) || null
+            const known = returned || knownSession || checkoutSessions.lookup(bookingRef) || null
             await settle(typeof known === 'string' ? known : null)
           } catch (error) {
             fail(error)

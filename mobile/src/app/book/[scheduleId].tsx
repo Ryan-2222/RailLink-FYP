@@ -4,6 +4,7 @@ import { Redirect, useLocalSearchParams, useNavigation, useRouter } from 'expo-r
 import { SeatMap } from '@/components/SeatMap'
 import { Alert, Button, Card, Field, Loading } from '@/components/ui'
 import { ApiError, api, errorMessage, isOfflineError } from '@/lib/api'
+import { bookingRequest, waitMinutes } from '@/lib/journeys'
 import { useSession } from '@/lib/auth'
 import { useMachine } from '@/lib/fsm'
 import { holdDeadline, holdStore, HOLD_MINUTES } from '@/lib/holds'
@@ -12,22 +13,36 @@ import { num, one } from '@/lib/params'
 import { useSchedule, useSeatMap } from '@/lib/queries'
 import { queryClient, keys } from '@/lib/queryClient'
 import { conflictSeats, formatMoney, initialSelect, journeyFrom, MAX_PASSENGERS, passengerProblems, segmentFare, segmentIsSoldOut, selectMachine, SOLD_OUT_SENTENCE } from '@/lib/rail'
+import { stationLabel } from '@/lib/stations'
 import { colors } from '@/lib/theme'
 
 export default function BookScreen() {
-  const params = useLocalSearchParams<{ scheduleId?: string; board?: string; alight?: string }>()
+  const params = useLocalSearchParams<{
+    scheduleId?: string
+    board?: string
+    alight?: string
+    schedule2?: string
+    board2?: string
+    alight2?: string
+  }>()
   const id = num(params.scheduleId)
   const board = num(params.board)
   const alight = num(params.alight)
+  const secondId = num(params.schedule2)
+  const secondBoard = num(params.board2)
+  const secondAlight = num(params.alight2)
   const session = useSession()
   const schedule = useSchedule(id)
-  const next = `/book/${one(params.scheduleId)}?board=${board}&alight=${alight}`
+  const secondSchedule = useSchedule(secondId)
+  const next = bookPath(one(params.scheduleId), board, alight, secondId, secondBoard, secondAlight)
 
   if (!session) return <Redirect href={`/login?next=${encodeURIComponent(next)}`} />
 
-  if (schedule.isPending) return <Loading label="Loading train" />
+  const waiting = schedule.isPending || (secondId > 0 && secondSchedule.isPending)
+  if (waiting) return <Loading label="Loading train" />
   const journey = schedule.data && journeyFrom(schedule.data, board, alight)
-  if (!schedule.data || !journey) {
+  const second = secondId > 0 ? secondSchedule.data && journeyFrom(secondSchedule.data, secondBoard, secondAlight) : null
+  if (!schedule.data || !journey || (secondId > 0 && !second)) {
     return (
       <View style={styles.page}>
         <Alert title="This journey could not be opened">
@@ -36,42 +51,83 @@ export default function BookScreen() {
       </View>
     )
   }
-  return <Booking journey={journey} fare={segmentFare(schedule.data, board, alight)} userId={session.userId} />
+  return (
+    <Booking
+      journey={journey}
+      fare={segmentFare(schedule.data, board, alight)}
+      next={second && secondSchedule.data ? { journey: second, fare: segmentFare(secondSchedule.data, secondBoard, secondAlight) } : undefined}
+      userId={session.userId}
+    />
+  )
+}
+
+function bookPath(id: string, board: number, alight: number, secondId: number, secondBoard: number, secondAlight: number) {
+  const params = new URLSearchParams({ board: String(board), alight: String(alight) })
+  if (secondId > 0) {
+    params.set('schedule2', String(secondId))
+    params.set('board2', String(secondBoard))
+    params.set('alight2', String(secondAlight))
+  }
+  return `/book/${id}?${params.toString()}`
 }
 
 function Booking({
   journey,
   fare,
+  next,
   userId,
 }: {
   journey: NonNullable<ReturnType<typeof journeyFrom>>
   fare: number
+  next?: { journey: NonNullable<ReturnType<typeof journeyFrom>>; fare: number }
   userId: number
 }) {
   const router = useRouter()
   const navigation = useNavigation()
   const online = useOnline()
   const [showErrors, setShowErrors] = useState(false)
+  const [leg, setLeg] = useState<1 | 2>(1)
+  const [seats2, setSeats2] = useState<string[]>([])
+  const [conflicts2, setConflicts2] = useState<string[]>([])
   const [state, send] = useMachine(selectMachine, () => initialSelect(), {
     holding: (ctx, send) => {
+      const body = bookingRequest(ctx.passengers, [
+        {
+          scheduleId: journey.scheduleId,
+          boardStationId: journey.boardStationId,
+          alightStationId: journey.alightStationId,
+          seats: ctx.seats,
+        },
+        ...(next
+          ? [
+              {
+                scheduleId: next.journey.scheduleId,
+                boardStationId: next.journey.boardStationId,
+                alightStationId: next.journey.alightStationId,
+                seats: seats2.slice(0, ctx.passengers.length),
+              },
+            ]
+          : []),
+      ])
       api
-        .createBooking(
-          {
-            schedule_id: journey.scheduleId,
-            board_station_id: journey.boardStationId,
-            alight_station_id: journey.alightStationId,
-            seat_nos: ctx.seats,
-            passenger_names: ctx.passengers,
-          },
-          ctx.idempotencyKey,
-        )
+        .holdBooking(body, ctx.idempotencyKey)
         .then(({ data, sentAt }) => send({ type: 'HOLD_OK', booking: data, sentAt }))
         .catch((error: unknown) => {
+          const conflicts = error instanceof ApiError ? conflictSeats(error.message) : []
+          const onSecond = Boolean(next && error instanceof ApiError && error.message.includes(next.journey.trainCode))
+          if (onSecond) {
+            setLeg(2)
+            setConflicts2(conflicts)
+            setSeats2((current) => current.filter((seat) => !conflicts.includes(seat)))
+          } else if (next) {
+            setLeg(1)
+            setConflicts2([])
+          }
           if (error instanceof ApiError && error.status === 409) {
             send({
               type: 'HOLD_FAILED',
               message: 'Some seats were taken by someone else a moment ago. Please choose again.',
-              conflicts: conflictSeats(error.message),
+              conflicts: onSecond ? [] : conflicts,
             })
           } else {
             send({
@@ -84,6 +140,11 @@ function Booking({
           void queryClient.invalidateQueries({
             queryKey: keys.seats(journey.scheduleId, journey.boardStationId, journey.alightStationId),
           })
+          if (next) {
+            void queryClient.invalidateQueries({
+              queryKey: keys.seats(next.journey.scheduleId, next.journey.boardStationId, next.journey.alightStationId),
+            })
+          }
         })
     },
     held: (ctx) => {
@@ -92,7 +153,14 @@ function Booking({
         ref: booking.booking_ref,
         userId,
         expiresAt: holdDeadline(booking, ctx.sentAt),
-        journey,
+        journey: next
+          ? {
+              ...journey,
+              trainCode: `${journey.trainCode} · ${next.journey.trainCode}`,
+              destination: next.journey.destination,
+              arriveAt: next.journey.arriveAt,
+            }
+          : journey,
         state: 'active',
       })
       queryClient.setQueryData(keys.bookings(userId), (list: unknown) =>
@@ -105,25 +173,63 @@ function Booking({
 
   const { value, context } = state
   const onSeats = value === 'seats' || value === 'holding'
-  const seatMap = useSeatMap(journey.scheduleId, journey.boardStationId, journey.alightStationId, onSeats)
+  const showingSecond = Boolean(next) && leg === 2
+  const firstMap = useSeatMap(journey.scheduleId, journey.boardStationId, journey.alightStationId, onSeats && !showingSecond)
+  const secondMap = useSeatMap(
+    next?.journey.scheduleId ?? 0,
+    next?.journey.boardStationId ?? 0,
+    next?.journey.alightStationId ?? 0,
+    onSeats && showingSecond,
+  )
+  const seatMap = showingSecond ? secondMap : firstMap
+  const chosen = showingSecond ? seats2 : context.seats
   const soldOut = segmentIsSoldOut(seatMap.data?.seats)
+  const [gapNote, setGapNote] = useState<string | null>(null)
   useEffect(() => {
-    if (!seatMap.data) return
-    send({ type: 'SEATS_TAKEN', taken: seatMap.data.seats.filter((seat) => seat.taken).map((seat) => seat.seat_no) })
-  }, [seatMap.data, send])
+    if (showingSecond || !firstMap.data) return
+    send({ type: 'SEATS_TAKEN', taken: firstMap.data.seats.filter((seat) => seat.taken).map((seat) => seat.seat_no) })
+  }, [firstMap.data, showingSecond, send])
+  useEffect(() => {
+    if (!showingSecond || !secondMap.data) return
+    const taken = new Set(secondMap.data.seats.filter((seat) => seat.taken).map((seat) => seat.seat_no))
+    setSeats2((current) => {
+      const kept = current.filter((seat) => !taken.has(seat))
+      return kept.length === current.length ? current : kept
+    })
+  }, [secondMap.data, showingSecond])
 
   useEffect(() => {
-    navigation.setOptions({ title: value === 'passengers' ? 'Passengers' : 'Choose seats' })
-  }, [navigation, value])
+    navigation.setOptions({
+      title: value === 'passengers' ? 'Passengers' : showingSecond ? 'Next train' : 'Choose seats',
+    })
+  }, [navigation, value, showingSecond])
 
   const problems = passengerProblems(context.passengers)
-  const total = fare * context.passengers.length
+  const total = (fare + (next?.fare ?? 0)) * context.passengers.length
+  const wait = next ? waitMinutes(journey.arriveAt, next.journey.departAt) : null
+  const toggleSecond = (seatNo: string) => {
+    setConflicts2((current) => (current.includes(seatNo) ? current.filter((seat) => seat !== seatNo) : current))
+    setSeats2((current) => {
+      if (current.includes(seatNo)) return current.filter((seat) => seat !== seatNo)
+      if (current.length < context.passengers.length) return [...current, seatNo]
+      if (context.passengers.length === 1) return [seatNo]
+      return current
+    })
+  }
 
   return (
     <ScrollView contentContainerStyle={styles.page} keyboardShouldPersistTaps="handled">
       <Text style={styles.journey}>
-        {journey.trainCode} · {journey.origin} to {journey.destination}
+        {next
+          ? `${journey.trainCode} · ${next.journey.trainCode} · change at ${stationLabel(journey.destination)}${wait != null ? ` · wait ${wait} min` : ''}`
+          : `${journey.trainCode} · ${stationLabel(journey.origin)} to ${stationLabel(journey.destination)}`}
       </Text>
+      {next ? (
+        <Text style={styles.hint}>
+          {journey.trainCode}: {stationLabel(journey.origin)} to {stationLabel(journey.destination)}. Then {next.journey.trainCode}:{' '}
+          {stationLabel(next.journey.origin)} to {stationLabel(next.journey.destination)}. Both trains are one booking.
+        </Text>
+      ) : null}
       {!online && (
         <Alert tone="warning" title="You are offline">
           Seats cannot be held without a connection.
@@ -187,36 +293,59 @@ function Booking({
             ) : (
               <SeatMap
                 seats={seatMap.data.seats}
-                selected={context.seats}
-                conflicts={context.conflicts}
+                selected={chosen}
+                conflicts={showingSecond ? conflicts2 : context.conflicts}
                 disabled={value === 'holding' || soldOut}
-                label={`Seat map for ${journey.trainCode}. Choose ${context.passengers.length} seat${context.passengers.length > 1 ? 's' : ''}.`}
-                onToggle={(seatNo) => send({ type: 'TOGGLE_SEAT', seatNo })}
+                label={`Seat map for ${(showingSecond ? next?.journey.trainCode : journey.trainCode) ?? 'this train'}. Choose ${context.passengers.length} seat${context.passengers.length > 1 ? 's' : ''}.`}
+                onToggle={(seatNo) => (showingSecond ? toggleSecond(seatNo) : send({ type: 'TOGGLE_SEAT', seatNo }))}
               />
             )}
           </Card>
           <Card>
             {context.passengers.map((name, index) => (
               <Text key={index} style={styles.assignment}>
-                {name || `Passenger ${index + 1}`}: {context.seats[index] ? `seat ${context.seats[index]}` : 'not chosen'}
+                {name || `Passenger ${index + 1}`}: {chosen[index] ? `seat ${chosen[index]}` : 'not chosen'}
+                {next && !showingSecond && seats2[index] ? ` · next train ${seats2[index]}` : ''}
               </Text>
             ))}
-            {context.notice ? (
+            {context.notice || gapNote ? (
               <Text accessibilityLiveRegion="polite" style={styles.notice}>
-                {context.notice}
+                {gapNote || context.notice}
               </Text>
             ) : null}
-            <Text style={styles.total}>Total {fare ? `${context.passengers.length} × fare` : ''}</Text>
-            <Button label="Back to names" tone="secondary" disabled={value === 'holding'} onPress={() => send({ type: 'BACK' })} />
+            <Text style={styles.total}>
+              Total {fare + (next?.fare ?? 0) ? `${context.passengers.length} × fare` : ''}
+            </Text>
+            {showingSecond ? (
+              <Button label="Back to the first train" tone="secondary" disabled={value === 'holding'} onPress={() => setLeg(1)} />
+            ) : (
+              <Button label="Back to names" tone="secondary" disabled={value === 'holding'} onPress={() => send({ type: 'BACK' })} />
+            )}
             <Button
               label={
                 value === 'holding'
                   ? 'Holding seats…'
-                  : `Hold ${context.passengers.length > 1 ? `${context.passengers.length} seats` : 'seat'} for ${HOLD_MINUTES} min`
+                  : next && !showingSecond
+                    ? `Choose seats on ${next.journey.trainCode}`
+                    : next
+                      ? `Hold both trains for ${HOLD_MINUTES} min`
+                      : `Hold ${context.passengers.length > 1 ? `${context.passengers.length} seats` : 'seat'} for ${HOLD_MINUTES} min`
               }
               busy={value === 'holding'}
               disabled={!online || soldOut}
-              onPress={() => send({ type: 'SUBMIT' })}
+              onPress={() => {
+                const need = context.passengers.length - chosen.length
+                if (need > 0) {
+                  setGapNote(`Choose ${need} more seat${need === 1 ? '' : 's'}.`)
+                  return
+                }
+                setGapNote(null)
+                if (next && !showingSecond) {
+                  setLeg(2)
+                  return
+                }
+                send({ type: 'SUBMIT' })
+              }}
             />
           </Card>
         </View>

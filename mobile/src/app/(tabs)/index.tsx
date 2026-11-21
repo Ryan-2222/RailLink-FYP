@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { addDays, formatDate, todayIso, type Station } from '@/lib/rail'
+import { stationLabel } from '@/lib/stations'
 import { HoldBanner } from '@/components/HoldWatcher'
 import { Alert, Button, Card, Loading } from '@/components/ui'
 import { errorMessage } from '@/lib/api'
@@ -95,7 +96,7 @@ function StationField({
     <View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${label}, ${selected ? `${selected.name}, ${selected.code}` : 'not chosen'}`}
+        accessibilityLabel={`${label}, ${selected ? `${stationLabel(selected.name)}, ${selected.code}` : 'not chosen'}`}
         onPress={() => {
           setQuery('')
           setOpen(true)
@@ -103,7 +104,7 @@ function StationField({
         style={styles.station}
       >
         <Text style={styles.stationLabel}>{label}</Text>
-        <Text style={styles.stationValue}>{selected ? `${selected.name} (${selected.code})` : 'Choose a station'}</Text>
+        <Text style={styles.stationValue}>{selected ? `${stationLabel(selected.name)} (${selected.code})` : 'Choose a station'}</Text>
       </Pressable>
       <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
         <View style={styles.modal}>
@@ -132,7 +133,7 @@ function StationField({
                 style={styles.row}
               >
                 <Text style={styles.rowText}>
-                  {station.name} ({station.code})
+                  {stationLabel(station.name)} ({station.code})
                 </Text>
               </Pressable>
             ))}

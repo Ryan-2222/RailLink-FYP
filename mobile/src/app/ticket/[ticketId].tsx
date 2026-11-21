@@ -7,6 +7,7 @@ import { useOwner } from '@/lib/auth'
 import { deviceStore } from '@/lib/device'
 import { num } from '@/lib/params'
 import { durationMinutes, formatDuration, formatLongDate, formatMoney, hhmm } from '@/lib/rail'
+import { stationLabel } from '@/lib/stations'
 import { colors } from '@/lib/theme'
 import { useWallet } from '@/lib/wallet'
 import { useSyncExternalStore } from 'react'
@@ -37,10 +38,10 @@ export default function TicketScreen() {
           {ticket.trainCode} · {formatLongDate(ticket.serviceDate)}
         </Text>
         <Text style={styles.clock}>{hhmm(ticket.departAt)}</Text>
-        <Text style={styles.place}>{ticket.origin}</Text>
+        <Text style={styles.place}>{stationLabel(ticket.origin)}</Text>
         <Text style={styles.heroMeta}>{formatDuration(minutes) || 'to'}</Text>
         <Text style={styles.clock}>{hhmm(ticket.arriveAt)}</Text>
-        <Text style={styles.place}>{ticket.destination}</Text>
+        <Text style={styles.place}>{stationLabel(ticket.destination)}</Text>
       </View>
       <View
         accessible

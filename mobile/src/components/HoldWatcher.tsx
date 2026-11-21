@@ -8,6 +8,7 @@ import { holdStore, useHolds } from '@/lib/holds'
 import { adoptPaidBooking, settleBooking } from '@/lib/paymentClient'
 import { queryClient } from '@/lib/queryClient'
 import { useBookings } from '@/lib/queries'
+import { stationLabel } from '@/lib/stations'
 import { colors } from '@/lib/theme'
 import { useServerNow } from './HoldTimer'
 import { countdown } from '../../../shared/src/format'
@@ -126,7 +127,7 @@ async function releaseHold(hold: Hold, userId: number | undefined): Promise<Rele
     if (updated.refund_id) {
       return { type: 'tell', body: 'The hold ended and the card charge was refunded. The seats have been released.' }
     }
-    const where = `${hold.journey.trainCode} (${hold.journey.origin} to ${hold.journey.destination})`
+    const where = `${hold.journey.trainCode} (${stationLabel(hold.journey.origin)} to ${stationLabel(hold.journey.destination)})`
     return {
       type: 'tell',
       body: `The seats on ${where} were not paid in time, so they have been released. Nothing was charged.`,

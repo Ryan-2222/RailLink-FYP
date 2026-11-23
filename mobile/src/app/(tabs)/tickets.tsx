@@ -2,7 +2,9 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { Alert, Button } from '@/components/ui'
 import { useOwner } from '@/lib/auth'
+import { tripFromTickets } from '@/lib/journeys'
 import { formatDate, hhmm, todayIso } from '@/lib/rail'
+import { stationLabel } from '@/lib/stations'
 import { colors, space } from '@/lib/theme'
 import { useWallet } from '@/lib/wallet'
 
@@ -56,25 +58,89 @@ function Group({
       <Text accessibilityRole="header" style={styles.heading}>
         {title}
       </Text>
-      {tickets.map((ticket) => (
-        <Pressable
-          key={ticket.ticketId}
-          accessibilityRole="button"
-          accessibilityLabel={`${ticket.trainCode}, ${formatDate(ticket.serviceDate)}, seat ${ticket.seatNo}, ${ticket.passengerName}`}
-          onPress={() => router.push(`/ticket/${ticket.ticketId}`)}
-          style={styles.card}
-        >
-          <Text style={styles.meta}>
-            {ticket.trainCode} · {formatDate(ticket.serviceDate)} · seat {ticket.seatNo}
-          </Text>
-          <Text style={styles.title}>
-            {hhmm(ticket.departAt)} {ticket.origin} to {hhmm(ticket.arriveAt)} {ticket.destination}
-          </Text>
-          <Text style={styles.meta}>{ticket.passengerName}</Text>
-        </Pressable>
-      ))}
+      {groupTickets(tickets).map((cluster) => {
+        const trip = tripFromTickets(
+          cluster.map((ticket) => ({
+            id: ticket.ticketId,
+            schedule_id: ticket.scheduleId,
+            train_code: ticket.trainCode,
+            service_date: ticket.serviceDate,
+            origin: ticket.origin,
+            destination: ticket.destination,
+            depart_at: ticket.departAt,
+            arrive_at: ticket.arriveAt,
+            seat_no: ticket.seatNo,
+            passenger_name: ticket.passengerName,
+          })),
+        )
+        if (!trip.transfer) {
+          return cluster.map((ticket) => (
+            <Pressable
+              key={ticket.ticketId}
+              accessibilityRole="button"
+              accessibilityLabel={`${ticket.trainCode}, ${formatDate(ticket.serviceDate)}, seat ${ticket.seatNo}, ${ticket.passengerName}`}
+              onPress={() => router.push(`/ticket/${ticket.ticketId}`)}
+              style={styles.card}
+            >
+              <Text style={styles.meta}>
+                {ticket.trainCode} · {formatDate(ticket.serviceDate)} · seat {ticket.seatNo}
+              </Text>
+              <Text style={styles.title}>
+                {hhmm(ticket.departAt)} {stationLabel(ticket.origin)} to {hhmm(ticket.arriveAt)} {stationLabel(ticket.destination)}
+              </Text>
+              <Text style={styles.meta}>{ticket.passengerName}</Text>
+            </Pressable>
+          ))
+        }
+        return (
+          <View key={cluster[0].bookingRef} style={styles.card}>
+            <Text style={styles.title}>
+              Change at {stationLabel(trip.interchange)}
+              {trip.waitMinutes != null ? ` · wait ${trip.waitMinutes} min` : ''}
+            </Text>
+            {trip.legs.map((leg) => (
+              <View key={leg.trainCode + leg.origin} style={styles.leg}>
+                <Text style={styles.meta}>
+                  {leg.trainCode} · {hhmm(leg.departAt)} {stationLabel(leg.origin)} → {hhmm(leg.arriveAt)} {stationLabel(leg.destination)}
+                </Text>
+                {leg.seats.map((seat) => {
+                  const ticket = cluster.find((item) => item.passengerName === seat.passenger && item.seatNo === seat.seat && item.trainCode === leg.trainCode)
+                  if (!ticket) return null
+                  return (
+                    <Pressable
+                      key={ticket.ticketId}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${ticket.trainCode}, ${formatDate(ticket.serviceDate)}, seat ${ticket.seatNo}, ${ticket.passengerName}`}
+                      onPress={() => router.push(`/ticket/${ticket.ticketId}`)}
+                      style={styles.seatLink}
+                    >
+                      <Text style={styles.link}>
+                        {ticket.passengerName} · seat {ticket.seatNo}
+                      </Text>
+                    </Pressable>
+                  )
+                })}
+              </View>
+            ))}
+          </View>
+        )
+      })}
     </View>
   )
+}
+
+function groupTickets<T extends { bookingRef: string }>(tickets: T[]): T[][] {
+  const order: string[] = []
+  const byRef = new Map<string, T[]>()
+  for (const ticket of tickets) {
+    const existing = byRef.get(ticket.bookingRef)
+    if (existing) existing.push(ticket)
+    else {
+      order.push(ticket.bookingRef)
+      byRef.set(ticket.bookingRef, [ticket])
+    }
+  }
+  return order.map((ref) => byRef.get(ref) ?? [])
 }
 
 const styles = StyleSheet.create({
@@ -85,4 +151,7 @@ const styles = StyleSheet.create({
   card: { backgroundColor: colors.white, borderRadius: 16, padding: 16, gap: 4, borderWidth: 1, borderColor: colors.line, minHeight: space.tap },
   title: { fontSize: 16, fontWeight: '700', color: colors.text },
   meta: { color: colors.muted },
+  leg: { gap: 2, marginTop: 6 },
+  seatLink: { minHeight: space.tap, justifyContent: 'center' },
+  link: { color: colors.brand800, fontWeight: '700' },
 })

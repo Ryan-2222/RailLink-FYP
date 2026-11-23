@@ -9,7 +9,9 @@ import { useHolds } from '@/lib/holds'
 import { reconcileStartedHolds } from '@/lib/paymentClient'
 import { visiblePaymentNote, type PaymentNote } from '@/lib/paymentRecovery'
 import { useBookings } from '@/lib/queries'
+import { tripFromTickets } from '@/lib/journeys'
 import { formatDate, formatMoney, hhmm, parseServerInstant, type Booking } from '@/lib/rail'
+import { stationLabel } from '@/lib/stations'
 import { colors, space } from '@/lib/theme'
 
 const groups = [
@@ -120,21 +122,38 @@ function OrderCard({ booking, note }: { booking: Booking; note?: PaymentNote }) 
   const hold = holds.find((item) => item.ref === booking.booking_ref)
   const router = useRouter()
   if (!first) return null
+  const trip = tripFromTickets(booking.tickets)
   const expires = hold?.expiresAt ?? (booking.hold_expires_at ? parseServerInstant(booking.hold_expires_at) : null)
   return (
     <View style={styles.card}>
       <Text style={styles.title}>
-        {first.origin} to {first.destination}
+        {stationLabel(trip.origin)} to {stationLabel(trip.destination)}
       </Text>
       <Text style={styles.meta}>
-        {first.train_code} · {formatDate(first.service_date)} · {hhmm(first.depart_at)}
+        {trip.trainCode} · {formatDate(first.service_date)} · {hhmm(trip.departAt)}
       </Text>
-      {booking.tickets.map((ticket) => (
-        <Text key={ticket.id} style={styles.meta}>
-          {ticket.passenger_name} · seat {ticket.seat_no}
-          {ticket.seat_class === 'business' ? ' · business' : ''}
+      {trip.transfer ? (
+        <Text style={styles.meta}>
+          Change at {stationLabel(trip.interchange)}
+          {trip.waitMinutes != null ? ` · wait ${trip.waitMinutes} min` : ''}
         </Text>
-      ))}
+      ) : null}
+      {trip.transfer
+        ? trip.legs.map((leg) => (
+            <Text key={leg.trainCode + leg.origin} style={styles.meta}>
+              {leg.trainCode} · {stationLabel(leg.origin)} to {stationLabel(leg.destination)} ·{' '}
+              {leg.seats.map((seat) => `${seat.passenger} seat ${seat.seat}`).join(', ')}
+            </Text>
+          ))
+        : null}
+      {trip.transfer
+        ? null
+        : booking.tickets.map((ticket) => (
+            <Text key={ticket.id} style={styles.meta}>
+              {ticket.passenger_name} · seat {ticket.seat_no}
+              {ticket.seat_class === 'business' ? ' · business' : ''}
+            </Text>
+          ))}
       <Text style={styles.fare}>{formatMoney(booking.total_fare)}</Text>
       <Text style={styles.ref}>{booking.booking_ref}</Text>
       {note ? (

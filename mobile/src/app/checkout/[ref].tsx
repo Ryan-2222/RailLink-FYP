@@ -3,6 +3,7 @@ import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
 import * as WebBrowser from 'expo-web-browser'
 import { useLocalSearchParams, useRouter } from 'expo-router'
 import { HoldTimer } from '@/components/HoldTimer'
+import { TripSummary } from '@/components/TripSummary'
 import { Alert, Button, Card, ConfirmDialog, Loading } from '@/components/ui'
 import { ApiError, api, errorMessage } from '@/lib/api'
 import { authSessionPrefix } from '@/lib/checkoutRedirect'
@@ -23,6 +24,8 @@ import {
 import { classifyFailure, failureCopy } from '@/lib/paymentRecovery'
 import { useBookings } from '@/lib/queries'
 import { keys, queryClient } from '@/lib/queryClient'
+import { tripFromTickets } from '@/lib/journeys'
+import { stationLabel } from '@/lib/stations'
 import { checkoutMachine, formatMoney, initialCheckout, journeyOf, parseCheckoutReturn, parseServerInstant, returnBaseFrom, type Booking } from '@/lib/rail'
 import { walletStore } from '@/lib/wallet'
 import { colors } from '@/lib/theme'
@@ -231,6 +234,7 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
 
   const { value, context } = state
   const journey = hold?.journey ?? journeyOf(booking)
+  const trip = tripFromTickets(booking.tickets)
 
   if (value === 'paid' || booking.status === 'paid') {
     return (
@@ -241,7 +245,7 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
         {booking.tickets.map((ticket) => (
           <Button
             key={ticket.id}
-            label={`Show QR for ${ticket.passenger_name}`}
+            label={`Show QR for ${ticket.passenger_name}${trip.transfer ? `, ${ticket.train_code}` : ''}`}
             tone="secondary"
             onPress={() => router.push(`/ticket/${ticket.id}`)}
           />
@@ -260,14 +264,19 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
       ) : Number.isFinite(expiresAt) ? (
         <HoldTimer expiresAt={expiresAt} />
       ) : null}
-      <Text style={styles.journey}>
-        {journey.trainCode} · {journey.origin} to {journey.destination}
-      </Text>
+      {trip.transfer ? <TripSummary trip={trip} /> : (
+        <Text style={styles.journey}>
+          {journey.trainCode} · {stationLabel(journey.origin)} to {stationLabel(journey.destination)}
+        </Text>
+      )}
       <Card>
         {booking.tickets.map((ticket) => (
           <View key={ticket.id} style={styles.ticketRow}>
             <Text style={styles.name}>{ticket.passenger_name}</Text>
             <Text style={styles.meta}>
+              {trip.transfer
+                ? `${ticket.train_code} · ${stationLabel(ticket.origin)} to ${stationLabel(ticket.destination)} · `
+                : ''}
               Seat {ticket.seat_no}
               {ticket.seat_class === 'business' ? ' · Business' : ' · Second class'} · {formatMoney(ticket.fare)}
             </Text>

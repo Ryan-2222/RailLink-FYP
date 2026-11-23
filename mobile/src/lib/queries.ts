@@ -14,7 +14,7 @@ export function useStations() {
 export function useSearch(origin: string, destination: string, date: string) {
   return useQuery({
     queryKey: keys.search(origin, destination, date),
-    queryFn: ({ signal }) => api.search(origin, destination, date, signal),
+    queryFn: ({ signal }) => api.searchJourneys(origin, destination, date, signal),
     enabled: Boolean(origin && destination && date),
   })
 }

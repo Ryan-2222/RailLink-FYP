@@ -277,7 +277,7 @@ async function route(req, res, url, path) {
   if (req.method === 'GET' && path === '/stations') return send(res, 200, stations)
 
   const user = userFrom(req)
-  if (req.method === 'GET' && path === '/schedules/search') {
+  if (req.method === 'GET' && (path === '/schedules/search' || path === '/journeys/search')) {
     const origin = stationBy(url.searchParams.get('origin'))
     const destination = stationBy(url.searchParams.get('destination'))
     const date = url.searchParams.get('date') || '2026-10-21'
@@ -287,22 +287,40 @@ async function route(req, res, url, path) {
     if (!board || !alight || board.seq >= alight.seq) return send(res, 200, [])
     const taken = takenSeats(board.seq, alight.seq)
     const fare = (Number(alight.fare_from_origin) - Number(board.fare_from_origin)).toFixed(2)
-    return send(res, 200, [
-      {
-        schedule_id: 7,
-        train_code: 'G6531',
-        service_date: date,
-        board_station_id: origin.id,
-        alight_station_id: destination.id,
-        origin: origin.name,
-        destination: destination.name,
-        depart_at: `${date}${board.depart_at ?? board.arrive_at}`,
-        arrive_at: `${date}${alight.arrive_at ?? alight.depart_at}`,
-        fare,
-        path: `${HKW_NAME} - Futian - GuangZhouNan`,
-        remaining_seats: seatPlan().length - taken.size,
-      },
-    ])
+    const depart_at = `${date}${board.depart_at ?? board.arrive_at}`
+    const arrive_at = `${date}${alight.arrive_at ?? alight.depart_at}`
+    const segment = {
+      schedule_id: 7,
+      train_code: 'G6531',
+      service_date: date,
+      board_station_id: origin.id,
+      alight_station_id: destination.id,
+      origin: origin.name,
+      destination: destination.name,
+      depart_at,
+      arrive_at,
+      fare,
+      path: `${HKW_NAME} - Futian - GuangZhouNan`,
+      remaining_seats: seatPlan().length - taken.size,
+    }
+    if (path === '/journeys/search') {
+      return send(res, 200, [
+        {
+          changes: 0,
+          service_date: date,
+          origin: origin.name,
+          destination: destination.name,
+          depart_at,
+          arrive_at,
+          duration_minutes: 40,
+          fare,
+          interchange: null,
+          wait_minutes: null,
+          legs: [segment],
+        },
+      ])
+    }
+    return send(res, 200, [segment])
   }
   if (req.method === 'GET' && path === '/schedules/7') {
     return send(res, 200, schedule(url.searchParams.get('date') || new Date().toISOString().slice(0, 10)))

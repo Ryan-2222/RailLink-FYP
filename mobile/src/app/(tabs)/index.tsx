@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { addDays, formatDate, todayIso, type Station } from '@/lib/rail'
+import { shownTravelDate, travelDateDraft } from '@/lib/travelDate'
+import { stationLabel } from '@/lib/stations'
 import { HoldBanner } from '@/components/HoldWatcher'
 import { Alert, Button, Card, Loading } from '@/components/ui'
 import { errorMessage } from '@/lib/api'
@@ -95,7 +97,7 @@ function StationField({
     <View>
       <Pressable
         accessibilityRole="button"
-        accessibilityLabel={`${label}, ${selected ? `${selected.name}, ${selected.code}` : 'not chosen'}`}
+        accessibilityLabel={`${label}, ${selected ? `${stationLabel(selected.name)}, ${selected.code}` : 'not chosen'}`}
         onPress={() => {
           setQuery('')
           setOpen(true)
@@ -103,7 +105,7 @@ function StationField({
         style={styles.station}
       >
         <Text style={styles.stationLabel}>{label}</Text>
-        <Text style={styles.stationValue}>{selected ? `${selected.name} (${selected.code})` : 'Choose a station'}</Text>
+        <Text style={styles.stationValue}>{selected ? `${stationLabel(selected.name)} (${selected.code})` : 'Choose a station'}</Text>
       </Pressable>
       <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
         <View style={styles.modal}>
@@ -132,7 +134,7 @@ function StationField({
                 style={styles.row}
               >
                 <Text style={styles.rowText}>
-                  {station.name} ({station.code})
+                  {stationLabel(station.name)} ({station.code})
                 </Text>
               </Pressable>
             ))}
@@ -148,7 +150,10 @@ function StationField({
 function DateField({ value, onChange }: { value: string; onChange: (date: string) => void }) {
   const today = todayIso()
   const days = Array.from({ length: 7 }, (_, index) => addDays(today, index))
-  const [custom, setCustom] = useState(value)
+  // A chip or a finished YYYY-MM-DD clears the draft so the box shows that day.
+  // An unfinished edit stays in the box and leaves the selected chip alone.
+  const [draft, setDraft] = useState<string | null>(null)
+  const shown = shownTravelDate(value, draft)
   return (
     <View>
       <Text style={styles.stationLabel}>Travel date</Text>
@@ -161,7 +166,10 @@ function DateField({ value, onChange }: { value: string; onChange: (date: string
               key={day}
               accessibilityRole="button"
               accessibilityState={{ selected }}
-              onPress={() => onChange(day)}
+              onPress={() => {
+                setDraft(null)
+                onChange(day)
+              }}
               style={[styles.day, selected && styles.dayOn]}
             >
               <Text style={[styles.dayText, selected && styles.dayTextOn]}>{name}</Text>
@@ -171,10 +179,11 @@ function DateField({ value, onChange }: { value: string; onChange: (date: string
       </ScrollView>
       <TextInput
         accessibilityLabel="Other date"
-        value={custom}
+        value={shown}
         onChangeText={(text) => {
-          setCustom(text)
-          if (/^\d{4}-\d{2}-\d{2}$/.test(text)) onChange(text)
+          const nextDraft = travelDateDraft(text)
+          setDraft(nextDraft)
+          if (nextDraft === null) onChange(text)
         }}
         placeholder="YYYY-MM-DD"
         autoCapitalize="none"

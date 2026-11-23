@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bookingRequest, parseJourneyOffers, tripFromTickets } from '../src/lib/journeys.ts'
+import { bookingRequest, groupJourneyOffers, isDirectArrival, journeyFilterEmpty, parseJourneyOffers, tripFromTickets } from '../src/lib/journeys.ts'
 import { stationLabel } from '../src/lib/stations.ts'
 
 const direct = {
@@ -87,6 +87,61 @@ test('journey search keeps a direct train and a one-change itinerary', () => {
     offers[1].legs.map((leg) => leg.train_code),
     ['G6531', 'G1002'],
   )
+})
+
+test('search results put Direct Arrival above Interchange and drop empty sections', () => {
+  const laterDirect = {
+    ...direct,
+    depart_at: '2026-11-17T18:00:00',
+    legs: [{ ...direct.legs[0], schedule_id: 9, train_code: 'G7001', depart_at: '2026-11-17T18:00:00' }],
+  }
+  const grouped = groupJourneyOffers([transfer, direct, laterDirect])
+  assert.deepEqual(
+    grouped.map((section) => section.title),
+    ['Direct Arrival', 'Interchange'],
+  )
+  assert.equal(grouped[0].detail, 'No change of train')
+  assert.equal(grouped[1].detail, 'One change of train')
+  assert.deepEqual(
+    grouped[0].offers.map((offer) => offer.legs[0].train_code),
+    ['G6531', 'G7001'],
+  )
+  assert.equal(grouped[1].offers[0].interchange, 'Futian')
+
+  assert.deepEqual(
+    groupJourneyOffers([direct]).map((section) => section.id),
+    ['direct'],
+  )
+  assert.deepEqual(
+    groupJourneyOffers([transfer]).map((section) => section.id),
+    ['interchange'],
+  )
+})
+
+test('the journey filter shows all, direct arrivals only, or interchange only', () => {
+  const offers = [transfer, direct]
+  assert.equal(groupJourneyOffers(offers, 'all').length, 2)
+  assert.deepEqual(
+    groupJourneyOffers(offers, 'direct').map((section) => section.title),
+    ['Direct Arrival'],
+  )
+  assert.equal(groupJourneyOffers(offers, 'direct')[0].offers.length, 1)
+  assert.deepEqual(
+    groupJourneyOffers(offers, 'interchange').map((section) => section.title),
+    ['Interchange'],
+  )
+  assert.deepEqual(groupJourneyOffers([direct], 'interchange'), [])
+  assert.deepEqual(groupJourneyOffers([transfer], 'direct'), [])
+  assert.equal(journeyFilterEmpty('direct')?.title, 'No direct arrivals')
+  assert.equal(journeyFilterEmpty('interchange')?.title, 'No interchange journeys')
+  assert.equal(journeyFilterEmpty('all'), null)
+})
+
+test('a second leg is an interchange even when changes says direct', () => {
+  assert.equal(isDirectArrival(direct), true)
+  assert.equal(isDirectArrival(transfer), false)
+  assert.equal(isDirectArrival({ ...transfer, changes: 0, interchange: null, wait_minutes: null }), false)
+  assert.equal(isDirectArrival({ ...direct, changes: 1 }), false)
 })
 
 test('a direct booking is one train and a transfer is one order with two legs', () => {

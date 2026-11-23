@@ -1,11 +1,20 @@
-import { useLayoutEffect } from 'react'
+import { useLayoutEffect, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useNavigation, useRouter, useLocalSearchParams } from 'expo-router'
 import { HoldBanner } from '@/components/HoldWatcher'
 import { Alert, Button, Card, Loading } from '@/components/ui'
 import { errorMessage } from '@/lib/api'
 import { useSession } from '@/lib/auth'
-import { bookHref, type JourneyOffer } from '@/lib/journeys'
+import {
+  JOURNEY_FILTERS,
+  bookHref,
+  groupJourneyOffers,
+  journeyFilterEmpty,
+  offerId,
+  type JourneyKindFilter,
+  type JourneyOffer,
+  type JourneySection,
+} from '@/lib/journeys'
 import { one } from '@/lib/params'
 import { useSearch, useStations } from '@/lib/queries'
 import { addDays, durationMinutes, formatDuration, formatLongDate, formatMoney, hhmm, nowLocalStamp, todayIso } from '@/lib/rail'
@@ -22,6 +31,7 @@ export default function ResultsScreen() {
   const session = useSession()
   const router = useRouter()
   const navigation = useNavigation()
+  const [filter, setFilter] = useState<JourneyKindFilter>('all')
   const name = (code: string) => stationLabel(stations.data?.find((station) => station.code === code)?.name ?? code)
 
   useLayoutEffect(() => {
@@ -33,6 +43,8 @@ export default function ResultsScreen() {
   }
 
   const offers = results.data ?? []
+  const groups = groupJourneyOffers(offers, filter)
+  const filterEmpty = groups.length === 0 ? journeyFilterEmpty(filter) : null
 
   return (
     <ScrollView contentContainerStyle={styles.page}>
@@ -51,19 +63,76 @@ export default function ResultsScreen() {
           Try another day, or check that the train calls at both stations.
         </Alert>
       ) : (
-        offers.map((offer) => (
-          <JourneyCard
-            key={offer.legs.map((leg) => `${leg.schedule_id}-${leg.board_station_id}`).join('+')}
-            offer={offer}
-            onBook={() => {
-              const next = bookHref(offer)
-              if (!session) router.push({ pathname: '/login', params: { next } })
-              else router.push(next)
-            }}
-          />
-        ))
+        <>
+          <JourneyTypeFilter value={filter} onChange={setFilter} />
+          {filterEmpty ? (
+            <>
+              <Alert tone="warning" title={filterEmpty.title}>
+                {filterEmpty.body}
+              </Alert>
+              <Button label="Show all journeys" tone="secondary" onPress={() => setFilter('all')} />
+            </>
+          ) : (
+            groups.map((group) => (
+              <JourneySectionList
+                key={group.id}
+                group={group}
+                onBook={(offer) => {
+                  const next = bookHref(offer)
+                  if (!session) router.push({ pathname: '/login', params: { next } })
+                  else router.push(next)
+                }}
+              />
+            ))
+          )}
+        </>
       )}
     </ScrollView>
+  )
+}
+
+function JourneyTypeFilter({ value, onChange }: { value: JourneyKindFilter; onChange: (next: JourneyKindFilter) => void }) {
+  return (
+    <View accessibilityRole="radiogroup" accessibilityLabel="Show journeys" style={styles.filters}>
+      {JOURNEY_FILTERS.map((option) => {
+        const selected = value === option.id
+        return (
+          <Pressable
+            key={option.id}
+            accessibilityRole="radio"
+            accessibilityState={{ selected }}
+            accessibilityLabel={option.label}
+            onPress={() => onChange(option.id)}
+            style={[styles.filter, selected && styles.filterOn]}
+          >
+            <Text style={[styles.filterText, selected && styles.filterTextOn]}>{option.label}</Text>
+          </Pressable>
+        )
+      })}
+    </View>
+  )
+}
+
+function JourneySectionList({ group, onBook }: { group: JourneySection; onBook: (offer: JourneyOffer) => void }) {
+  const count = group.offers.length
+  return (
+    <View style={styles.group}>
+      <View style={styles.sectionHead}>
+        <View style={[styles.mark, { backgroundColor: group.id === 'direct' ? colors.brand700 : colors.warning }]} />
+        <View style={styles.sectionCopy}>
+          <Text accessibilityRole="header" style={styles.sectionTitle}>
+            {group.title}
+          </Text>
+          <Text style={styles.sectionDetail}>{group.detail}</Text>
+        </View>
+        <Text style={styles.sectionCount}>
+          {count} {count === 1 ? 'journey' : 'journeys'}
+        </Text>
+      </View>
+      {group.offers.map((offer) => (
+        <JourneyCard key={offerId(offer)} offer={offer} onBook={() => onBook(offer)} />
+      ))}
+    </View>
   )
 }
 
@@ -132,6 +201,26 @@ const styles = StyleSheet.create({
   page: { padding: 16, gap: 12 },
   date: { fontSize: 18, fontWeight: '700', color: colors.text },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: 12 },
+  filters: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  filter: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    justifyContent: 'center',
+    backgroundColor: colors.white,
+  },
+  filterOn: { backgroundColor: colors.brand700, borderColor: colors.brand700 },
+  filterText: { color: colors.text, fontWeight: '600' },
+  filterTextOn: { color: colors.white },
+  group: { gap: 12 },
+  sectionHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  mark: { width: 4, alignSelf: 'stretch', borderRadius: 4, minHeight: 36 },
+  sectionCopy: { flex: 1, gap: 2 },
+  sectionTitle: { fontSize: 18, fontWeight: '700', color: colors.text },
+  sectionDetail: { color: colors.muted, fontSize: 13 },
+  sectionCount: { color: colors.muted, fontWeight: '600' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   badge: { backgroundColor: colors.amberBg, color: '#78350f', fontWeight: '700', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
   code: { fontSize: 18, fontWeight: '700', color: colors.brand800 },

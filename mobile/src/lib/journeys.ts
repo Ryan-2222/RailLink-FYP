@@ -185,6 +185,69 @@ export function offerId(offer: JourneyOffer): string {
   return offer.legs.map((leg) => `${leg.schedule_id}-${leg.board_station_id}-${leg.alight_station_id}`).join('+')
 }
 
+/** All keeps both sections. The other two show one kind of journey. */
+export type JourneyKindFilter = 'all' | 'direct' | 'interchange'
+
+export const JOURNEY_FILTERS: { id: JourneyKindFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'direct', label: 'Direct Arrival' },
+  { id: 'interchange', label: 'Interchange' },
+]
+
+export type JourneySection = {
+  id: 'direct' | 'interchange'
+  title: 'Direct Arrival' | 'Interchange'
+  detail: string
+  offers: JourneyOffer[]
+}
+
+/**
+ * One train is a direct arrival. A second leg, or a changes count, is an interchange.
+ * Legs win when the payload disagrees with `changes`, because that is the trip the passenger would book.
+ */
+export function isDirectArrival(offer: JourneyOffer): boolean {
+  if (offer.legs.length > 1) return false
+  return (offer.changes ?? 0) < 1
+}
+
+/**
+ * Direct Arrival first, then Interchange. Order inside a section stays as searched.
+ * A section with no journeys is left out, including when a filter hides the other kind.
+ */
+export function groupJourneyOffers(offers: JourneyOffer[], filter: JourneyKindFilter = 'all'): JourneySection[] {
+  const direct: JourneyOffer[] = []
+  const interchange: JourneyOffer[] = []
+  for (const offer of offers) {
+    if (isDirectArrival(offer)) direct.push(offer)
+    else interchange.push(offer)
+  }
+  const sections: JourneySection[] = []
+  if (filter !== 'interchange' && direct.length > 0) {
+    sections.push({ id: 'direct', title: 'Direct Arrival', detail: 'No change of train', offers: direct })
+  }
+  if (filter !== 'direct' && interchange.length > 0) {
+    sections.push({ id: 'interchange', title: 'Interchange', detail: 'One change of train', offers: interchange })
+  }
+  return sections
+}
+
+/** Copy for a filter that hid every journey. All is never empty on its own when the search returned rows. */
+export function journeyFilterEmpty(filter: JourneyKindFilter): { title: string; body: string } | null {
+  if (filter === 'direct') {
+    return {
+      title: 'No direct arrivals',
+      body: 'There are interchange journeys on this date. Choose All or Interchange to see them.',
+    }
+  }
+  if (filter === 'interchange') {
+    return {
+      title: 'No interchange journeys',
+      body: 'There are direct arrivals on this date. Choose All or Direct Arrival to see them.',
+    }
+  }
+  return null
+}
+
 export function bookHref(offer: JourneyOffer): string {
   const [first, second] = offer.legs
   const params = new URLSearchParams({

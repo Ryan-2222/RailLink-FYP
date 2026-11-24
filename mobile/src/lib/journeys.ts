@@ -211,8 +211,8 @@ export function isDirectArrival(offer: JourneyOffer): boolean {
 }
 
 /**
- * Direct Arrival first, then Interchange. Order inside a section stays as searched.
- * A section with no journeys is left out, including when a filter hides the other kind.
+ * Direct Arrival first, then Interchange. Order inside a section stays as given,
+ * so sort before calling this. A section with no journeys is left out.
  */
 export function groupJourneyOffers(offers: JourneyOffer[], filter: JourneyKindFilter = 'all'): JourneySection[] {
   const direct: JourneyOffer[] = []
@@ -231,6 +231,97 @@ export function groupJourneyOffers(offers: JourneyOffer[], filter: JourneyKindFi
   return sections
 }
 
+export type JourneySort = 'depart' | 'duration' | 'fare'
+
+/** Web sort labels. Departure, duration, and fare reorder inside each section only. */
+export const JOURNEY_SORTS: { id: JourneySort; label: string }[] = [
+  { id: 'depart', label: 'Earliest departure' },
+  { id: 'duration', label: 'Shortest journey' },
+  { id: 'fare', label: 'Lowest fare' },
+]
+
+/** Same checkbox as the web “Direct trains only” control. It selects Direct Arrival. */
+export const DIRECT_TRAINS_ONLY = 'Direct trains only'
+
+export const JOURNEY_CHECKBOXES: { id: 'hideDeparted' | 'hideSoldOut'; label: string }[] = [
+  { id: 'hideDeparted', label: 'Hide departed trains' },
+  { id: 'hideSoldOut', label: 'Hide sold-out trains' },
+]
+
+/** Empty string is “Any time”, then the same clock times as the web select. */
+export const LEAVING_AFTER: { value: string; label: string }[] = [
+  { value: '', label: 'Any time' },
+  ...['06:00', '09:00', '12:00', '15:00', '18:00', '21:00'].map((value) => ({ value, label: value })),
+]
+
+export type JourneyListFilters = {
+  sort: JourneySort
+  kind: JourneyKindFilter
+  hideDeparted: boolean
+  hideSoldOut: boolean
+  after: string
+}
+
+export const DEFAULT_JOURNEY_FILTERS: JourneyListFilters = {
+  sort: 'depart',
+  kind: 'all',
+  hideDeparted: false,
+  hideSoldOut: false,
+  after: '',
+}
+
+export function journeyFiltersActive(filters: JourneyListFilters): boolean {
+  return (
+    filters.sort !== DEFAULT_JOURNEY_FILTERS.sort ||
+    filters.kind !== DEFAULT_JOURNEY_FILTERS.kind ||
+    filters.hideDeparted ||
+    filters.hideSoldOut ||
+    filters.after !== ''
+  )
+}
+
+export function seatsRemaining(offer: JourneyOffer): number {
+  return Math.min(...offer.legs.map((leg) => leg.remaining_seats))
+}
+
+/** Same clock comparison as the result card: a train at this minute has departed. */
+export function journeyHasDeparted(offer: JourneyOffer, now: string): boolean {
+  return Boolean(offer.depart_at && offer.depart_at.slice(0, 16) <= now)
+}
+
+function journeyMinutes(offer: JourneyOffer): number {
+  return waitMinutes(offer.depart_at, offer.arrive_at) ?? Number.MAX_SAFE_INTEGER
+}
+
+/** Same as the shared clock formatter: missing times sort after any real departure. */
+function departClock(value: string | null): string {
+  return value ? value.slice(11, 16) : '--:--'
+}
+
+/**
+ * Filter, then sort. Sections stay separate: an earlier interchange does not
+ * jump ahead of a later direct arrival. Sort only reorders journeys inside a section.
+ */
+export function filterJourneyOffers(offers: JourneyOffer[], filters: JourneyListFilters, now: string): JourneyOffer[] {
+  const filtered = offers.filter((offer) => {
+    if (filters.kind === 'direct' && !isDirectArrival(offer)) return false
+    if (filters.kind === 'interchange' && isDirectArrival(offer)) return false
+    if (filters.hideDeparted && journeyHasDeparted(offer, now)) return false
+    if (filters.hideSoldOut && seatsRemaining(offer) <= 0) return false
+    if (filters.after && departClock(offer.depart_at) < filters.after) return false
+    return true
+  })
+  return [...filtered].sort((a, b) => {
+    if (filters.sort === 'duration') return journeyMinutes(a) - journeyMinutes(b)
+    if (filters.sort === 'fare') return Number(a.fare) - Number(b.fare)
+    return (a.depart_at ?? '').localeCompare(b.depart_at ?? '')
+  })
+}
+
+export function listJourneySections(offers: JourneyOffer[], filters: JourneyListFilters, now: string): JourneySection[] {
+  return groupJourneyOffers(filterJourneyOffers(offers, filters, now))
+}
+
 /** Copy for a filter that hid every journey. All is never empty on its own when the search returned rows. */
 export function journeyFilterEmpty(filter: JourneyKindFilter): { title: string; body: string } | null {
   if (filter === 'direct') {
@@ -246,6 +337,19 @@ export function journeyFilterEmpty(filter: JourneyKindFilter): { title: string; 
     }
   }
   return null
+}
+
+/** Type-only filters keep a specific empty message. Any other filter uses the web copy. */
+export function journeyListEmpty(filters: JourneyListFilters): { title: string; body: string } {
+  const narrowed = filters.hideDeparted || filters.hideSoldOut || Boolean(filters.after)
+  if (!narrowed) {
+    const typed = journeyFilterEmpty(filters.kind)
+    if (typed) return typed
+  }
+  return {
+    title: 'No journeys match these filters',
+    body: 'Clear the filters, or try another day.',
+  }
 }
 
 export function bookHref(offer: JourneyOffer): string {

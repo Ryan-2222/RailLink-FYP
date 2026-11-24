@@ -1,6 +1,24 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { bookingRequest, groupJourneyOffers, isDirectArrival, journeyFilterEmpty, parseJourneyOffers, tripFromTickets } from '../src/lib/journeys.ts'
+import {
+  DEFAULT_JOURNEY_FILTERS,
+  DIRECT_TRAINS_ONLY,
+  JOURNEY_CHECKBOXES,
+  JOURNEY_FILTERS,
+  JOURNEY_SORTS,
+  LEAVING_AFTER,
+  bookingRequest,
+  groupJourneyOffers,
+  isDirectArrival,
+  journeyFilterEmpty,
+  journeyFiltersActive,
+  journeyListEmpty,
+  listJourneySections,
+  parseJourneyOffers,
+  tripFromTickets,
+  type JourneyListFilters,
+  type JourneyOffer,
+} from '../src/lib/journeys.ts'
 import { stationLabel } from '../src/lib/stations.ts'
 
 const direct = {
@@ -135,6 +153,152 @@ test('the journey filter shows all, direct arrivals only, or interchange only', 
   assert.equal(journeyFilterEmpty('direct')?.title, 'No direct arrivals')
   assert.equal(journeyFilterEmpty('interchange')?.title, 'No interchange journeys')
   assert.equal(journeyFilterEmpty('all'), null)
+})
+
+const baseFilters = (patch: Partial<JourneyListFilters> = {}): JourneyListFilters => ({ ...DEFAULT_JOURNEY_FILTERS, ...patch })
+
+function retimed(base: JourneyOffer, depart: string, arrive: string, fare: string, code: string): JourneyOffer {
+  return {
+    ...base,
+    depart_at: depart,
+    arrive_at: arrive,
+    fare,
+    legs: base.legs.map((leg, index) => ({
+      ...leg,
+      train_code: index === 0 ? code : leg.train_code,
+      depart_at: index === 0 ? depart : leg.depart_at,
+      arrive_at: index === base.legs.length - 1 ? arrive : leg.arrive_at,
+    })),
+  }
+}
+
+test('sort and time filters stay inside Direct Arrival and Interchange', () => {
+  const earlyChange = retimed(transfer, '2026-11-17T07:30:00', '2026-11-17T08:10:00', '300.00', 'G8101')
+  earlyChange.legs[1] = { ...earlyChange.legs[1], train_code: 'G8103' }
+  const directTrain = retimed(direct, '2026-11-17T08:15:00', '2026-11-17T10:15:00', '180.00', 'G6531')
+  const eveningDirect = retimed(direct, '2026-11-17T18:00:00', '2026-11-17T19:00:00', '90.00', 'G7001')
+  eveningDirect.legs[0] = { ...eveningDirect.legs[0], schedule_id: 11 }
+  const laterChange = retimed(transfer, '2026-11-17T18:05:00', '2026-11-17T20:00:00', '100.00', 'G8111')
+  laterChange.legs = laterChange.legs.map((leg, index) => ({
+    ...leg,
+    schedule_id: leg.schedule_id + 4,
+    train_code: index === 0 ? 'G8111' : 'G8113',
+  }))
+  const offers = [laterChange, eveningDirect, directTrain, earlyChange]
+  const now = '2026-11-17T06:00'
+
+  const earliest = listJourneySections(offers, baseFilters(), now)
+  assert.deepEqual(
+    earliest.map((section) => section.title),
+    ['Direct Arrival', 'Interchange'],
+  )
+  assert.deepEqual(
+    earliest[0].offers.map((offer) => offer.legs[0].train_code),
+    ['G6531', 'G7001'],
+  )
+  assert.deepEqual(
+    earliest[1].offers.map((offer) => offer.legs[0].train_code),
+    ['G8101', 'G8111'],
+  )
+
+  const shortest = listJourneySections(offers, baseFilters({ sort: 'duration' }), now)
+  assert.deepEqual(
+    shortest.map((section) => section.id),
+    ['direct', 'interchange'],
+  )
+  assert.deepEqual(
+    shortest[0].offers.map((offer) => offer.legs[0].train_code),
+    ['G7001', 'G6531'],
+  )
+  assert.deepEqual(
+    shortest[1].offers.map((offer) => offer.legs[0].train_code),
+    ['G8101', 'G8111'],
+  )
+
+  const cheapest = listJourneySections(offers, baseFilters({ sort: 'fare' }), now)
+  assert.deepEqual(
+    cheapest[0].offers.map((offer) => offer.legs[0].train_code),
+    ['G7001', 'G6531'],
+  )
+  assert.deepEqual(
+    cheapest[1].offers.map((offer) => offer.legs[0].train_code),
+    ['G8111', 'G8101'],
+  )
+  assert.deepEqual(
+    cheapest.map((section) => section.title),
+    ['Direct Arrival', 'Interchange'],
+  )
+
+  const afterSix = listJourneySections(offers, baseFilters({ after: '18:00' }), now)
+  assert.deepEqual(
+    afterSix[0].offers.map((offer) => offer.legs[0].train_code),
+    ['G7001'],
+  )
+  assert.deepEqual(
+    afterSix[1].offers.map((offer) => offer.legs[0].train_code),
+    ['G8111'],
+  )
+  const justBefore = retimed(direct, '2026-11-17T17:59:00', '2026-11-17T18:30:00', '90.00', 'G7002')
+  assert.equal(listJourneySections([justBefore], baseFilters({ after: '18:00' }), now).length, 0)
+
+  const departed = listJourneySections(offers, baseFilters({ hideDeparted: true }), '2026-11-17T08:15')
+  assert.deepEqual(
+    departed.map((section) => section.id),
+    ['direct', 'interchange'],
+  )
+  assert.deepEqual(
+    departed[0].offers.map((offer) => offer.legs[0].train_code),
+    ['G7001'],
+  )
+  assert.deepEqual(
+    departed[1].offers.map((offer) => offer.legs[0].train_code),
+    ['G8111'],
+  )
+
+  const soldOut = {
+    ...directTrain,
+    legs: directTrain.legs.map((leg) => ({ ...leg, remaining_seats: 0 })),
+  }
+  const inStock = listJourneySections([soldOut, earlyChange], baseFilters({ hideSoldOut: true }), now)
+  assert.deepEqual(
+    inStock.map((section) => section.id),
+    ['interchange'],
+  )
+
+  assert.deepEqual(
+    listJourneySections(offers, baseFilters({ kind: 'direct' }), now).map((section) => section.title),
+    ['Direct Arrival'],
+  )
+  assert.deepEqual(
+    listJourneySections(offers, baseFilters({ kind: 'interchange' }), now).map((section) => section.title),
+    ['Interchange'],
+  )
+  assert.equal(journeyListEmpty(baseFilters({ kind: 'direct' })).title, 'No direct arrivals')
+  assert.equal(journeyListEmpty(baseFilters({ kind: 'interchange' })).title, 'No interchange journeys')
+  assert.equal(journeyListEmpty(baseFilters({ hideSoldOut: true })).title, 'No journeys match these filters')
+  assert.equal(journeyFiltersActive(baseFilters()), false)
+  assert.equal(journeyFiltersActive(baseFilters({ sort: 'fare' })), true)
+  assert.equal(journeyFiltersActive(baseFilters({ after: '18:00' })), true)
+})
+
+test('the popup lists the same sort and filter options as the web search', () => {
+  assert.deepEqual(
+    JOURNEY_SORTS.map((option) => option.label),
+    ['Earliest departure', 'Shortest journey', 'Lowest fare'],
+  )
+  assert.deepEqual(
+    JOURNEY_FILTERS.map((option) => option.label),
+    ['All', 'Direct Arrival', 'Interchange'],
+  )
+  assert.equal(DIRECT_TRAINS_ONLY, 'Direct trains only')
+  assert.deepEqual(
+    JOURNEY_CHECKBOXES.map((option) => option.label),
+    ['Hide departed trains', 'Hide sold-out trains'],
+  )
+  assert.deepEqual(
+    LEAVING_AFTER.map((option) => option.label),
+    ['Any time', '06:00', '09:00', '12:00', '15:00', '18:00', '21:00'],
+  )
 })
 
 test('a second leg is an interchange even when changes says direct', () => {

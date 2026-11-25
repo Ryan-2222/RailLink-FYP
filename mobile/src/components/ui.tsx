@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Modal, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps } from 'react-native'
+import { Modal, Pressable, StyleSheet, Text, TextInput, View, type StyleProp, type TextInputProps, type ViewStyle } from 'react-native'
 import { colors, space } from '@/lib/theme'
 
 export function Alert({ tone = 'error', title, children }: { tone?: 'error' | 'warning' | 'ok'; title?: string; children: ReactNode }) {
@@ -94,8 +94,8 @@ export function Field({
   )
 }
 
-export function Card({ children }: { children: ReactNode }) {
-  return <View style={styles.card}>{children}</View>
+export function Card({ children, style }: { children: ReactNode; style?: StyleProp<ViewStyle> }) {
+  return <View style={[styles.card, style]}>{children}</View>
 }
 
 export function Loading({ label }: { label: string }) {

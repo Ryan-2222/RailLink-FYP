@@ -284,6 +284,9 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
         ))}
         <Text style={styles.total}>Total {formatMoney(booking.total_fare)}</Text>
         <Text style={styles.meta}>Booking reference {booking.booking_ref}</Text>
+        {booking.contact_email || booking.contact_phone ? (
+          <Text style={styles.meta}>{[booking.contact_email, booking.contact_phone].filter(Boolean).join(' · ')}</Text>
+        ) : null}
       </Card>
       {value !== 'expired' && (notice || context.error) ? <Alert>{notice ?? context.error}</Alert> : null}
       {value !== 'expired' && (

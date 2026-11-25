@@ -6,6 +6,7 @@ import { StatusBar } from 'expo-status-bar'
 import { useSyncExternalStore } from 'react'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { HoldWatcher } from '@/components/HoldWatcher'
+import { admission } from '@/lib/admission'
 import { syncServerClock } from '@/lib/api'
 import { useSession } from '@/lib/auth'
 import { deviceStore, hydrateDevice } from '@/lib/device'
@@ -20,6 +21,7 @@ export default function RootLayout() {
 
   useEffect(() => {
     void hydrateDevice()
+    void admission.hydrate()
   }, [])
 
   useEffect(() => {

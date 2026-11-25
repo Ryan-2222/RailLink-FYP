@@ -8,7 +8,7 @@ import { HoldBanner } from '@/components/HoldWatcher'
 import { Alert, Button, Card, Loading } from '@/components/ui'
 import { errorMessage } from '@/lib/api'
 import { useSession } from '@/lib/auth'
-import { useStations } from '@/lib/queries'
+import { useFavourites, useStations } from '@/lib/queries'
 import { colors, space } from '@/lib/theme'
 
 // The stored name is Hong Kong West Kowloon. Older labels, including
@@ -23,6 +23,7 @@ export default function SearchScreen() {
   const [origin, setOrigin] = useState('')
   const [destination, setDestination] = useState('')
   const [date, setDate] = useState(todayIso())
+  const [passengers, setPassengers] = useState(1)
   const [error, setError] = useState<string | null>(null)
   const list = stations.data ?? []
 
@@ -36,7 +37,7 @@ export default function SearchScreen() {
     if (!origin || !destination) return setError('Choose where you are leaving from and going to.')
     if (origin === destination) return setError('The two stations must be different.')
     setError(null)
-    router.push({ pathname: '/results', params: { from: origin, to: destination, date } })
+    router.push({ pathname: '/results', params: { from: origin, to: destination, date, passengers: String(passengers) } })
   }
 
   return (
@@ -62,15 +63,81 @@ export default function SearchScreen() {
             />
             <StationField label="To" code={destination} stations={list} onChange={setDestination} />
             <DateField value={date} onChange={setDate} />
+            <View>
+              <Text style={styles.stationLabel}>Passengers</Text>
+              <View style={styles.counts}>
+                {[1, 2, 3, 4, 5].map((count) => {
+                  const selected = passengers === count
+                  return (
+                    <Pressable
+                      key={count}
+                      accessibilityRole="button"
+                      accessibilityLabel={`${count} ${count === 1 ? 'passenger' : 'passengers'}`}
+                      accessibilityState={{ selected }}
+                      onPress={() => setPassengers(count)}
+                      style={[styles.day, selected && styles.dayOn]}
+                    >
+                      <Text style={[styles.dayText, selected && styles.dayTextOn]}>{count}</Text>
+                    </Pressable>
+                  )
+                })}
+              </View>
+            </View>
             {error ? <Alert>{error}</Alert> : null}
             <Button label="Search trains" onPress={submit} disabled={list.length === 0} />
           </View>
         )}
       </Card>
-      {!session && (
+      {session ? <Favourites date={date} passengers={passengers} stations={list} /> : (
         <Button label="Sign in to book" tone="secondary" onPress={() => router.push('/login')} />
       )}
     </ScrollView>
+  )
+}
+
+function Favourites({
+  date,
+  passengers,
+  stations,
+}: {
+  date: string
+  passengers: number
+  stations: Station[]
+}) {
+  const favourites = useFavourites()
+  const router = useRouter()
+  if (!favourites.data?.length) return null
+  const name = (code: string) => stationLabel(stations.find((station) => station.code === code)?.name ?? code)
+  return (
+    <Card>
+      <Text accessibilityRole="header" style={styles.section}>
+        Favourite trains
+      </Text>
+      {favourites.data.map((favourite) => (
+        <Pressable
+          key={favourite.key}
+          accessibilityRole="button"
+          accessibilityLabel={`${favourite.trainCode}, ${name(favourite.origin)} to ${name(favourite.destination)}`}
+          onPress={() =>
+            router.push({
+              pathname: '/results',
+              params: {
+                from: favourite.origin,
+                to: favourite.destination,
+                date,
+                passengers: String(passengers),
+                train: favourite.trainCode,
+              },
+            })
+          }
+          style={styles.favourite}
+        >
+          <Text style={styles.stationValue}>
+            {favourite.trainCode} · {name(favourite.origin)} to {name(favourite.destination)}
+          </Text>
+        </Pressable>
+      ))}
+    </Card>
   )
 }
 
@@ -216,6 +283,9 @@ const styles = StyleSheet.create({
   rowText: { fontSize: 16, color: colors.text },
   empty: { color: colors.muted, padding: 12 },
   days: { gap: 8, paddingVertical: 8 },
+  counts: { flexDirection: 'row', gap: 8, paddingVertical: 8 },
+  favourite: { minHeight: 48, justifyContent: 'center' },
+  section: { fontSize: 18, fontWeight: '700', color: colors.text },
   day: { minHeight: 44, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, justifyContent: 'center', backgroundColor: colors.white },
   dayOn: { backgroundColor: colors.brand700, borderColor: colors.brand700 },
   dayText: { color: colors.text, fontWeight: '600' },

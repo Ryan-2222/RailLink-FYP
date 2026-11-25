@@ -41,7 +41,12 @@ export type BookedLeg = {
   seats: string[]
 }
 
-export type DirectBookingBody = {
+type ContactBody = {
+  contact_email?: string | null
+  contact_phone?: string | null
+}
+
+export type DirectBookingBody = ContactBody & {
   schedule_id: number
   board_station_id: number
   alight_station_id: number
@@ -49,7 +54,7 @@ export type DirectBookingBody = {
   passenger_names: string[]
 }
 
-export type TransferBookingBody = {
+export type TransferBookingBody = ContactBody & {
   passenger_names: string[]
   legs: {
     schedule_id: number
@@ -370,15 +375,23 @@ export function bookHref(offer: JourneyOffer): string {
  * Direct bookings keep the single-train body. A one-change journey is one
  * order: passenger names once, and a leg for each train.
  */
-export function bookingRequest(passengers: string[], legs: BookedLeg[]): BookingBody {
+export function bookingRequest(
+  passengers: string[],
+  legs: BookedLeg[],
+  contact?: { email: string; phone: string },
+): BookingBody {
   const names = passengers.map((name) => name.trim())
+  const details = contact
+    ? { contact_email: contact.email.trim() || null, contact_phone: contact.phone.trim() || null }
+    : {}
   const [first, second] = legs
   if (!first) {
-    return { schedule_id: 0, board_station_id: 0, alight_station_id: 0, seat_nos: [], passenger_names: names }
+    return { schedule_id: 0, board_station_id: 0, alight_station_id: 0, seat_nos: [], passenger_names: names, ...details }
   }
   if (second) {
     return {
       passenger_names: names,
+      ...details,
       legs: [first, second].map((leg) => ({
         schedule_id: leg.scheduleId,
         board_station_id: leg.boardStationId,
@@ -393,6 +406,7 @@ export function bookingRequest(passengers: string[], legs: BookedLeg[]): Booking
     alight_station_id: first.alightStationId,
     seat_nos: first.seats,
     passenger_names: names,
+    ...details,
   }
 }
 

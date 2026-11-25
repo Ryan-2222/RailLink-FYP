@@ -156,6 +156,9 @@ function OrderCard({ booking, note }: { booking: Booking; note?: PaymentNote }) 
           ))}
       <Text style={styles.fare}>{formatMoney(booking.total_fare)}</Text>
       <Text style={styles.ref}>{booking.booking_ref}</Text>
+      {booking.contact_email || booking.contact_phone ? (
+        <Text style={styles.meta}>{[booking.contact_email, booking.contact_phone].filter(Boolean).join(' · ')}</Text>
+      ) : null}
       {note ? (
         <Alert tone={note.tone} title={note.title}>
           {note.text}

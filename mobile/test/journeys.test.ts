@@ -321,6 +321,13 @@ test('a direct booking is one train and a transfer is one order with two legs', 
   })
   assert.equal('legs' in directBody, false)
 
+  const withContact = bookingRequest(['Ada Lovelace'], [{ scheduleId: 7, boardStationId: 1, alightStationId: 3, seats: ['02A'] }], {
+    email: 'ada@example.com',
+    phone: '',
+  })
+  assert.equal(withContact.contact_email, 'ada@example.com')
+  assert.equal(withContact.contact_phone, null)
+
   const transferBody = bookingRequest(['Ada Lovelace', 'Grace Hopper'], [
     { scheduleId: 7, boardStationId: 1, alightStationId: 2, seats: ['02A', '02B'] },
     { scheduleId: 8, boardStationId: 2, alightStationId: 3, seats: ['03A', '03B'] },

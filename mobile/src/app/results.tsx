@@ -3,7 +3,6 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, View } from 'react-nati
 import { useNavigation, useRouter, useLocalSearchParams } from 'expo-router'
 import { HoldBanner } from '@/components/HoldWatcher'
 import { Alert, Button, Card, Loading } from '@/components/ui'
-import { errorMessage } from '@/lib/api'
 import { useSession } from '@/lib/auth'
 import {
   DEFAULT_JOURNEY_FILTERS,
@@ -21,19 +20,25 @@ import {
   type JourneyOffer,
   type JourneySection,
 } from '@/lib/journeys'
+import { api, errorMessage } from '@/lib/api'
 import { one } from '@/lib/params'
-import { useSearch, useStations } from '@/lib/queries'
+import { partySize } from '@/lib/party'
+import { useFavourites, useSearch, useStations } from '@/lib/queries'
+import { keys, queryClient } from '@/lib/queryClient'
+import { favouriteKey } from '@/lib/userData'
 import { addDays, durationMinutes, formatDuration, formatLongDate, formatMoney, hhmm, nowLocalStamp, todayIso } from '@/lib/rail'
 import { stationLabel } from '@/lib/stations'
 import { colors, space } from '@/lib/theme'
 
 export default function ResultsScreen() {
-  const params = useLocalSearchParams<{ from?: string; to?: string; date?: string }>()
+  const params = useLocalSearchParams<{ from?: string; to?: string; date?: string; passengers?: string; train?: string }>()
   const from = one(params.from)
   const to = one(params.to)
   const date = one(params.date) || todayIso()
+  const passengers = partySize(one(params.passengers))
+  const train = one(params.train)
   const stations = useStations()
-  const results = useSearch(from, to, date)
+  const results = useSearch(from, to, date, passengers)
   const session = useSession()
   const router = useRouter()
   const navigation = useNavigation()
@@ -60,6 +65,7 @@ export default function ResultsScreen() {
     <ScrollView contentContainerStyle={styles.page}>
       <HoldBanner />
       <Text style={styles.date}>{formatLongDate(date)}</Text>
+      {passengers ? <Text style={styles.summary}>{passengers} {passengers === 1 ? 'passenger' : 'passengers'}</Text> : null}
       <View style={styles.row}>
         <Button label="Previous day" tone="secondary" disabled={date <= todayIso()} onPress={() => setDate(addDays(date, -1))} />
         <Button label="Next day" tone="secondary" onPress={() => setDate(addDays(date, 1))} />
@@ -100,6 +106,9 @@ export default function ResultsScreen() {
                   if (!session) router.push({ pathname: '/login', params: { next } })
                   else router.push(next)
                 }}
+                from={from}
+                to={to}
+                train={train}
               />
             ))
           )}
@@ -235,7 +244,19 @@ function ChoiceRow({
   )
 }
 
-function JourneySectionList({ group, onBook }: { group: JourneySection; onBook: (offer: JourneyOffer) => void }) {
+function JourneySectionList({
+  group,
+  onBook,
+  from,
+  to,
+  train,
+}: {
+  group: JourneySection
+  onBook: (offer: JourneyOffer) => void
+  from: string
+  to: string
+  train: string
+}) {
   const count = group.offers.length
   return (
     <View style={styles.group}>
@@ -252,13 +273,66 @@ function JourneySectionList({ group, onBook }: { group: JourneySection; onBook: 
         </Text>
       </View>
       {group.offers.map((offer) => (
-        <JourneyCard key={offerId(offer)} offer={offer} onBook={() => onBook(offer)} />
+        <JourneyCard
+          key={offerId(offer)}
+          offer={offer}
+          onBook={() => onBook(offer)}
+          from={from}
+          to={to}
+          highlighted={Boolean(train) && offer.legs.some((leg) => leg.train_code === train)}
+        />
       ))}
     </View>
   )
 }
 
-function JourneyCard({ offer, onBook }: { offer: JourneyOffer; onBook: () => void }) {
+function FavouriteControl({ code, from, to }: { code: string; from: string; to: string }) {
+  const session = useSession()
+  const router = useRouter()
+  const favourites = useFavourites()
+  const key = favouriteKey(code, from, to)
+  const saved = favourites.data?.some((item) => item.key === key) ?? false
+  const [busy, setBusy] = useState(false)
+  const onPress = async () => {
+    if (!session) {
+      router.push('/login')
+      return
+    }
+    setBusy(true)
+    try {
+      const next = await api.setFavourite({ trainCode: code, origin: from, destination: to }, !saved)
+      queryClient.setQueryData(keys.favourites(session.userId), next)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityState={{ selected: saved, disabled: busy }}
+      accessibilityLabel={saved ? `Remove ${code} from favourites` : `Save ${code}`}
+      disabled={busy}
+      onPress={() => void onPress()}
+      style={styles.save}
+    >
+      <Text style={[styles.saveText, saved && styles.saveTextOn]}>{saved ? 'Saved' : 'Save'}</Text>
+    </Pressable>
+  )
+}
+
+function JourneyCard({
+  offer,
+  onBook,
+  from,
+  to,
+  highlighted,
+}: {
+  offer: JourneyOffer
+  onBook: () => void
+  from: string
+  to: string
+  highlighted: boolean
+}) {
   const first = offer.legs[0]
   const transfer = offer.legs.length > 1
   const minutes = durationMinutes(offer.depart_at, offer.arrive_at)
@@ -271,10 +345,11 @@ function JourneyCard({ offer, onBook }: { offer: JourneyOffer; onBook: () => voi
     ? `Book ${codes} at ${hhmm(offer.depart_at)}, change at ${stationLabel(offer.interchange)}`
     : `Book ${first.train_code} at ${hhmm(offer.depart_at)}`
   return (
-    <Card>
+    <Card style={highlighted ? styles.highlighted : undefined}>
       <View style={styles.titleRow}>
         {transfer ? <Text style={styles.badge}>1 change</Text> : null}
         <Text style={styles.code}>{codes}</Text>
+        {transfer || !first ? null : <FavouriteControl code={first.train_code} from={from} to={to} />}
       </View>
       {transfer ? (
         <Text style={styles.change}>
@@ -380,7 +455,11 @@ const styles = StyleSheet.create({
   sectionCount: { color: colors.muted, fontWeight: '600' },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
   badge: { backgroundColor: colors.amberBg, color: '#78350f', fontWeight: '700', paddingHorizontal: 8, paddingVertical: 2, borderRadius: 999, overflow: 'hidden' },
-  code: { fontSize: 18, fontWeight: '700', color: colors.brand800 },
+  code: { fontSize: 18, fontWeight: '700', color: colors.brand800, flexShrink: 1 },
+  save: { marginLeft: 'auto', minHeight: 44, justifyContent: 'center', paddingHorizontal: 8 },
+  saveText: { color: colors.brand800, fontWeight: '700' },
+  saveTextOn: { color: colors.warning },
+  highlighted: { borderColor: colors.brand700, borderWidth: 2 },
   change: { color: '#78350f', fontWeight: '600' },
   times: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 8 },
   timeCol: { flex: 1 },

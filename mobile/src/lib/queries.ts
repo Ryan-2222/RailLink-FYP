@@ -11,11 +11,37 @@ export function useStations() {
   })
 }
 
-export function useSearch(origin: string, destination: string, date: string) {
+export function useSearch(origin: string, destination: string, date: string, passengers?: number) {
   return useQuery({
-    queryKey: keys.search(origin, destination, date),
-    queryFn: ({ signal }) => api.searchJourneys(origin, destination, date, signal),
+    queryKey: keys.search(origin, destination, date, passengers ?? 0),
+    queryFn: ({ signal }) => api.searchJourneys(origin, destination, date, passengers, signal),
     enabled: Boolean(origin && destination && date),
+  })
+}
+
+export function useTraffic() {
+  return useQuery({
+    queryKey: keys.traffic,
+    queryFn: api.traffic,
+    staleTime: 30_000,
+  })
+}
+
+export function useSavedPassengers() {
+  const session = useSession()
+  return useQuery({
+    queryKey: keys.passengers(session?.userId ?? 0),
+    queryFn: api.passengers,
+    enabled: Boolean(session),
+  })
+}
+
+export function useFavourites() {
+  const session = useSession()
+  return useQuery({
+    queryKey: keys.favourites(session?.userId ?? 0),
+    queryFn: api.favourites,
+    enabled: Boolean(session),
   })
 }
 

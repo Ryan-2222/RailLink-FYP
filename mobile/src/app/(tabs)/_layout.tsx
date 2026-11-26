@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
-import type { ColorValue } from 'react-native'
+import { useState, type ReactNode } from 'react'
+import { Pressable, Text, type ColorValue } from 'react-native'
 import { Tabs } from 'expo-router'
+import { ChatSheet } from '@/components/ChatSheet'
 import { AccountTabIcon, GateTabIcon, OrdersTabIcon, SearchTabIcon, TicketsTabIcon, type TabIconProps } from '@/components/TabIcons'
 import { useSession } from '@/lib/auth'
 import { colors } from '@/lib/theme'
@@ -19,7 +20,9 @@ function tab(title: string, Icon: (props: TabIconProps) => ReactNode) {
 
 export default function TabsLayout() {
   const session = useSession()
+  const [chatOpen, setChatOpen] = useState(false)
   return (
+    <>
     <Tabs
       screenOptions={{
         headerStyle: { backgroundColor: colors.brand800 },
@@ -29,6 +32,17 @@ export default function TabsLayout() {
         tabBarInactiveTintColor: colors.muted,
         tabBarStyle: { backgroundColor: colors.white },
         sceneStyle: { backgroundColor: colors.bg },
+        headerRight: () =>
+          session ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Booking assistant"
+              onPress={() => setChatOpen(true)}
+              style={{ minHeight: 44, justifyContent: 'center', paddingHorizontal: 16 }}
+            >
+              <Text style={{ color: colors.white, fontWeight: '700' }}>Assistant</Text>
+            </Pressable>
+          ) : null,
       }}
     >
       <Tabs.Screen name="index" options={tab('Search', SearchTabIcon)} />
@@ -37,5 +51,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="account" options={tab('Account', AccountTabIcon)} />
       <Tabs.Screen name="gate" options={{ ...tab('Gate', GateTabIcon), href: session?.isAdmin ? undefined : null }} />
     </Tabs>
+    {session ? <ChatSheet visible={chatOpen} onClose={() => setChatOpen(false)} /> : null}
+    </>
   )
 }

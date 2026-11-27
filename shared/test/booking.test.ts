@@ -133,6 +133,17 @@ describe('booking machine', () => {
     expect(state.context.idempotencyKey).not.toBe(key)
   })
 
+  it('names up to nine passengers and will not drop the last one', () => {
+    let state = initialSelect(['Ada'])
+    for (let index = 2; index <= 9; index += 1) {
+      state = selectMachine.transition(state, { type: 'ADD_PASSENGER', name: `Passenger ${index}` })
+    }
+    expect(state.context.passengers).toHaveLength(9)
+    expect(selectMachine.transition(state, { type: 'ADD_PASSENGER', name: 'Passenger 10' })).toBe(state)
+    const solo = initialSelect(['Ada'])
+    expect(selectMachine.transition(solo, { type: 'REMOVE_PASSENGER', index: 0 })).toBe(solo)
+  })
+
   it('asks for a name before the seat map', () => {
     const state = selectMachine.transition(initialSelect(['  ']), { type: 'NEXT' })
     expect(state.value).toBe('passengers')

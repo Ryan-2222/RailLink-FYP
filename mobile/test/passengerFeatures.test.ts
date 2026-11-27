@@ -20,16 +20,18 @@ test('contact details match the web booking rules', () => {
   assert.equal(contactLine(null, ''), '')
 })
 
-test('party size is sent only for 1 to 5 passengers', () => {
+test('party size is sent only for 1 to 9 passengers', () => {
   assert.equal(partySize('2'), 2)
   assert.equal(partySize(1), 1)
+  assert.equal(partySize(9), 9)
   assert.equal(partySize(0), undefined)
-  assert.equal(partySize(6), undefined)
+  assert.equal(partySize(10), undefined)
   assert.equal(partySize(''), undefined)
   assert.equal(
-    journeySearchPath('HKW', 'GZS', '2026-11-26', 3),
-    '/journeys/search?origin=HKW&destination=GZS&date=2026-11-26&passengers=3',
+    journeySearchPath('HKW', 'GZS', '2026-11-26', 9),
+    '/journeys/search?origin=HKW&destination=GZS&date=2026-11-26&passengers=9',
   )
+  assert.equal(journeySearchPath('HKW', 'GZS', '2026-11-26', 0), '/journeys/search?origin=HKW&destination=GZS&date=2026-11-26')
   assert.equal(journeySearchPath('HKW', 'GZS', '2026-11-26'), '/journeys/search?origin=HKW&destination=GZS&date=2026-11-26')
 })
 

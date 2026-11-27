@@ -23,7 +23,7 @@ from app.models import Station, User, segment_fare
 from app.routers.bookings import _cancel_unpaid, _create, _owned_group, list_bookings
 from app.routers.me import list_passengers
 from app.routers.schedules import _load_schedule, seat_map, segments_between
-from app.schemas import BookingIn, ChatCardOut
+from app.schemas import MAX_PARTY, BookingIn, ChatCardOut
 from app.station_names import station_code_for
 
 # The name we show is the one stored on the station row
@@ -55,8 +55,8 @@ class HoldArgs(BaseModel):
     schedule_id: int = Field(gt=0)
     board_station_id: int = Field(gt=0)
     alight_station_id: int = Field(gt=0)
-    seat_nos: list[str] = Field(min_length=1, max_length=5)
-    passenger_names: list[str] = Field(min_length=1, max_length=5)
+    seat_nos: list[str] = Field(min_length=1, max_length=MAX_PARTY)
+    passenger_names: list[str] = Field(min_length=1, max_length=MAX_PARTY)
 
 
 class CheckoutArgs(BaseModel):

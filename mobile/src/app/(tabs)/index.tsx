@@ -11,6 +11,10 @@ import { useSession } from '@/lib/auth'
 import { useFavourites, useStations } from '@/lib/queries'
 import { colors, space } from '@/lib/theme'
 
+const MIN_PASSENGER_COUNT = 0
+const MAX_PASSENGER_COUNT = 9
+const ZERO_PASSENGER_MESSAGE = 'Choose at least 1 passenger.'
+
 // The stored name is Hong Kong West Kowloon. Older labels, including
 // Hong Kong West Kowloon Station, still find HKW.
 const HKW_SEARCH =
@@ -36,6 +40,7 @@ export default function SearchScreen() {
   const submit = () => {
     if (!origin || !destination) return setError('Choose where you are leaving from and going to.')
     if (origin === destination) return setError('The two stations must be different.')
+    if (passengers < 1) return setError(ZERO_PASSENGER_MESSAGE)
     setError(null)
     router.push({ pathname: '/results', params: { from: origin, to: destination, date, passengers: String(passengers) } })
   }
@@ -63,32 +68,26 @@ export default function SearchScreen() {
             />
             <StationField label="To" code={destination} stations={list} onChange={setDestination} />
             <DateField value={date} onChange={setDate} />
-            <View>
-              <Text style={styles.stationLabel}>Passengers</Text>
-              <View style={styles.counts}>
-                {[1, 2, 3, 4, 5].map((count) => {
-                  const selected = passengers === count
-                  return (
-                    <Pressable
-                      key={count}
-                      accessibilityRole="button"
-                      accessibilityLabel={`${count} ${count === 1 ? 'passenger' : 'passengers'}`}
-                      accessibilityState={{ selected }}
-                      onPress={() => setPassengers(count)}
-                      style={[styles.day, selected && styles.dayOn]}
-                    >
-                      <Text style={[styles.dayText, selected && styles.dayTextOn]}>{count}</Text>
-                    </Pressable>
-                  )
-                })}
-              </View>
-            </View>
+            <PassengerField
+              value={passengers}
+              onChange={(count) => {
+                setPassengers(count)
+                if (count >= 1) setError((current) => (current === ZERO_PASSENGER_MESSAGE ? null : current))
+              }}
+            />
             {error ? <Alert>{error}</Alert> : null}
             <Button label="Search trains" onPress={submit} disabled={list.length === 0} />
           </View>
         )}
       </Card>
-      {session ? <Favourites date={date} passengers={passengers} stations={list} /> : (
+      {session ? (
+        <Favourites
+          date={date}
+          passengers={passengers}
+          stations={list}
+          onEmptyParty={() => setError(ZERO_PASSENGER_MESSAGE)}
+        />
+      ) : (
         <Button label="Sign in to book" tone="secondary" onPress={() => router.push('/login')} />
       )}
     </ScrollView>
@@ -99,10 +98,12 @@ function Favourites({
   date,
   passengers,
   stations,
+  onEmptyParty,
 }: {
   date: string
   passengers: number
   stations: Station[]
+  onEmptyParty: () => void
 }) {
   const favourites = useFavourites()
   const router = useRouter()
@@ -118,7 +119,11 @@ function Favourites({
           key={favourite.key}
           accessibilityRole="button"
           accessibilityLabel={`${favourite.trainCode}, ${name(favourite.origin)} to ${name(favourite.destination)}`}
-          onPress={() =>
+          onPress={() => {
+            if (passengers < 1) {
+              onEmptyParty()
+              return
+            }
             router.push({
               pathname: '/results',
               params: {
@@ -129,7 +134,7 @@ function Favourites({
                 train: favourite.trainCode,
               },
             })
-          }
+          }}
           style={styles.favourite}
         >
           <Text style={styles.stationValue}>
@@ -138,6 +143,65 @@ function Favourites({
         </Pressable>
       ))}
     </Card>
+  )
+}
+
+function PassengerField({ value, onChange }: { value: number; onChange: (count: number) => void }) {
+  const [open, setOpen] = useState(false)
+  const summary = value === 1 ? '1 passenger' : `${value} passengers`
+  return (
+    <View>
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel={`Passengers, ${summary}`}
+        onPress={() => setOpen(true)}
+        style={styles.station}
+      >
+        <Text style={styles.stationLabel}>Passengers</Text>
+        <Text style={styles.stationValue}>{value}</Text>
+      </Pressable>
+      <Modal visible={open} transparent animationType="fade" onRequestClose={() => setOpen(false)}>
+        <View style={styles.backdrop}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Close passengers"
+            style={styles.backdropTap}
+            onPress={() => setOpen(false)}
+          />
+          <View style={styles.popover}>
+            <View style={styles.stepper}>
+              <Text style={styles.stepperLabel}>Passengers</Text>
+              <View style={styles.stepperControls}>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Fewer passengers"
+                  accessibilityState={{ disabled: value <= MIN_PASSENGER_COUNT }}
+                  disabled={value <= MIN_PASSENGER_COUNT}
+                  onPress={() => onChange(Math.max(MIN_PASSENGER_COUNT, value - 1))}
+                  style={[styles.step, value <= MIN_PASSENGER_COUNT && styles.stepOff]}
+                >
+                  <Text style={styles.stepText}>−</Text>
+                </Pressable>
+                <Text accessibilityLabel="Passenger count" style={styles.stepValue}>
+                  {value}
+                </Text>
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="More passengers"
+                  accessibilityState={{ disabled: value >= MAX_PASSENGER_COUNT }}
+                  disabled={value >= MAX_PASSENGER_COUNT}
+                  onPress={() => onChange(Math.min(MAX_PASSENGER_COUNT, value + 1))}
+                  style={[styles.step, value >= MAX_PASSENGER_COUNT && styles.stepOff]}
+                >
+                  <Text style={styles.stepText}>+</Text>
+                </Pressable>
+              </View>
+            </View>
+            <Button label="Done" tone="secondary" onPress={() => setOpen(false)} />
+          </View>
+        </View>
+      </Modal>
+    </View>
   )
 }
 
@@ -283,7 +347,25 @@ const styles = StyleSheet.create({
   rowText: { fontSize: 16, color: colors.text },
   empty: { color: colors.muted, padding: 12 },
   days: { gap: 8, paddingVertical: 8 },
-  counts: { flexDirection: 'row', gap: 8, paddingVertical: 8 },
+  backdrop: { flex: 1, justifyContent: 'center', padding: 24, backgroundColor: 'rgba(15, 23, 42, 0.45)' },
+  backdropTap: { position: 'absolute', top: 0, right: 0, bottom: 0, left: 0 },
+  popover: { zIndex: 1, backgroundColor: colors.white, borderRadius: 16, padding: 16, gap: 16 },
+  stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: 12 },
+  stepperLabel: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  stepperControls: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  step: {
+    minWidth: 48,
+    minHeight: 48,
+    borderRadius: 12,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: colors.white,
+  },
+  stepOff: { opacity: 0.4 },
+  stepText: { color: colors.text, fontSize: 24, fontWeight: '700' },
+  stepValue: { minWidth: 28, textAlign: 'center', color: colors.text, fontSize: 22, fontWeight: '700' },
   favourite: { minHeight: 48, justifyContent: 'center' },
   section: { fontSize: 18, fontWeight: '700', color: colors.text },
   day: { minHeight: 44, paddingHorizontal: 12, borderRadius: 12, borderWidth: 1, borderColor: colors.border, justifyContent: 'center', backgroundColor: colors.white },

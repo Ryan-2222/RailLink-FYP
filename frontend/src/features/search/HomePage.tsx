@@ -18,7 +18,7 @@ import {
 } from '@/lib/queries'
 import { ArrowRightIcon, StarIcon, TicketIcon } from '@/components/icons'
 import { Alert, Button, Card, cx, Panel, Skeleton } from '@/components/ui'
-import { PassengerCount, StationPair, stationName } from './SearchFields'
+import { PassengerCount, StationPair, ZERO_PASSENGER_MESSAGE, searchParty, stationName } from './SearchFields'
 
 const DAYS_AHEAD = 7
 const BOARD_ROWS = 6
@@ -54,6 +54,7 @@ export function HomePage() {
     event.preventDefault()
     if (!origin || !destination) return setError('Choose where you are leaving from and going to.')
     if (origin === destination) return setError('The two stations must be different.')
+    if (searchParty(passengers) == null) return setError(ZERO_PASSENGER_MESSAGE)
     addRecent.mutate({ origin, destination, date, at: Date.now() })
     navigate(
       `/results?${new URLSearchParams({ from: origin, to: destination, date, passengers: String(passengers) })}`,
@@ -91,7 +92,16 @@ export function HomePage() {
             <StationPair stations={list} origin={origin} destination={destination} onChange={setStations} />
           )}
 
-          <PassengerCount value={passengers} onChange={setPassengers} />
+          <PassengerCount
+            value={passengers}
+            invalid={error === ZERO_PASSENGER_MESSAGE}
+            onChange={(count) => {
+              setPassengers(count)
+              if (searchParty(count) != null) {
+                setError((current) => (current === ZERO_PASSENGER_MESSAGE ? null : current))
+              }
+            }}
+          />
 
           <DatePicker value={date} onChange={setDate} className="lg:col-span-full lg:row-start-2" />
 
@@ -111,8 +121,17 @@ export function HomePage() {
           <NextTrip />
           {session ? (
             <>
-              <Favourites date={date} passengers={passengers} stations={list} />
-              <RecentSearches passengers={passengers} stations={list} />
+              <Favourites
+                date={date}
+                passengers={passengers}
+                stations={list}
+                onEmptyParty={() => setError(ZERO_PASSENGER_MESSAGE)}
+              />
+              <RecentSearches
+                passengers={passengers}
+                stations={list}
+                onEmptyParty={() => setError(ZERO_PASSENGER_MESSAGE)}
+              />
             </>
           ) : (
             <SignInHint />
@@ -206,8 +225,10 @@ function Departures({
   stations: Station[]
 }) {
   const online = useOnline()
+  const party = searchParty(passengers)
   const ready = Boolean(origin && destination && origin !== destination)
-  const results = useSearch(ready ? origin : '', ready ? destination : '', date, passengers)
+  const canSearch = ready && party != null
+  const results = useSearch(canSearch ? origin : '', canSearch ? destination : '', date, party ?? undefined)
   const now = nowLocalStamp()
   const offers = (results.data ?? []).filter((row): row is JourneyOffer => Array.isArray(row.legs) && row.legs.length > 0)
   const upcoming = offers
@@ -225,6 +246,7 @@ function Departures({
       }
       action={
         ready &&
+        party != null &&
         offers.length > 0 && (
           <Link
             to={resultsHref(origin, destination, date, passengers)}
@@ -239,6 +261,8 @@ function Departures({
     >
       {!ready ? (
         <p className="px-4 py-6 text-sm text-slate-600">Nothing to show yet.</p>
+      ) : party == null ? (
+        <p className="px-4 py-6 text-sm text-slate-700">{ZERO_PASSENGER_MESSAGE}</p>
       ) : results.isPending ? (
         results.fetchStatus === 'paused' ? (
           <p className="px-4 py-6 text-sm text-slate-700">
@@ -352,7 +376,17 @@ function NextTrip() {
   )
 }
 
-function Favourites({ date, passengers, stations }: { date: string; passengers: number; stations: Station[] }) {
+function Favourites({
+  date,
+  passengers,
+  stations,
+  onEmptyParty,
+}: {
+  date: string
+  passengers: number
+  stations: Station[]
+  onEmptyParty: () => void
+}) {
   const favourites = useFavourites()
   if (!favourites.data?.length) return null
   return (
@@ -362,6 +396,11 @@ function Favourites({ date, passengers, stations }: { date: string; passengers: 
           <li key={f.key}>
             <Link
               to={resultsHref(f.origin, f.destination, date, passengers, f.trainCode)}
+              onClick={(event) => {
+                if (searchParty(passengers) != null) return
+                event.preventDefault()
+                onEmptyParty()
+              }}
               className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50"
             >
               <StarIcon filled className="text-amber-600" />
@@ -393,7 +432,15 @@ function SignInHint() {
   )
 }
 
-function RecentSearches({ passengers, stations }: { passengers: number; stations: Station[] }) {
+function RecentSearches({
+  passengers,
+  stations,
+  onEmptyParty,
+}: {
+  passengers: number
+  stations: Station[]
+  onEmptyParty: () => void
+}) {
   const recent = useRecentSearches()
   const clear = useClearRecentSearches()
   const today = todayIso()
@@ -415,6 +462,11 @@ function RecentSearches({ passengers, stations }: { passengers: number; stations
             <li key={`${r.origin}-${r.destination}`}>
               <Link
                 to={resultsHref(r.origin, r.destination, date, passengers)}
+                onClick={(event) => {
+                  if (searchParty(passengers) != null) return
+                  event.preventDefault()
+                  onEmptyParty()
+                }}
                 className="flex items-center gap-3 px-4 py-3 hover:bg-slate-50"
               >
                 <span className="min-w-0 flex-1">

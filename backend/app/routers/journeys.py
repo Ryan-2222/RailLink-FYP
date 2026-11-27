@@ -11,7 +11,7 @@ from app.db import get_db
 from app.inventory import expire_reserved, seats_sold_on_segment
 from app.journeys import Call, Service, plan_journeys, visible_for_party
 from app.models import Schedule, ScheduleStop, Station
-from app.schemas import JourneyLegOut, JourneyOut
+from app.schemas import MAX_PARTY, JourneyLegOut, JourneyOut
 from app.serializers import schedule_path
 from app.station_names import station_for
 
@@ -74,7 +74,7 @@ def search_journeys(
     origin: str = Query(min_length=1),
     destination: str = Query(min_length=1),
     date: date_type = Query(),
-    passengers: int | None = Query(default=None, ge=1, le=5),
+    passengers: int | None = Query(default=None, ge=1, le=MAX_PARTY),
     db: Session = Depends(get_db),
 ) -> list[JourneyOut]:
     expire_reserved(db)

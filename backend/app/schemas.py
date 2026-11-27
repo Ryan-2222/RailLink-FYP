@@ -5,6 +5,9 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+# Search and a hold both stop here. Zero passengers is not a booking.
+MAX_PARTY = 9
+
 _EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 _PHONE = re.compile(r"^[0-9+().\-\s]+$")
 
@@ -178,7 +181,7 @@ class BookingLegIn(BaseModel):
     schedule_id: int
     board_station_id: int
     alight_station_id: int
-    seat_nos: list[str] = Field(min_length=1)
+    seat_nos: list[str] = Field(min_length=1, max_length=MAX_PARTY)
 
 
 class BookingIn(BaseModel):
@@ -186,8 +189,8 @@ class BookingIn(BaseModel):
     schedule_id: int | None = None
     board_station_id: int | None = None
     alight_station_id: int | None = None
-    seat_nos: list[str] = Field(default_factory=list)
-    passenger_names: list[str] = Field(min_length=1)
+    seat_nos: list[str] = Field(default_factory=list, max_length=MAX_PARTY)
+    passenger_names: list[str] = Field(min_length=1, max_length=MAX_PARTY)
     contact_email: str | None = Field(default=None, max_length=255)
     contact_phone: str | None = Field(default=None, max_length=32)
     legs: list[BookingLegIn] | None = None

@@ -16,14 +16,11 @@ from app.models import (
     seat_plan,
     segment_fare,
 )
-from app.schemas import ScheduleOut, SeatMapOut, SeatOut, SegmentOut
+from app.schemas import MAX_PARTY, ScheduleOut, SeatMapOut, SeatOut, SegmentOut
 from app.serializers import schedule_out, schedule_path
 from app.station_names import station_for
 
 router = APIRouter(prefix="/schedules", tags=["schedules"])
-
-# The booking form stops at five passengers, so search does too.
-MAX_PARTY = 5
 
 
 def _load_schedule(db: Session, schedule_id: int) -> Schedule:

@@ -131,6 +131,90 @@ def test_the_layout_uses_every_seat(run):
     assert len(plan) == 16
 
 
+def test_a_party_of_nine_can_be_searched_and_held(run):
+    from app.models import seat_labels
+
+    created = _create_train(run, capacity=9, business_rows=0, code=f"P{run.train_id}")
+    schedule = run.client.get(f"/schedules/{created['schedule_id']}", headers=run.headers).json()
+    day = schedule["service_date"]
+    seats = seat_labels(9)
+    assert len(seats) == 9
+    origin = run.station_name["A"]
+    destination = run.station_name["C"]
+
+    def listed(path: str, passengers: int):
+        response = run.client.get(
+            path,
+            params={"origin": origin, "destination": destination, "date": day, "passengers": passengers},
+        )
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def includes(rows: list, schedule_id: int) -> bool:
+        for row in rows:
+            if row.get("schedule_id") == schedule_id:
+                return True
+            for leg in row.get("legs") or []:
+                if leg.get("schedule_id") == schedule_id:
+                    return True
+        return False
+
+    for path in ("/schedules/search", "/journeys/search"):
+        assert includes(listed(path, 9), created["schedule_id"])
+        for count in (0, 10):
+            refused = run.client.get(
+                path,
+                params={"origin": origin, "destination": destination, "date": day, "passengers": count},
+            )
+            assert refused.status_code == 422, refused.text
+
+    one = run.client.post(
+        "/bookings",
+        json={
+            "schedule_id": created["schedule_id"],
+            "board_station_id": run.station["A"],
+            "alight_station_id": run.station["C"],
+            "seat_nos": [seats[0]],
+            "passenger_names": ["Passenger 1"],
+        },
+        headers=run.headers,
+    )
+    assert one.status_code == 201, one.text
+    assert not includes(listed("/schedules/search", 9), created["schedule_id"])
+    assert includes(listed("/journeys/search", 8), created["schedule_id"])
+
+    cancelled = run.client.post(f"/bookings/{one.json()['booking_ref']}/cancel", headers=run.headers)
+    assert cancelled.status_code == 200, cancelled.text
+
+    party = run.client.post(
+        "/bookings",
+        json={
+            "schedule_id": created["schedule_id"],
+            "board_station_id": run.station["A"],
+            "alight_station_id": run.station["C"],
+            "seat_nos": seats,
+            "passenger_names": [f"Passenger {index + 1}" for index in range(9)],
+        },
+        headers=run.headers,
+    )
+    assert party.status_code == 201, party.text
+    assert len(party.json()["tickets"]) == 9
+    assert includes(listed("/journeys/search", 9), created["schedule_id"])
+
+    empty = run.client.post(
+        "/bookings",
+        json={
+            "schedule_id": created["schedule_id"],
+            "board_station_id": run.station["A"],
+            "alight_station_id": run.station["C"],
+            "seat_nos": [seats[0]],
+            "passenger_names": [],
+        },
+        headers=run.headers,
+    )
+    assert empty.status_code == 422, empty.text
+
+
 def test_the_seat_map_marks_business_rows(run):
     train = _create_train(run, capacity=16, business_rows=2)
 
@@ -291,7 +375,7 @@ def _body(run, seat: str = "01A") -> dict:
     }
 
 
-def _create_train(run, capacity: int, business_rows: int) -> dict:
+def _create_train(run, capacity: int, business_rows: int, code: str | None = None) -> dict:
     """A second train on the shared test run, removed with the fixture."""
     from datetime import datetime, time
     from decimal import Decimal
@@ -302,7 +386,7 @@ def _create_train(run, capacity: int, business_rows: int) -> dict:
     db = SessionLocal()
     try:
         service_date = db.get(Schedule, run.schedule_id).service_date
-        train = Train(code=f"X{run.train_id}", capacity=capacity, business_rows=business_rows)
+        train = Train(code=code or f"X{run.train_id}", capacity=capacity, business_rows=business_rows)
         db.add(train)
         db.flush()
         at = lambda h, m: datetime.combine(service_date, time(h, m))

@@ -9,6 +9,30 @@ interface WaitingRoomPass {
 }
 
 /**
+ * The passenger box opens a stepper. The form starts at 1. Zero is allowed
+ * in the stepper, but Search trains will not leave the page.
+ */
+export async function choosePassengers(page: Page, count: number) {
+  await page.getByRole('button', { name: /^Passengers,/ }).click()
+  const dialog = page.getByRole('dialog', { name: 'Passengers' })
+  await expect(dialog).toBeVisible()
+  const shown = dialog.getByRole('status', { name: 'Passenger count' })
+  const read = async () => Number((await shown.innerText()).trim())
+  let current = await read()
+  while (current < count) {
+    await dialog.getByRole('button', { name: 'More passengers' }).click()
+    current = await read()
+  }
+  while (current > count) {
+    await dialog.getByRole('button', { name: 'Fewer passengers' }).click()
+    current = await read()
+  }
+  await expect(shown).toHaveText(String(count))
+  await page.keyboard.press('Escape')
+  await expect(dialog).toBeHidden()
+}
+
+/**
  * The From and To fields are a StationCombobox: a text input with a listbox,
  * not a native select. Type enough of the station name, or an older alias
  * such as XiJiu for Hong Kong West Kowloon, to filter the list, then

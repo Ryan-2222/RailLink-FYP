@@ -1,7 +1,8 @@
 import { createMachine, newIdempotencyKey, type Snapshot } from '@/lib/fsm'
 import type { Booking } from '@/lib/api/types'
 
-export const MAX_PASSENGERS = 5
+/** Named passengers on one booking. Search can show 0, but a hold is 1 to 9. */
+export const MAX_PASSENGERS = 9
 
 /* ------------------------------------------------------------------ */
 /* Seat selection: passengers -> seats -> holding -> held              */

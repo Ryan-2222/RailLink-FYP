@@ -4,6 +4,9 @@ The results page says Sold out when remaining_seats is 0. That card never
 appears if search drops those journeys for a party of one.
 """
 
+import pytest
+from pydantic import ValidationError
+
 from app.journeys import visible_for_party
 
 
@@ -17,6 +20,55 @@ def test_a_sold_out_itinerary_stays_and_a_short_one_does_not():
     assert visible_for_party([4, 2], 2) is True
     assert visible_for_party([None], 1) is False
     assert visible_for_party([], 1) is False
+    assert visible_for_party([9], 9) is True
+    assert visible_for_party([8], 9) is False
+    assert visible_for_party([0], 9) is True
+
+
+@pytest.mark.unit
+def test_search_and_booking_allow_one_to_nine_passengers():
+    from app.chat.tools import HoldArgs
+    from app.main import app
+    from app.schemas import MAX_PARTY, BookingIn
+
+    assert MAX_PARTY == 9
+    names = [f"Passenger {index + 1}" for index in range(MAX_PARTY)]
+    seats = [f"{index:02d}A" for index in range(1, MAX_PARTY + 1)]
+    body = {
+        "schedule_id": 1,
+        "board_station_id": 1,
+        "alight_station_id": 2,
+        "seat_nos": seats,
+        "passenger_names": names,
+    }
+    BookingIn.model_validate(body)
+    HoldArgs.model_validate(body)
+
+    empty = {**body, "passenger_names": []}
+    with pytest.raises(ValidationError):
+        BookingIn.model_validate(empty)
+    with pytest.raises(ValidationError):
+        HoldArgs.model_validate(empty)
+
+    too_many = {
+        **body,
+        "passenger_names": names + ["Passenger 10"],
+        "seat_nos": seats + ["10A"],
+    }
+    with pytest.raises(ValidationError):
+        BookingIn.model_validate(too_many)
+    with pytest.raises(ValidationError):
+        HoldArgs.model_validate(too_many)
+
+    schema = app.openapi()
+    for path in ("/schedules/search", "/journeys/search"):
+        parameters = schema["paths"][path]["get"]["parameters"]
+        party = next(item for item in parameters if item["name"] == "passengers")
+        bounds = party["schema"]
+        if "minimum" not in bounds:
+            bounds = next(item for item in bounds.get("anyOf", []) if "minimum" in item)
+        assert bounds["minimum"] == 1
+        assert bounds["maximum"] == MAX_PARTY
 
 
 def test_passenger_search_keeps_a_sold_out_journey(run):

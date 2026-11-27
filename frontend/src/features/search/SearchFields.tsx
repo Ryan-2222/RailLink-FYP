@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 import type { Station } from '@/lib/api/types'
 import { stationLabel, stationSearchTerms } from '@/lib/stations'
 import { SwapIcon } from '@/components/icons'
@@ -67,7 +67,7 @@ export function StationSelect({
     setOpen(false)
   }
 
-  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
     if (event.key === 'ArrowDown') {
       event.preventDefault()
       setOpen(true)
@@ -188,33 +188,117 @@ export function StationPair({
   )
 }
 
+/** The stepper can show 0. A search or a booking still needs 1 to 9. */
+export const PARTY_MAX = 9
+export const ZERO_PASSENGER_MESSAGE = 'Choose at least 1 passenger.'
+
+export function searchParty(count: number): number | null {
+  if (!Number.isInteger(count) || count < 1 || count > PARTY_MAX) return null
+  return count
+}
+
+function passengerSummary(count: number): string {
+  return count === 1 ? '1 passenger' : `${count} passengers`
+}
+
+/**
+ * A compact box. Clicking it opens the +/− stepper. The form still has to
+ * refuse 0 before it searches.
+ */
 export function PassengerCount({
   value,
   onChange,
+  invalid = false,
   className,
 }: {
   value: number
   onChange: (count: number) => void
+  invalid?: boolean
   className?: string
 }) {
-  const id = useId()
+  const popupId = useId()
+  const root = useRef<HTMLDivElement>(null)
+  const [open, setOpen] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointerDown = (event: PointerEvent) => {
+      if (!root.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  const setCount = (next: number) => {
+    onChange(Math.min(PARTY_MAX, Math.max(0, next)))
+  }
+
   return (
-    <div className={className}>
-      <label htmlFor={id} className="mb-1 block text-sm font-medium text-slate-700">
-        Passengers
-      </label>
-      <select
-        id={id}
-        value={value}
-        onChange={(event) => onChange(Number(event.target.value))}
-        className={control}
+    <div ref={root} className={cx('relative', className)}>
+      <div className="mb-1 text-sm font-medium text-slate-700">Passengers</div>
+      <button
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={popupId}
+        aria-invalid={invalid || undefined}
+        aria-label={`Passengers, ${passengerSummary(value)}`}
+        onClick={() => setOpen((current) => !current)}
+        className={cx(
+          'tap flex w-full items-center justify-between gap-2 rounded-lg border bg-white px-3 py-2.5 text-left text-lg font-semibold text-slate-900',
+          invalid ? 'border-red-600' : 'border-slate-500',
+        )}
       >
-        {[1, 2, 3, 4, 5].map((count) => (
-          <option key={count} value={count}>
-            {count}
-          </option>
-        ))}
-      </select>
+        <span className="tabular-nums">{value}</span>
+        <span aria-hidden="true" className="text-sm text-slate-600">
+          ▾
+        </span>
+      </button>
+      {open && (
+        <div
+          id={popupId}
+          role="dialog"
+          aria-label="Passengers"
+          className="absolute top-full right-0 z-30 mt-1 flex min-w-64 items-center justify-between gap-3 rounded-lg bg-white px-3 py-2 shadow-lg ring-1 ring-slate-300"
+        >
+          <span className="text-sm font-medium text-slate-800">Passengers</span>
+          <span className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Fewer passengers"
+              disabled={value <= 0}
+              onClick={() => setCount(value - 1)}
+              className="inline-flex size-11 items-center justify-center rounded-lg border border-slate-500 text-xl leading-none font-semibold text-slate-900 hover:bg-slate-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-slate-400"
+            >
+              −
+            </button>
+            <span
+              role="status"
+              aria-label="Passenger count"
+              aria-live="polite"
+              className="w-8 text-center text-lg font-semibold tabular-nums"
+            >
+              {value}
+            </span>
+            <button
+              type="button"
+              aria-label="More passengers"
+              disabled={value >= PARTY_MAX}
+              onClick={() => setCount(value + 1)}
+              className="inline-flex size-11 items-center justify-center rounded-lg border border-slate-500 text-xl leading-none font-semibold text-slate-900 hover:bg-slate-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-slate-400"
+            >
+              +
+            </button>
+          </span>
+        </div>
+      )}
     </div>
   )
 }

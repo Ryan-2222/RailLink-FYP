@@ -184,6 +184,8 @@ On Windows, activate with `.venv\Scripts\activate`.
 
 The tests create their own stations, train, run, and users, then delete them. The booking race tests need MySQL. SQLite ignores `SELECT ... FOR UPDATE`, so a run against SQLite skips those tests instead of pretending the lock works. On your machine that skip is a warning. In GitHub Actions `PYTEST_REQUIRE_MYSQL=1`, and a skip fails the job. `backend/tests/test_health.py` mocks MySQL and Redis, so that file runs without Docker.
 
+`backend/tests/test_booking_race.py` runs those races inside one process. `backend/tests/test_replica_race.py` starts two uvicorn processes. Neither starts Gunicorn. The HTTP load test in [loadtest/README.md](loadtest/README.md) books against a separate Compose project (`docker-compose.loadtest.yml`) with several Gunicorn workers, MySQL, and Redis, and checks that a seat is not sold twice. It listens on port 18080. It does not use the dev API on port 8000.
+
 The Stripe tests in the suite do not call Stripe. A test marked `stripe_live` is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`. Chat tests stay on `LLM_PROVIDER=fake`, or they stub the HTTP client. They do not call HKBU or OpenAI.
 
 Frontend, from `frontend/`:

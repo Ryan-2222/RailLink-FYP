@@ -1,5 +1,8 @@
 fastapi==0.115.6
 uvicorn[standard]==0.34.0
+# Process manager for the multi-worker load test (loadtest/serve.sh).
+# The dev image still starts one uvicorn process; see backend/Dockerfile.
+gunicorn==23.0.0
 sqlalchemy==2.0.36
 pymysql==1.1.1
 pydantic==2.10.4

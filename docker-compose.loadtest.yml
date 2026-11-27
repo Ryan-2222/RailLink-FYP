@@ -1,0 +1,96 @@
+# Throwaway stack for the booking load test. It is not the dev stack.
+#
+#   python3 loadtest/booking_load.py --up --workers 2,4
+#
+# Project name: raillink-loadtest. Published ports are 18080 (API), 13306
+# (MySQL), and 16379 (Redis), so a normal `docker compose up` on ports
+# 8000 / 3306 / 6379 is left alone.
+#
+# Do not merge this file into docker-compose.yml. Do not run
+# `docker compose down -v` against the dev project from here. Stopping this
+# project without deleting its volume is:
+#
+#   docker compose -f docker-compose.loadtest.yml -p raillink-loadtest down
+#
+# The API process is Gunicorn with N Uvicorn workers (loadtest/serve.sh).
+# WEB_CONCURRENCY is read from the environment when Compose starts the API.
+# The image command in backend/Dockerfile stays a single uvicorn process.
+
+name: raillink-loadtest
+
+services:
+  db:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: railway
+      MYSQL_USER: railway
+      MYSQL_PASSWORD: railway
+      MYSQL_ROOT_PASSWORD: railwayroot
+      TZ: UTC
+    ports:
+      - "13306:3306"
+    volumes:
+      - loadtest_mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-urailway", "-prailway", "--silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+  redis:
+    image: redis:7
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "16379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  api:
+    build:
+      # Repo root, so the image can copy loadtest/serve.sh. This is not
+      # backend/Dockerfile, and `docker compose up` does not build it.
+      context: .
+      dockerfile: loadtest/Dockerfile
+    init: true
+    environment:
+      DATABASE_URL: mysql+pymysql://railway:railway@db:3306/railway
+      REDIS_URL: redis://redis:6379/0
+      JWT_SECRET: loadtest-dev-secret
+      JWT_EXPIRE_MINUTES: "1440"
+      CORS_ORIGINS: http://localhost:5173
+      PUBLIC_APP_URL: http://localhost:5173
+      HOLD_MINUTES: "10"
+      # Empty host: the hold mail path runs, then skips SMTP. No Mailpit.
+      SMTP_HOST: ""
+      SMTP_PORT: "1025"
+      LLM_PROVIDER: fake
+      WAITING_ROOM_ENABLED: "false"
+      ASYNC_BOOKING_ENABLED: "false"
+      SEARCH_CACHE_ENABLED: "true"
+      STRIPE_SECRET_KEY: ""
+      STRIPE_WEBHOOK_SECRET: ""
+      DB_POOL_SIZE: "5"
+      DB_MAX_OVERFLOW: "10"
+      INSTANCE_NAME: loadtest
+      WEB_CONCURRENCY: ${WEB_CONCURRENCY:-2}
+    ports:
+      - "18080:8000"
+    command: ["/bin/sh", "/serve.sh"]
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health/ready')"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 20s
+
+volumes:
+  loadtest_mysql:

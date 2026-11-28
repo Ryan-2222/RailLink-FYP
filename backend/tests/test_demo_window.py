@@ -21,6 +21,17 @@ ROOT = Path(__file__).resolve().parents[2]
 OLD_WEEK = date(2024, 1, 1)
 
 
+def test_api_images_copy_the_backup_package():
+    """The API process imports backup.seed at startup. The image must contain it."""
+    expected = {
+        ROOT / "backend" / "Dockerfile": "COPY backup ./backup",
+        ROOT / "deploy" / "replicas" / "Dockerfile": "COPY backend/backup ./backup",
+        ROOT / "loadtest" / "Dockerfile": "COPY backend/backup ./backup",
+    }
+    for path, line in expected.items():
+        assert line in path.read_text(encoding="utf-8"), path
+
+
 def test_python_and_sql_seeds_list_the_same_demo_trains():
     sql = (ROOT / "database" / "02_seed.sql").read_text(encoding="utf-8")
     for code in PATTERNS:

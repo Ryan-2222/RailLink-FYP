@@ -6,6 +6,8 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app ./app
+# demo_window imports backup.seed while the API is starting.
+COPY backup ./backup
 
 EXPOSE 8000
 

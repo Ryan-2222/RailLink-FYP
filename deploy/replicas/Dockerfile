@@ -6,6 +6,8 @@ COPY backend/requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY backend/app ./app
+# demo_window imports backup.seed while the API is starting.
+COPY backend/backup ./backup
 
 ENV PYTHONUNBUFFERED=1
 EXPOSE 8000

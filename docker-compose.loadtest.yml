@@ -67,7 +67,9 @@ services:
       # Empty host: the hold mail path runs, then skips SMTP. No Mailpit.
       SMTP_HOST: ""
       SMTP_PORT: "1025"
-      LLM_PROVIDER: fake
+      # Chat is not on the load-test path. No key is set, so POST /chat
+      # returns 503 until HKBU_API_KEY is provided.
+      LLM_PROVIDER: hkbu
       WAITING_ROOM_ENABLED: "false"
       ASYNC_BOOKING_ENABLED: "false"
       SEARCH_CACHE_ENABLED: "true"

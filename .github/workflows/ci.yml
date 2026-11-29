@@ -80,9 +80,7 @@ jobs:
           # stripe_live are skipped unless this starts with sk_test_.
           STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
           STRIPE_WEBHOOK_SECRET: ${{ secrets.STRIPE_WEBHOOK_SECRET }}
-          # Chat stays on the fake provider unless a test stubs HTTP.
-          # Do not set HKBU_API_KEY or OPENAI_API_KEY here.
-          LLM_PROVIDER: fake
+          # Chat tests stub httpx. Do not set HKBU_API_KEY or OPENAI_API_KEY here.
         run: python -m pytest tests/test_booking_race.py tests/test_api_features.py tests/test_stripe_sandbox.py tests/test_sold_out_search.py tests/test_chat.py tests/test_llm_provider.py
 
   frontend:

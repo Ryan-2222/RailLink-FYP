@@ -63,11 +63,11 @@ class Settings(BaseSettings):
     # Empty skips the booking-worker check. The worker stores a unix time here.
     worker_heartbeat_key: str = ""
     worker_heartbeat_max_age_seconds: int = Field(default=30, gt=0, le=86400)
-    # "fake" books with no API key (tests and the default demo).
     # "hkbu" calls HKBU GenAI at HKBU_BASE_URL. "openai" calls OPENAI_BASE_URL,
     # which defaults to api.openai.com and can point at another compatible server.
-    # Each real provider has its own key and deployment id. The browser never sees them.
-    llm_provider: str = "fake"
+    # Each provider has its own key and deployment id. The browser never sees them.
+    # A blank, fake, or unknown value is rejected. Chat does not book without a model.
+    llm_provider: str = "hkbu"
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
     # Exact OpenAI chat id. gpt-5, gpt-5-mini, and gpt-5-nano reject temperature,

@@ -46,11 +46,10 @@ A paid ticket carries `ticket_code`, an Ed25519 signature over its booking refer
 
 | Value | Behaviour |
 |---|---|
-| `fake` | Default. No API key and no outbound model call. The tests use this. |
-| `hkbu` | HKBU GenAI at `HKBU_BASE_URL` (default `https://genai.hkbu.edu.hk/api/v1`), with `HKBU_API_KEY` and `HKBU_MODEL`. |
+| `hkbu` | Default. HKBU GenAI at `HKBU_BASE_URL` (default `https://genai.hkbu.edu.hk/api/v1`), with `HKBU_API_KEY` and `HKBU_MODEL`. |
 | `openai` | `OPENAI_BASE_URL` (default `https://api.openai.com/v1`), with `OPENAI_API_KEY` and `OPENAI_MODEL` (default `gpt-5-mini`). |
 
-`hkbu` and `openai` share the OpenAI chat-completions client. Each keeps its own base URL, key, and model, so changing `LLM_PROVIDER` does not reuse the other vendor's key. `HKBU_MODEL` must be an exact deployment id from `GET /models` on that base URL (the default `gemini-3.8-flash` accepts tool calls). `gpt-5-mini` is sent without `temperature`, which that model rejects. The platform returns `tool_calls` and does not run them; this process runs the existing booking tools and sends the result back. A confirmed hold uses the same reservation email as `POST /bookings`. An unpaid hold is cancelled the same way as on the website, and only after the passenger confirms a cancel card. The assistant cannot change the account email or act as an admin. The key stays in the API environment. See [the assistant design](../docs/booking-chat-assistant.md) and the root [README](../README.md).
+`hkbu` and `openai` share the OpenAI chat-completions client. Each keeps its own base URL, key, and model, so changing `LLM_PROVIDER` does not reuse the other vendor's key. A missing key, base URL, or model returns 503. A model that cannot be reached returns 502. There is no keyword fallback. `HKBU_MODEL` must be an exact deployment id from `GET /models` on that base URL (the default `gemini-3.8-flash` accepts tool calls). `gpt-5-mini` is sent without `temperature`, which that model rejects. The platform returns `tool_calls` and does not run them; this process runs the existing booking tools and sends the result back. A confirmed hold uses the same reservation email as `POST /bookings`. An unpaid hold is cancelled the same way as on the website, and only after the passenger confirms a cancel card. The assistant cannot change the account email or act as an admin. The key stays in the API environment. See [the assistant design](../docs/booking-chat-assistant.md) and the root [README](../README.md).
 
 ## Tests
 
@@ -59,4 +58,4 @@ cd backend
 python -m pytest
 ```
 
-The tests need MySQL (Compose publishes it on `127.0.0.1:3306`). They create their own train, run and users, and delete them afterwards. They do not call Stripe. Mark a test that does with `stripe_live`; it is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`. They do not call HKBU or OpenAI. GitHub Actions runs this suite against `mysql:8.4`. `tests/test_health.py` mocks MySQL and Redis, so those checks run without Docker. `tests/test_llm_provider.py` checks provider selection without MySQL.
+The tests need MySQL (Compose publishes it on `127.0.0.1:3306`). They create their own train, run and users, and delete them afterwards. They do not call Stripe. Mark a test that does with `stripe_live`; it is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`. Chat tests stub `httpx.post`, so they do not call HKBU or OpenAI and do not need a key. GitHub Actions runs this suite against `mysql:8.4`. `tests/test_health.py` mocks MySQL and Redis, so those checks run without Docker. `tests/test_llm_provider.py` checks provider selection without MySQL.

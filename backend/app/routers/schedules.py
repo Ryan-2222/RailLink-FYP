@@ -115,10 +115,9 @@ def segments_between(
 ) -> list[SegmentOut]:
     """Trains between two stations for a caller that already holds a session.
 
-    Chat uses this. The HTTP handler below is a FastAPI route: its fourth
-    parameter is the party size, and the session is injected with Depends.
-    Calling that route as search(origin, destination, date, db) binds the
-    session to passengers and then asks the Depends object for the clock.
+    Chat calls this instead of the route. `search`'s fourth parameter is the
+    party size and the session is injected with Depends, so
+    `search(origin, destination, date, db)` binds the session to `passengers`.
     """
     expire_reserved(db)
     segments, _versions = _listed_segments(db, origin.strip(), destination.strip(), day, passengers)

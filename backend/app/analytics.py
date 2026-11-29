@@ -1,16 +1,13 @@
-"""Admin sales figures for a range of service dates.
+"""Admin sales for a range of service dates.
 
-Seats are counted per hop, the ride from one stop to the next. A paid or
-checked-in ticket occupies every hop between where the passenger boards and
-where they get off, so the same seat can be sold again on a later hop. That
-overlap is the same rule as inventory.py. Holds and cancellations are not sales.
+A paid or checked-in ticket occupies every hop from board to alight, the same
+overlap rule as inventory.py, so the seat can be sold again on a later hop.
+Holds and cancellations are not sales.
 
-The booking pool uses READ COMMITTED. This report runs several statements, so
-one connection is switched to REPEATABLE READ for those reads and put back
-afterwards. InnoDB then serves every statement from one snapshot, and the next
-booking still sees committed rows. The connection stays checked out until the
-level is restored, including when a query fails. Committing a session after
-SET SESSION would return that connection to the pool still on REPEATABLE READ.
+The booking pool is READ COMMITTED. The report switches one checked-out
+connection to REPEATABLE READ so its statements share a snapshot, then restores
+the level before the connection returns to the pool. Committing after
+SET SESSION would return that connection still on REPEATABLE READ.
 """
 
 from datetime import date, datetime

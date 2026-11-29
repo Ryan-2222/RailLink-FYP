@@ -1,14 +1,12 @@
 /**
- * Estimates the offset between this device's clock and the API server's clock.
+ * Offset between this device's clock and the API clock.
  *
- * Every response carries an HTTP `Date` header, truncated to the whole second.
- * For one round trip, the server stamped that header somewhere between the
- * moment we sent the request and the moment the response arrived, so
- *
- *   offset = serverTime - localTime  lies in  [D - receivedAt, D + 1000 - sentAt]
- *
- * Intersecting those intervals over several samples narrows the bounds well
- * below one second, without needing a dedicated time endpoint.
+ * A sample is an HTTP Date value, truncated to one second: the response
+ * Date header, or a stamp built from GET /time. The server wrote it during
+ * the round trip, so serverTime - localTime lies in
+ * [D - receivedAt, D + 1000 - sentAt]. Intersecting samples narrows that
+ * window. GET /time is what the hold timer syncs from, because the Date
+ * header alone is only accurate to a second.
  */
 
 type Listener = () => void

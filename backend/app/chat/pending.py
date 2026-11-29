@@ -1,8 +1,9 @@
-"""One prepared hold, cancellation, or checkout per passenger, waiting for a real confirmation.
+"""One prepared hold, cancellation, or checkout per passenger.
 
-The action keeps the idempotency key that the booking or Stripe call will
-use, so a second click does the work once. Memory is enough here: the API
-runs as one process, and an action expires with the seat hold.
+The action keeps the idempotency key the booking or Stripe call will use, so
+a second click does the work once. The store is process memory and expires
+with the seat hold. Replicas and Gunicorn workers do not share it: confirm
+has to reach the process that staged the action.
 """
 
 import secrets

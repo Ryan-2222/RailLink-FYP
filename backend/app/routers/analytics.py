@@ -22,7 +22,14 @@ def get_analytics(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ) -> AnalyticsOut:
-    """Sales between two service dates. Raises 400 when the window is reversed or longer than MAX_DAYS."""
+    """Sales between two service dates, inclusive.
+
+    Omitted dates are today (MySQL UTC_DATE) through the next six days. Only
+    `to_date` means the six days before it; only `from_date` means the six days
+    after it. Paid and checked-in tickets count on every hop they ride; holds
+    and cancellations do not. Raises 400 when from_date is after to_date or the
+    window is longer than MAX_DAYS.
+    """
     start, end = _window(db, from_date, to_date)
     if start > end:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "from_date must be on or before to_date")

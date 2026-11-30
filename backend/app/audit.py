@@ -1,4 +1,10 @@
-"""Append-only booking notes, written in the same transaction as the ticket change."""
+"""Notes kept when a booking changes state.
+
+A row is inserted in the same database transaction as the ticket update.
+If that transaction rolls back, the note rolls back too. Nothing in the
+API updates or deletes these rows. A retried request that is answered from
+an idempotency key does not reach this function a second time.
+"""
 
 from sqlalchemy.orm import Session
 

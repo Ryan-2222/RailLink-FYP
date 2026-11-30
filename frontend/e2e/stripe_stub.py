@@ -1,4 +1,10 @@
-"""Stand-in for Stripe Checkout so the browser test can pay without a Stripe account."""
+"""Stand-in for Stripe Checkout, used by the browser test only.
+
+The API still builds a real Checkout Session request. This process answers
+that HTTP call so the test can run without a Stripe account. Paying on the
+stand-in page sends the browser back to the success URL, and a later retrieve
+says the session is paid. A refund request is accepted so a cancel can finish.
+"""
 
 import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer

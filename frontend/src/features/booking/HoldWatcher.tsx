@@ -12,7 +12,11 @@ import { stationLabel } from '@/lib/stations'
 import { Button, cx, Dialog, SHELL_WIDTH } from '@/components/ui'
 import { HoldTimer } from './HoldTimer'
 
-/** Releases a hold at zero from the app shell, whichever screen is open. */
+/**
+ * Lives in the app shell, so a hold expires on time whichever screen is open.
+ * At zero it releases the seats (the server would also do it lazily), shows
+ * a dialog, and sends the user back to the home screen.
+ */
 export function HoldWatcher() {
   const session = useSession()
   const bookings = useBookings()

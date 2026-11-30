@@ -1,4 +1,11 @@
-"""Insert missing demo runs for today and the next six days. Stored runs and bookings stay."""
+"""Keep demo trains on today and the next six days.
+
+MySQL runs database/02_seed.sql only on an empty volume. CURDATE() in that
+file is then stuck on the day the volume was made, and a later search finds
+no trains. This inserts the missing runs. It does not delete users, bookings,
+or older runs, and it does not rewrite a stored run, so a held seat keeps its
+times. Patterns match database/02_seed.sql.
+"""
 
 from __future__ import annotations
 
@@ -95,7 +102,12 @@ def ensure_demo_schedules(db: Session, today: date | None = None) -> int:
 
 
 def refresh_demo_window() -> int:
-    """Fill the demo window and commit. The process that loses the unique key retries."""
+    """Fill the current demo window and commit.
+
+    Two API processes can insert the same run. The unique key rejects the
+    loser; that attempt is rolled back and tried once more, which then sees
+    the rows the other process stored.
+    """
     last_error: IntegrityError | None = None
     for _attempt in range(2):
         db = SessionLocal()

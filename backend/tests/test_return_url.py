@@ -39,7 +39,13 @@ def test_https_web_return_base_keeps_its_host(monkeypatch):
 
 
 def test_empty_host_prefix_uses_the_checkout_host_stripe_accepts():
-    """raillink:/// must be sent as raillink://checkout/{ref}, not raillink:///checkout/{ref}."""
+    """return_base=raillink:/// must not be sent as raillink:///checkout/{ref}.
+
+    That URL has an empty host, and Stripe rejects it as "Not a valid URL".
+    The contract, same as return_base=raillink://, is:
+    success raillink://checkout/{ref}?session_id={CHECKOUT_SESSION_ID}
+    cancel raillink://checkout/{ref}
+    """
     base = resolve_return_base("raillink:///")
     assert base == "raillink:///"
     success, cancel = checkout_urls(base, "RL-ABC123")

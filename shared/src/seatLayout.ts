@@ -1,6 +1,11 @@
 import type { Seat, SeatClass } from './types'
 
-/** Seat labels become rows. Business is 2+1; second class is 2+3 when that fills the row, otherwise 2+2. */
+/**
+ * Flat seat labels ("01A") become rows and columns. A `null` column is the aisle.
+ *
+ * Business rows are 2+1 (A C | F). Remaining seats are 2+3 (A B C | D F) when
+ * they divide by 5, and 2+2 (A B | C D) otherwise. `seat_plan` chooses that.
+ */
 export type Column = string | null
 
 export interface LayoutSeat extends Seat {

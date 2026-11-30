@@ -32,7 +32,12 @@ export async function choosePassengers(page: Page, count: number) {
   await expect(dialog).toBeHidden()
 }
 
-/** Station fields are a combobox, not a native select. */
+/**
+ * The From and To fields are a StationCombobox: a text input with a listbox,
+ * not a native select. Type enough of the station name, or an older alias
+ * such as XiJiu for Hong Kong West Kowloon, to filter the list, then
+ * choose the option the way a passenger would.
+ */
 export async function chooseStation(page: Page, label: 'From' | 'To', query: string, option: RegExp) {
   const box = page.getByRole('combobox', { name: label, exact: true })
   await box.fill(query)
@@ -40,14 +45,22 @@ export async function chooseStation(page: Page, label: 'From' | 'To', query: str
   await expect(box).toHaveValue(option)
 }
 
-/** Clear a stored waiting-room pass so the next booking joins the queue again. */
+/**
+ * A pass left in this tab would skip the waiting room, but the server drops
+ * the pass when the booking is accepted. Clear it on each load so the next
+ * booking joins the queue again.
+ */
 export async function resetAdmission(page: Page) {
   await page.addInitScript(() => {
     sessionStorage.removeItem('raillink.admission')
   })
 }
 
-/** Join the waiting room when it is on. When it is off, the passenger form is already there. */
+/**
+ * The book page shows the waiting room when that feature is on. Join and
+ * wait to be admitted, the same steps as the production page. When the room
+ * is off, the passenger form is already there.
+ */
 export async function passWaitingRoom(page: Page) {
   const room = page.getByRole('heading', { name: 'Waiting room' })
   const passenger = page.getByLabel('Passenger 1 full name')
@@ -59,7 +72,12 @@ export async function passWaitingRoom(page: Page) {
   await expect(passenger).toBeVisible()
 }
 
-/** Send X-Admission-Token when the waiting room is on. A room that is off needs only the login token. */
+/**
+ * POST /bookings returns 403 until this user holds a waiting-room pass.
+ * Join and poll the same routes the web client uses, then send
+ * X-Admission-Token. When the room is turned off, the booking goes out
+ * with only the login token. A fail-open pass has no token.
+ */
 export async function admissionHeaders(
   request: APIRequestContext,
   accessToken: string,

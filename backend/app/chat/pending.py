@@ -1,4 +1,10 @@
-"""One prepared action per passenger, stored in this process only."""
+"""One prepared hold, cancellation, or checkout per passenger.
+
+The action keeps the idempotency key the booking or Stripe call will use, so
+a second click does the work once. The store is process memory and expires
+with the seat hold. Replicas and Gunicorn workers do not share it: confirm
+has to reach the process that staged the action.
+"""
 
 import secrets
 import threading

@@ -1,4 +1,14 @@
-"""Short-lived search cache keyed by seat version, so a booking misses it and reads MySQL."""
+"""Short-lived cache of train search results.
+
+A cached page remembers the seat version of every schedule it included.
+Booking, cancelling, or expiring a hold increments that schedule's version,
+so the next search misses and reads MySQL. The TTL is only a backstop for
+changes that do not touch a seat, such as a new timetable row.
+
+The version is read before the seat count and checked again in one Redis
+command when the page is stored. A booking that lands in between is not
+written into the cache.
+"""
 
 import json
 
@@ -89,7 +99,11 @@ def store(origin: str, destination: str, day: str, rows: list, versions: dict[in
 
 
 def invalidate_schedules(schedule_ids: list[int]) -> None:
-    """Drop cached searches for these schedules. A missing id is skipped."""
+    """Drop cached searches that include these schedules.
+
+    A missing id is skipped. A transfer has no single schedule_id, and turning
+    that None into int() used to raise after the booking had already committed.
+    """
     if not settings.search_cache_enabled or not schedule_ids:
         return
     unique = sorted({int(sid) for sid in schedule_ids if sid is not None})

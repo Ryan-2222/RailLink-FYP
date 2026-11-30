@@ -1,4 +1,8 @@
-"""Provider selection with the HTTP client replaced. These tests do not call HKBU or OpenAI."""
+"""Provider selection and OpenAI-shaped tool_calls parsing.
+
+These tests never call HKBU or OpenAI. httpx.post is replaced, and any URL
+on those hosts is refused.
+"""
 
 import json
 from pathlib import Path

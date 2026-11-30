@@ -34,7 +34,13 @@ interface Filters {
 
 const NO_FILTERS: Filters = { sort: 'depart', directOnly: false, hideDeparted: false, hideSoldOut: false, after: '' }
 
-/** Column timetable only when the middle pane is at least 50rem, so the train name is not crushed. */
+/**
+ * Column timetable only when the middle pane is at least 50rem. At 1280 the
+ * filter, list and details panes leave less than that, and a seven-column
+ * grid then crushes the train name to nothing. Below 50rem each journey stays
+ * a full-width card, so the train and the change stay readable.
+ * The tracks are `.results-board-grid` in styles.css, shared with the column headings.
+ */
 const ROW_GRID = 'results-board-grid'
 
 const offerId = (offer: JourneyOffer) => offer.legs.map((leg) => leg.schedule_id).join('-')
@@ -56,7 +62,12 @@ function changeLabel(changes: number): string {
   return changes === 1 ? '1 change' : `${changes} changes`
 }
 
-/** Direct, then one change, then two or more. Empty sections are omitted. */
+/**
+ * Direct, then one interchange, then two or more changes.
+ * The list is already sorted, and that order is kept inside each section.
+ * The 2+ section is omitted when every indirect journey is a single change,
+ * and an empty section is omitted so a filter does not leave a blank heading.
+ */
 function groupJourneyOffers(offers: JourneyOffer[]): JourneyGroup[] {
   const direct: JourneyOffer[] = []
   const one: JourneyOffer[] = []

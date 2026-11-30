@@ -34,7 +34,8 @@ def pytest_collection_modifyitems(config, items):
 
 
 def _skip_or_stop(items, reason: str) -> None:
-    # A missing database skips the suite. PYTEST_REQUIRE_MYSQL=1 fails the run instead.
+    # Locally a missing database skips the suite. CI sets PYTEST_REQUIRE_MYSQL
+    # so a SQLite URL or a downed server fails the job instead of looking green.
     if os.environ.get("PYTEST_REQUIRE_MYSQL") == "1":
         pytest.exit(reason, returncode=1)
     for item in items:

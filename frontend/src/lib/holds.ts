@@ -1,4 +1,12 @@
-/** Seat holds keyed by booking reference. hold_expires_at is the deadline; the local estimate is only a fallback. */
+/**
+ * Seat holds the user has open right now, keyed by booking reference.
+ * The deadline maths is shared with the phone; this file only remembers them.
+ *
+ * An unpaid booking includes `hold_expires_at`, the server time when the
+ * hold ends. That value is the deadline. The local estimate (server time
+ * when the booking request was sent, plus HOLD_MINUTES) is only a fallback
+ * when the field is missing, and it is never later than the server's own.
+ */
 
 import { useSyncExternalStore } from 'react'
 import type { Booking, Ticket } from './api/types'

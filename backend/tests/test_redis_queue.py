@@ -1,4 +1,9 @@
-"""Search cache, queued booking, and the waiting room, with Redis on localhost."""
+"""Redis search cache, queued booking, and the waiting room.
+
+These tests need MySQL (the same as the other booking tests) and a Redis
+on localhost. The queue tests call the worker function directly so they do
+not depend on a second process.
+"""
 
 import json
 from concurrent.futures import ThreadPoolExecutor

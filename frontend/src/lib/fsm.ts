@@ -1,4 +1,8 @@
-/** An event the current state does not list is ignored, so a second tap does not start another request. */
+/**
+ * Events the current state does not list are ignored, so a second PAY while
+ * `paying` does not start another request. Entry effects run outside render,
+ * so StrictMode cannot repeat them. The phone uses the same tables in shared/.
+ */
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Machine, Snapshot } from '../../../shared/src/fsm.ts'

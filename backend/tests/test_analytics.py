@@ -1,4 +1,19 @@
-"""Known sales for one small timetable. A through ticket counts on every hop, and a hold is not a sale."""
+"""Known sales figures for the admin analytics report.
+
+One train, capacity 4, stops A-B-C on 2099-03-01:
+
+    paid   A→C  fare 100   occupies A-B and B-C
+    paid   A→B  fare  50   occupies A-B
+    used   B→C  fare  40   occupies B-C (same seat, sold again)
+    reserved A→C fare 100  a hold, not a sale
+    cancelled A→B fare 50  not a sale
+
+Hops that day: A-B has 2 seats sold, B-C has 2. The through ticket is
+counted on both, so the day has 4 seats sold and HK$190 revenue.
+The next day a 10-seat train sells one A→C ticket for 25.50.
+The day after that the same train runs empty.
+A 999 ticket the day before the window must stay outside it.
+"""
 
 import secrets
 from datetime import date, datetime, time

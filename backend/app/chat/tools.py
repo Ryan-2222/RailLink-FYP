@@ -1,4 +1,10 @@
-"""Tools the assistant may call. prepare_hold and prepare_cancel only store a card until the passenger confirms."""
+"""Tools the assistant may call. Each one checks its arguments, then either
+reads through the existing schedule and account code or stores a confirmation
+card. prepare_hold does not insert a ticket. prepare_cancel does not cancel
+one. Those run later, through the same booking paths as the website, and only
+after the passenger confirms. Nothing here talks to Stripe, writes the account
+email, or uses an admin route.
+"""
 
 import json
 import re
@@ -20,7 +26,10 @@ from app.routers.schedules import _load_schedule, seat_map, segments_between
 from app.schemas import MAX_PARTY, BookingIn, ChatCardOut
 from app.station_names import station_code_for
 
-# Show the stored station name. An alias such as 西九龍 selects the code, not a second name.
+# The name we show is the one stored on the station row
+# (Hong Kong West Kowloon, Futian, …). Aliases such as XiJiuLong,
+# 西九龍, and Hong Kong West Kowloon Station select the code; they are
+# not a second display name.
 
 
 class SearchArgs(BaseModel):
@@ -381,7 +390,11 @@ def perform_hold(db: Session, user: User, action: PendingAction) -> dict:
 
 
 def perform_cancel(db: Session, user: User, action: PendingAction) -> dict:
-    """Cancel through the website's unpaid-cancel path. A paid booking is refused."""
+    """Cancel the confirmed card through the website's unpaid-cancel path.
+
+    The card stores one booking reference. Refunds stay on the website, so a
+    paid booking is refused inside _cancel_unpaid before it can refund.
+    """
     ref = str(action.payload.get("booking_ref") or "").strip()
     if _BOOKING_REF.fullmatch(ref) is None:
         raise HTTPException(400, "That booking cannot be cancelled from the chat.")

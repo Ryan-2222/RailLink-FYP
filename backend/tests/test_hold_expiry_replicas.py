@@ -1,4 +1,8 @@
-"""The background sweep and the request path can expire holds on different replicas."""
+"""The background sweep and the request-path sweep can run on different replicas.
+
+Only one replica sweeps in the background. Search, the seat map, and booking
+still expire holds without that lock. A paid or used ticket is never cancelled.
+"""
 
 import threading
 from concurrent.futures import ThreadPoolExecutor

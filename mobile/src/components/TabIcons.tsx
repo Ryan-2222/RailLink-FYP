@@ -1,7 +1,11 @@
 import type { ReactNode } from 'react'
 import Svg, { Circle, Path } from 'react-native-svg'
 
-/** Tab glyphs drawn as vectors, because a font icon is often an empty box in Expo Go. */
+/**
+ * Tab glyphs painted with react-native-svg.
+ * Expo Go often draws a font icon as an empty box when the font is not in the
+ * client, so these stay vectors in Expo Go and in a standalone build.
+ */
 export type TabIconProps = { color: string; size: number }
 
 function Glyph({ size, children }: { size: number; children: ReactNode }) {

@@ -9,7 +9,14 @@ import { holdStore, parseServerInstant } from '@/lib/holds'
 import { ChatIcon, XIcon } from '@/components/icons'
 import { Button, cx } from '@/components/ui'
 
-/** Signed-in booking chat. A hold or cancel runs only after the passenger confirms, and payment leaves this panel. */
+/**
+ * Search, hold, and unpaid cancel run only as the signed-in passenger, and
+ * only after they confirm. Payment leaves this panel for the in-app checkout
+ * page. Card numbers and the account email are not collected here.
+ *
+ * The shell owns `open`. The close control stays above the phone sheet, and
+ * the launcher stays in the top bar so it does not cover the hold button.
+ */
 export function ChatPanel({
   id,
   open,

@@ -1,6 +1,7 @@
 """An old demo seed still offers trains for today, and bookings stay put.
 
-The volume is seeded once. These tests start from a past week and ask for the day after it.
+The volume is seeded once. These tests start from a week that is already in
+the past, then ask for the day after that week, which used to come back empty.
 """
 
 import subprocess

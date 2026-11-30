@@ -1,4 +1,13 @@
-"""A seat is taken only between its board and alight stops. Overlapping ranges on one run are refused."""
+"""Seat availability.
+
+A seat is occupied only from its board stop to its alight stop. Two tickets on
+one run clash when the ranges overlap:
+
+    existing.board_seq < wanted.alight_seq AND wanted.board_seq < existing.alight_seq
+
+On stops 0-1-2-3-4, ranges 0-2 and 2-4 can share a seat. 1-3 overlaps both
+and is refused.
+"""
 
 import logging
 from datetime import timedelta
@@ -37,7 +46,15 @@ def expire_reserved(
     skip_locked: bool = False,
     keep_refs: frozenset[str] | None = None,
 ) -> int:
-    """Cancel unpaid tickets older than the hold. Rows lock in id order; a paid Checkout Session is settled instead."""
+    """Cancel unpaid tickets older than the hold limit. Returns how many tickets were cancelled.
+
+    Paid and used tickets stay. A reserved ticket whose Checkout Session has
+    already succeeded is fulfilled, or refunded when the seats are gone. Rows
+    lock in id order so the sweeper and another replica do not deadlock.
+    skip_locked leaves a row a payment is holding; a booking request waits, then sees that commit.
+    keep_refs is the booking being settled and is not cancelled under it.
+    Schedules that lose a hold are dropped from the search cache.
+    """
     # created_at is set by MySQL, whose clock can be in a different time zone.
     cutoff = db.scalar(select(func.now())) - timedelta(minutes=settings.hold_minutes)
     due = [

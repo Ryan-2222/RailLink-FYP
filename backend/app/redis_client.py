@@ -1,4 +1,9 @@
-"""Redis calls for search, the queue, and the waiting room. Redis down raises RedisDown."""
+"""A small Redis client that fails softly.
+
+Search, the booking queue, and the waiting room all go through `call`.
+If Redis is down, `call` raises RedisDown and the caller decides what to
+do. MySQL booking does not depend on this module.
+"""
 
 import time
 

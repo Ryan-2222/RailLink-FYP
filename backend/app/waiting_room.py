@@ -1,4 +1,13 @@
-"""Waiting room in front of booking. One Redis script admits the queue so two polls cannot pass the cap."""
+"""A waiting room in front of booking.
+
+Only `waiting_room_max_active` people may hold a pass at once. Everyone else
+keeps their place in a line ordered by arrival. One Redis script moves the
+line, so two polls at the same moment cannot hand out more passes than the
+cap, and a later arrival cannot step in front of someone who has been waiting.
+
+The pass is a signed token. It names the user and it expires with the place.
+MySQL still decides whether the seat can be sold.
+"""
 
 import time
 from datetime import datetime, timezone

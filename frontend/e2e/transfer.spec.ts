@@ -1,7 +1,15 @@
 import { expect, test } from '@playwright/test'
 import { chooseStation, passWaitingRoom, resetAdmission } from './support'
 
-/** Book one change through the real pages. Tomorrow keeps a morning train from having already left. */
+/**
+ * Books a one-change journey through the real pages.
+ * Tomorrow is used so a morning train has not already left.
+ *
+ * Futian is the destination so the result is G6581 + G6532, changing at
+ * ShenZhenbei. That pair is on the core timetable. Hong Kong West Kowloon → GuangZhouNan
+ * is only the G6531 direct unless the extra feeder trains are loaded, and
+ * that direct can be sold out.
+ */
 test('book a transfer, pay, and open the ticket', async ({ page }) => {
   await resetAdmission(page)
   await page.goto('/')

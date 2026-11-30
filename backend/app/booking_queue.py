@@ -1,4 +1,11 @@
-"""Flash-sale queue. A redelivered message uses the same idempotency key, so it does not sell a second ticket."""
+"""Queue of booking requests for a flash sale.
+
+The API appends one message per request. Workers share a consumer group, so
+each message is given to one worker. Redis can still deliver it again after a
+crash. The message carries the caller's Idempotency-Key, and the worker books
+through the same MySQL path as a normal request, so the second delivery finds
+the ticket that already exists.
+"""
 
 import json
 import secrets

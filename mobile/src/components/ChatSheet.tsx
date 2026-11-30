@@ -11,7 +11,11 @@ import { keys, queryClient } from '@/lib/queryClient'
 import { parseServerInstant } from '@/lib/rail'
 import { colors, space } from '@/lib/theme'
 
-/** Booking assistant. A hold or cancel needs the server's confirmation card, and payment opens checkout. */
+/**
+ * Passenger booking assistant. It calls the existing /chat API. Holding or
+ * cancelling an unpaid booking needs the confirmation card the server sends.
+ * Payment opens the checkout screen. Account email is not collected here.
+ */
 export function ChatSheet({ visible, onClose }: { visible: boolean; onClose: () => void }) {
   const session = useSession()
   const router = useRouter()

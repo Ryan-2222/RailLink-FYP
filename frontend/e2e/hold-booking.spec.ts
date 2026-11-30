@@ -1,4 +1,11 @@
-/** A fresh hold shows a timer. After the hold is past 10 minutes, reload releases the seat. */
+/**
+ * Books a seat in the browser, the way a passenger would.
+ *
+ * Search, the seat map, and booking all run the lazy hold expiry. A fresh
+ * hold must still show a timer. After the hold is older than 10 minutes
+ * (the test moves the row's clock; a person would just wait), reloading the
+ * page releases it and the same seat can be chosen again.
+ */
 import { execFileSync } from 'node:child_process'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'

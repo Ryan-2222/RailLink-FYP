@@ -1,4 +1,8 @@
-/** Journey search. A one-change hold is one POST /bookings with legs, not two bookings. */
+/**
+ * Passenger journey search and the one-order booking body.
+ * GET /journeys/search returns direct trains and one-change itineraries.
+ * A transfer hold is one POST /bookings with legs, not two bookings.
+ */
 
 export type JourneyLeg = {
   schedule_id: number

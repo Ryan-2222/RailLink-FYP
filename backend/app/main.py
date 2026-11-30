@@ -101,7 +101,12 @@ def health() -> dict:
 
 @app.get("/health/ready")
 def health_ready(response: Response) -> dict:
-    """200 when this replica can take a booking, otherwise 503 naming the failed check."""
+    """Say whether this replica can take a booking.
+
+    200 when MySQL is up and, when they are configured, Redis and the
+    booking worker heartbeat are fine. 503 when one of those failed.
+    The body names which.
+    """
     body = readiness()
     response.status_code = 200 if body["ok"] else 503
     return body

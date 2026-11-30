@@ -1,4 +1,8 @@
-/** Stripe must return to the URL openAuthSessionAsync is waiting for. Expo Go uses its exp:// URL. */
+/**
+ * Stripe must come back to the same URL openAuthSessionAsync is waiting for.
+ * In Expo Go that is the experience URL (`exp://host/--/checkout`).
+ * createURL('checkout') uses the app scheme when one is set, which Expo Go does not resume.
+ */
 
 /** Fields that mean this manifest was opened by the Expo Go app, not a copied app.json. */
 export type ExpoGoConfigSignal = {
@@ -50,7 +54,12 @@ function hasExpoGoConfig(config: ExpoGoConfigSignal): boolean {
   return false
 }
 
-/** Expo Go is storeClient or a manifest debugger host. appOwnership is not the signal. */
+/**
+ * Expo Go in expo-constants 58 is `storeClient` and/or a manifest `expoGoConfig`
+ * with a debugger host. `appOwnership` is often null there, and `linkingUri` may
+ * already be the custom scheme, so neither of those is the signal.
+ * Web, standalone, and a dev client without those signals stay on createURL.
+ */
 export function isExpoGo(facts: CheckoutLinkFacts): boolean {
   if (facts.platform === 'web') return false
   if (facts.executionEnvironment === 'storeClient') return true
@@ -58,7 +67,11 @@ export function isExpoGo(facts: CheckoutLinkFacts): boolean {
   return hasExpoGoConfig(facts.expoGoConfig)
 }
 
-/** Expo Go redirect, or null for a standalone build, a dev client, or the web. */
+/**
+ * Expo Go redirect, or null when this is a standalone build, a dev client, or the web.
+ * An `exp://` linking URI is used as-is. Otherwise the Metro host is `hostUri` or
+ * `expoGoConfig.debuggerHost`, even when linkingUri is `raillink://`.
+ */
 export function expoGoCheckoutUrl(facts: CheckoutLinkFacts): string | null {
   if (facts.platform === 'web') return null
   const fromLink = experienceCheckout(facts.linkingUri) ?? experienceCheckout(facts.experienceUrl)
@@ -73,7 +86,13 @@ export function checkoutRedirect(facts: CheckoutLinkFacts, createUrl: (path: str
   return expoGoCheckoutUrl(facts) ?? createUrl('/checkout')
 }
 
-/** Android matches the redirect prefix. An empty-host raillink return starts with raillink://checkout/{ref}. */
+/**
+ * Android's auth-session polyfill resolves only when the incoming URL starts
+ * with the redirect string. Stripe turns an empty-host base `raillink:///`
+ * into `raillink://checkout/{ref}`, which does not start with `raillink:///checkout`.
+ * The prefix that return starts with is `raillink://checkout/{ref}`. Expo Go
+ * URLs already extend `exp://host/--/checkout`, so they stay unchanged.
+ */
 export function authSessionPrefix(redirect: string, bookingRef: string): string {
   const path = redirect.split(/[?#]/)[0] ?? ''
   if (

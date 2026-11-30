@@ -28,7 +28,11 @@ export interface Hold {
   state: 'active' | 'expired'
 }
 
-/** Prefer hold_expires_at. The local estimate is only a fallback and is never later than the server deadline. */
+/**
+ * Prefer the server's hold_expires_at. The local estimate is only for a
+ * server that does not send one, and it is never later than the server's own
+ * because the ticket row is created after `sentAt`.
+ */
 export function holdDeadline(
   booking: Pick<Booking, 'hold_expires_at'>,
   sentAt: number,
@@ -50,7 +54,12 @@ export interface HoldReleasePlan {
   deadline: number | null
 }
 
-/** Release only an unpaid hold whose server deadline has passed, so a payment in between is not refunded. */
+/**
+ * A local timer must not cancel a booking the server has already settled.
+ * `release` is only an unpaid hold whose server deadline has passed.
+ * The caller sends that as an unpaid-only cancel, so a payment that lands
+ * in between is not refunded.
+ */
 export function holdReleasePlan(
   booking: { status: string; hold_expires_at: string | null } | undefined,
   localExpiresAt: number,

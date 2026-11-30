@@ -1,10 +1,4 @@
-"""Release reservations whose payment window has elapsed.
-
-The loop takes a named MySQL lock on its own connection, so one replica sweeps
-and a commit does not drop the lock. Search, the seat map, and booking call
-expire_reserved without that lock. A succeeded Stripe charge is fulfilled, or
-refunded when the seats are already gone. Paid and used tickets stay.
-"""
+"""Release elapsed holds. One replica sweeps, on a MySQL lock a commit does not drop."""
 
 import asyncio
 import logging

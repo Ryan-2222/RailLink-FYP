@@ -2,11 +2,7 @@ import { useSyncExternalStore } from 'react'
 import { readStoredPass } from './admissionToken'
 import { plain } from './storage'
 
-/**
- * The waiting-room pass. The web keeps it in sessionStorage. The phone keeps
- * the same token in memory, and writes it so a reload during the pass still
- * counts as admitted.
- */
+/** Waiting-room pass. A reload during the pass still counts as admitted. */
 
 const KEY = 'raillink.admission'
 

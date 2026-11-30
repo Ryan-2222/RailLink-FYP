@@ -1,14 +1,4 @@
-"""Admin sales for a range of service dates.
-
-A paid or checked-in ticket occupies every hop from board to alight, the same
-overlap rule as inventory.py, so the seat can be sold again on a later hop.
-Holds and cancellations are not sales.
-
-The booking pool is READ COMMITTED. The report switches one checked-out
-connection to REPEATABLE READ so its statements share a snapshot, then restores
-the level before the connection returns to the pool. Committing after
-SET SESSION would return that connection still on REPEATABLE READ.
-"""
+"""Paid and used tickets count on every hop they ride. The snapshot is returned to READ COMMITTED."""
 
 from datetime import date, datetime
 from decimal import Decimal, ROUND_HALF_UP
@@ -161,14 +151,7 @@ def build_analytics(db: Session, from_date: date, to_date: date) -> AnalyticsOut
 
 
 def _set_isolation(connection, level: str) -> None:
-    """Set the session isolation level on a connection that stays checked out.
-
-    MySQL only applies the new level to the next transaction, and SQLAlchemy
-    will not change it while a transaction is already open. Roll back the
-    snapshot (the report does not write), then let the dialect issue
-    SET SESSION. Closing the connection resets the level again, so a failure
-    while restoring still returns READ COMMITTED to the pool.
-    """
+    """Set isolation on a checked-out connection. Closing it returns READ COMMITTED to the pool."""
     if connection.dialect.name != "mysql":
         return
     if connection.in_transaction():

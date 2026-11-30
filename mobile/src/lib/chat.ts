@@ -1,8 +1,4 @@
-/**
- * The phone only talks to POST /chat. The server owns the model key and the
- * tool list. Those tools search, hold, and cancel for the signed-in passenger.
- * They do not scan tickets or change the account email.
- */
+/** The phone only calls POST /chat. The server holds the model key. */
 
 export interface ChatTurn {
   role: 'user' | 'assistant'

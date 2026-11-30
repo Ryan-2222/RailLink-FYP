@@ -1,10 +1,4 @@
-"""One reservation email and one paid email per booking.
-
-The paid message goes out only after Stripe confirms payment. Its QR is the
-signed boarding code. The hold message has no boarding code. Mail is sent
-after the booking commits. A failed send clears the claim so a retry can
-send again, and leaves the tickets unchanged.
-"""
+"""One hold email and one paid email, sent after the booking commits."""
 
 import logging
 from datetime import datetime, timezone

@@ -1,10 +1,4 @@
-"""Keep a succeeded Stripe charge attached to its booking.
-
-The return URL can be missed and the webhook secret can be unset. A reserved
-ticket is not proof that nobody was charged. These helpers read the saved
-Checkout Sessions, or search Stripe by booking reference, then mark the
-booking paid or refund the charge.
-"""
+"""A reserved ticket is not proof that Stripe was not charged."""
 
 import logging
 from contextvars import ContextVar
@@ -78,12 +72,7 @@ def sessions_by_ref(db: Session, refs: set[str]) -> dict[str, list[str]]:
 
 
 def lookup_checkout(booking_ref: str, session_ids: list[str]) -> CheckoutLookup:
-    """The succeeded payment for this booking, if Stripe has one.
-
-    `open_session` means an unpaid session is still open, so the passenger may
-    still pay. Raises StripeUnreadable when none of the sessions could be read,
-    so a network failure is not treated as an unpaid hold.
-    """
+    """The succeeded payment for this booking. Raises StripeUnreadable when Stripe cannot be read."""
     if not session_ids:
         return CheckoutLookup(paid=None, open_session=False)
     open_session = False
@@ -118,11 +107,7 @@ def search_sessions(booking_ref: str) -> list[str]:
 
 
 def settle_paid_checkout(payment: CheckoutPayment) -> str:
-    """Mark the booking paid, or refund when the seats are already gone.
-
-    Returns "paid" or "refunded". A 409 from fulfillment means the charge was
-    refunded. Other HTTP errors propagate so the caller can leave the hold.
-    """
+    """Mark the booking paid, or refund when the seats are gone. Returns "paid" or "refunded"."""
     current = _settling.get()
     if payment.booking_ref in current:
         return "paid"
@@ -148,13 +133,7 @@ def settle_paid_checkout(payment: CheckoutPayment) -> str:
 
 
 def refund_dropped_checkouts() -> int:
-    """Refund a succeeded charge whose seats are already gone.
-
-    Hold expiry releases an unpaid Checkout session that the passenger can
-    still pay. The webhook is optional, so the sweeper asks Stripe. Bookings
-    that are still reserved, paid, or used are handled elsewhere. A session
-    that has expired unpaid is forgotten so it is not polled forever.
-    """
+    """Refund a succeeded charge whose seats are already gone."""
     if not settings.stripe_secret_key.strip().startswith("sk_test_"):
         return 0
     if _in_dropped_refund.get():

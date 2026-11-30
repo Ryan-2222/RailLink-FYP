@@ -9,11 +9,7 @@ function wait(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
-/**
- * Hold the seats. When flash-sale booking is on, the request is queued and
- * this waits until the worker has written the ticket. If the queue is down,
- * the server books in MySQL straight away and we return that ticket.
- */
+/** Hold the seats. A queued flash-sale booking waits for the worker; a down queue books in MySQL immediately. */
 export async function holdSeats(body: BookingIn, idempotencyKey: string, queue: boolean): Promise<Timed<Booking>> {
   if (!queue) return api.createBooking(body, idempotencyKey)
 

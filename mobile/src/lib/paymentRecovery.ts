@@ -1,8 +1,4 @@
-/**
- * Pure decisions for the paid-hold contract.
- * POST confirm and POST reconcile share one body: `{ session_id }` attaches
- * that session; `{}` reconciles by booking ref. Neither call needs the webhook secret.
- */
+/** Confirm and reconcile share one body. Neither call needs the webhook secret. */
 
 export type Failure = { offline: true } | { status: number; message: string }
 
@@ -71,11 +67,7 @@ export function failureCopy(failure: Failure, options?: { checkoutStarted?: bool
   return 'The payment could not be confirmed.'
 }
 
-/**
- * Confirm a known session first. If that session is not the succeeded charge,
- * reconcile by ref before anyone is allowed to cancel. A 503 stops the chain:
- * cancelling then would refund a charge Stripe could not be asked about.
- */
+/** Confirm a known session before cancel. A 503 stops the chain so an unread charge is not refunded. */
 export async function runSettle<T extends { status: string }>(args: {
   sessionId: string | null
   confirm: (sessionId: string) => Promise<T>

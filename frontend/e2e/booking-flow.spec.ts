@@ -1,12 +1,4 @@
-/**
- * Drives the real site: search, a booking with contact details, and the
- * refund amount on My orders before the passenger confirms.
- *
- * The API is expected on http://127.0.0.1:8000 (Vite proxies /api).
- * Stripe's hosted page is not part of this app, so a paid ticket is marked
- * in MySQL the way confirm would, and Confirm refund then hits the real
- * cancel route.
- */
+/** Search, contact details, and the refund shown on My orders before confirm. */
 import { execSync } from 'node:child_process'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { admissionHeaders, choosePassengers, chooseStation, passWaitingRoom, resetAdmission } from './support'

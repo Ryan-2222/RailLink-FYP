@@ -39,13 +39,7 @@ def _book_at_once(run, bodies: list[dict], keyed: bool = False) -> list[int]:
 
 @contextmanager
 def _repeatable_read_race(parties: int):
-    """Run booking requests on REPEATABLE READ, and hold them until every
-    request has read the train.
-
-    That is the window where a non-locking seat check still sees the seat as
-    free after another request has committed. The pool is dropped afterwards
-    so later tests are not left on that isolation level.
-    """
+    """Run the race on REPEATABLE READ, then drop the pool so later tests are not left on that level."""
     barrier = threading.Barrier(parties)
     original_lock = bookings_mod._lock_schedules
     real_expire = bookings_mod.expire_reserved

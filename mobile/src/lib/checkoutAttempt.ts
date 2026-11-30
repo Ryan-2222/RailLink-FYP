@@ -1,9 +1,4 @@
-/**
- * Stripe Checkout is created with the caller's Idempotency-Key, and the server
- * also sends a fresh expires_at. The same key cannot be sent again: Stripe
- * either replays the original session or rejects the call when any parameter
- * changed. A saved URL is only reopened for the same booking and return URL.
- */
+/** A saved Checkout URL is reopened only for the same booking. The same idempotency key cannot be sent again. */
 
 export type CheckoutAttempt = {
   ref: string

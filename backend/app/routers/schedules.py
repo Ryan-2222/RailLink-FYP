@@ -109,12 +109,7 @@ def segments_between(
     day: date_type,
     passengers: int | None = None,
 ) -> list[SegmentOut]:
-    """Trains between two stations for a caller that already holds a session.
-
-    Chat calls this instead of the route. `search`'s fourth parameter is the
-    party size and the session is injected with Depends, so
-    `search(origin, destination, date, db)` binds the session to `passengers`.
-    """
+    """Trains between two stations. The fourth argument is the party size, so a session must not be passed there."""
     expire_reserved(db)
     segments, _versions = _listed_segments(db, origin.strip(), destination.strip(), day, passengers)
     return segments

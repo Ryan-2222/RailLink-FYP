@@ -1,8 +1,4 @@
-"""One Idempotency-Key returns the stored answer and does not book or pay again.
-
-The key is scoped to one user and one request body. The same key with a
-different body raises 422.
-"""
+"""One Idempotency-Key returns the stored answer. A different body with that key is 422."""
 
 import hashlib
 import json

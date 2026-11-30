@@ -1,12 +1,4 @@
-"""Readiness for one API replica.
-
-`/health` only says this process is alive. `/health/ready` says whether it
-can take a booking. MySQL is always checked. Redis is checked when
-`REDIS_URL` is set. The booking worker is checked when
-`WORKER_HEARTBEAT_KEY` is set as well: the worker writes the current unix
-time to that key, and a timestamp older than
-`WORKER_HEARTBEAT_MAX_AGE_SECONDS` means the worker has stopped.
-"""
+"""Whether this replica can take a booking. Redis and the worker are checked only when configured."""
 
 import time
 

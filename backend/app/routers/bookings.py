@@ -91,11 +91,7 @@ def _preview(
     booking: Booking | None,
     now: datetime,
 ) -> tuple[Decimal | None, int | None, str | None]:
-    """The full fare a cancellation would refund, or a reason, or nothing.
-
-    Nothing means this is not a paid booking. A reason means it is paid and
-    cannot be refunded. The amount is the whole fare. There is no partial refund.
-    """
+    """The full fare a cancellation would refund, or a reason it cannot."""
     if any(ticket.status == "used" for ticket in tickets):
         return None, None, "Used tickets cannot be refunded"
     if not tickets or any(ticket.status != "paid" for ticket in tickets):
@@ -121,9 +117,7 @@ def _seat_words(seats: list[str]) -> str:
 
 
 def seat_taken_error(seats: list[str], sold_out: bool) -> HTTPException:
-    """409 a passenger can read. `code` stays `seat_taken` so the website can tell
-    this apart from other failures. The sentence says which seats went, or that
-    the whole part of the journey is sold out."""
+    """409 with code seat_taken, so the website can tell this from other failures."""
     if sold_out:
         message = "This part of the journey is sold out. Please choose another train."
     elif len(seats) == 1:
@@ -433,11 +427,7 @@ def _lock_schedules(db: Session, legs: list[_Leg]) -> None:
 
 
 def _reject_if_taken(db: Session, leg: _Leg, mention_train: bool) -> None:
-    # Lock the overlapping tickets. A plain SELECT keeps the snapshot from the
-    # first read in this transaction. Under REPEATABLE READ that snapshot is
-    # from before this request waited on the schedule lock, so a second and a
-    # third hold both insert. FOR UPDATE reads the ticket the winner committed.
-    # Id order matches the hold sweeper, which locks tickets the same way.
+    # FOR UPDATE, in id order. A plain read can still see the seat free after another hold committed.
     taken = {
         row[0]
         for row in db.query(Ticket.seat_no)
@@ -469,10 +459,7 @@ def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
     if len(legs) == 2:
         _check_connection(legs[0], legs[1])
 
-    # The overlap check must run after these locks, or two requests can both
-    # see a seat free. The check locks the ticket rows, so it sees a hold that
-    # committed while this request waited. Nothing is inserted until every leg
-    # is free, so a transfer never keeps a seat on only one of the trains.
+    # Check overlap after the locks. Nothing is inserted until every leg is free.
     _lock_schedules(db, legs)
     for leg in legs:
         _reject_if_taken(db, leg, mention_train=len(legs) > 1)
@@ -561,14 +548,7 @@ def pay_mock(
 
 
 def fulfill_checkout(db: Session, payment: CheckoutPayment) -> BookingOut:
-    """Mark the booking paid from a Stripe session, or refund if the seats are gone.
-
-    The browser return, reconcile, and the webhook all come through here. Hold
-    expiry does too, when it finds a charge the client never confirmed. Seats
-    that are still reserved are paid even if the hold clock has passed: they
-    were not given to anyone else. The paid email is sent after the commit,
-    and only once.
-    """
+    """Mark the booking paid from a Stripe session, or refund if the seats are already gone."""
     if payment.payment_status != "paid":
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Payment is not complete")
     user = db.get(User, payment.user_id)
@@ -613,12 +593,7 @@ def _release_unusable_charge(
     payment: CheckoutPayment,
     message: str,
 ) -> None:
-    """Refund a charge that will not become a ticket. Always raises.
-
-    Seats still reserved are released in the same transaction, so a later sweep
-    does not see the Checkout Session as unpaid and drop them. A retry uses the
-    same Stripe idempotency key and does not write a second audit row.
-    """
+    """Refund a charge that will not become a ticket, and always raise."""
     if not payment.payment_intent:
         db.rollback()
         raise HTTPException(
@@ -764,12 +739,7 @@ def confirm(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> BookingOut:
-    """Attach a paid Checkout Session to this booking.
-
-    Send session_id from the checkout response or the success URL. Omit it,
-    or POST /bookings/{ref}/reconcile, when that URL was lost. Neither path
-    reads STRIPE_WEBHOOK_SECRET.
-    """
+    """Attach a paid Checkout Session. The webhook secret is not read."""
     session_id = None if body is None else body.session_id
     if session_id:
         return _confirm_known_session(db, user, booking_ref, session_id)
@@ -783,11 +753,7 @@ def reconcile(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> BookingOut:
-    """Attach the paid Checkout Session for this booking without a webhook.
-
-    The body may be empty. session_id is optional and is the id returned by
-    checkout when the client saved it but never loaded the success URL.
-    """
+    """Attach the paid Checkout Session for this booking. The body may be empty."""
     session_id = None if body is None else body.session_id
     if session_id:
         return _confirm_known_session(db, user, booking_ref, session_id)
@@ -834,10 +800,7 @@ def _reconcile_booking(db: Session, user: User, booking_ref: str) -> BookingOut:
         except StripeSearchFailed:
             if not stored_checked:
                 raise _stripe_unavailable() from None
-            # Saved sessions were retrieved and none has succeeded. Search only
-            # looks for an id that was never stored. Checkout Sessions are not
-            # a searchable Stripe resource, so that call fails even when
-            # retrieve worked. That is not "Stripe could not be checked".
+            # Retrieve already succeeded and none is paid. A failed search is not a Stripe outage.
             extra = []
         if extra:
             try:
@@ -885,11 +848,7 @@ def _pay(booking_ref: str, db: Session, user: User) -> BookingOut:
 
 
 def _release_paid(tickets: list[Ticket]) -> None:
-    """Cancel only the paid seats on this booking.
-
-    A cancelled ticket drops out of the segment overlap, so just this journey
-    is freed. A used ticket is left as it is; check-in keeps the seat.
-    """
+    """Cancel the paid seats on this booking. A used ticket stays used."""
     for ticket in tickets:
         if ticket.status == "paid":
             ticket.status = "cancelled"
@@ -902,15 +861,7 @@ def cancel(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ) -> BookingOut:
-    """Release the signed-in passenger's unpaid hold.
-
-    A second call, or a call after the hold has already expired, is a success:
-    the seats are already free, so nothing else has to change. A hold Stripe
-    has already captured is refunded instead of being dropped, unless
-    unpaid_only is set. Without unpaid_only, a paid, unused booking before
-    departure is refunded in full. With unpaid_only, a paid booking is left
-    as it is, so a stale phone hold cannot refund a ticket.
-    """
+    """Release an unpaid hold. A paid booking before departure is refunded in full, unless unpaid_only is set."""
     # Same first step as booking and payment, so an expired hold is cancelled
     # before we decide there is nothing left to release.
     expire_reserved(db)
@@ -957,10 +908,7 @@ def _cancel_unpaid(
         and bool(session_ids)
         and all(item == "cancelled" for item in statuses)
     )
-    # Ask Stripe before releasing a hold that already started checkout. A
-    # succeeded charge is refunded. If Stripe cannot be read, the seats stay.
-    # allow_refund only blocks a ticket that is already paid. A reserved hold
-    # whose Checkout Session succeeded is still settled here.
+    # Ask Stripe before releasing a hold that started checkout. If Stripe cannot be read, the seats stay.
     if session_ids and (reserved_hold or dropped_unrefunded):
         db.rollback()
         try:

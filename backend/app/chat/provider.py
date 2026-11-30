@@ -1,9 +1,4 @@
-"""Chooses which assistant backend runs a turn.
-
-HKBU and OpenAI share one OpenAI-shaped client, each with its own URL, key,
-and model. The platform returns tool_calls and this process runs them. A
-missing key, a blank provider, or an unreachable model fails the turn.
-"""
+"""HKBU and OpenAI share one client. A missing key or an unreachable model fails the turn."""
 
 import json
 from dataclasses import dataclass, field
@@ -68,12 +63,7 @@ class ChatEndpoint:
 
 
 class OpenAIProvider:
-    """POST {base}/chat/completions and read an OpenAI-shaped message.
-
-    HKBU and OpenAI both use this class. The endpoint is chosen from
-    LLM_PROVIDER. A tool_calls entry is parsed here and run by the booking
-    loop, not by the model platform.
-    """
+    """POST {base}/chat/completions. This process runs the tool_calls."""
 
     def __init__(self, endpoint: ChatEndpoint) -> None:
         self.endpoint = endpoint
@@ -116,10 +106,7 @@ class OpenAIProvider:
             raise ProviderError("The language model could not be reached") from error
 
 
-# OpenAI accepts a wide JSON Schema. HKBU Gemini's function schema does not:
-# exclusiveMinimum is rejected with HTTP 400, and other draft keywords are not
-# fields on that schema either. The wire payload keeps the shared subset.
-# Integer gt/lt bounds are rewritten to inclusive minimum/maximum first.
+# Gemini rejects exclusiveMinimum, so the wire schema keeps the shared subset.
 _MODEL_SCHEMA_KEYS = frozenset({
     "type",
     "description",

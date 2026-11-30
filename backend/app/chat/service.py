@@ -1,11 +1,4 @@
-"""One booking-chat turn.
-
-A hold, a cancel, or checkout runs only after a short whole-message yes on a
-card that is already waiting. A longer message that contains "yes" does not
-confirm. The turn stops inside CHAT_TURN_BUDGET_SECONDS. The reservation email
-is sent only after the hold commits. Checkout is prepared here, not by a tool
-call the model did not return.
-"""
+"""One chat turn. A hold, cancel, or checkout needs a short whole-message yes."""
 
 import json
 import re
@@ -327,12 +320,7 @@ def _replay(user: User, action: PendingAction, locale: str) -> ChatOut:
 
 
 def _offer_checkout(db: Session, user: User, held: dict, payload: dict, locale: str) -> ChatOut:
-    """The hold is already saved. Checkout is prepared here, not by an invented tool call.
-
-    Gemini rejects a function call this server made up, including hold_seats
-    with no thought signature. The passenger still gets the checkout card
-    when the model is not called.
-    """
+    """Prepare checkout here. Gemini rejects a tool call this server invents."""
     ref = str(held.get("booking_ref") or "")
     prepared = prepare_checkout(db, user, CheckoutArgs(booking_ref=ref), locale) if ref else {}
     if prepared.get("status") == "awaiting_confirmation":

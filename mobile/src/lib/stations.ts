@@ -1,9 +1,4 @@
-/**
- * Passenger-facing station names.
- * Mainland stations stay compact pinyin. Hong Kong West Kowloon keeps its
- * English name, including when an older payload still says XiJiuLong or
- * "Hong Kong West Kowloon Station".
- */
+/** Passenger-facing station names. Older Kowloon labels still select HKW. */
 const HKW_NAME = 'Hong Kong West Kowloon'
 
 const DISPLAY: Record<string, string> = {

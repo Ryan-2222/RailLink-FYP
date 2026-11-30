@@ -1,9 +1,4 @@
-"""Stripe Checkout in test mode.
-
-Card numbers stay on Stripe's page. An sk_live_ key is refused. The booking
-is marked paid only after Stripe reports the session paid and the seats are
-still reserved. A charge that lands after those seats were released is refunded.
-"""
+"""Stripe Checkout in test mode. An sk_live_ key is refused."""
 
 import re
 import time
@@ -199,11 +194,7 @@ def retrieve_payment(session_id: str) -> CheckoutPayment:
 
 
 def search_checkout_session_ids(booking_ref: str) -> list[str]:
-    """Checkout sessions whose metadata names this booking.
-
-    Used when the client no longer has the session id. The booking reference
-    is restricted to the ids this API generates, so it cannot change the query.
-    """
+    """Checkout session ids whose metadata names this booking."""
     if _BOOKING_REF.fullmatch(booking_ref) is None:
         return []
     stripe = _configure_stripe()
@@ -228,14 +219,7 @@ def refund_payment(
     amount_cents: int | None = None,
     idempotency_key: str | None = None,
 ) -> str | None:
-    """Refund a test-mode charge. Omit the amount to refund whatever is left.
-
-    The same helper covers a hold that expired on Stripe's page and a passenger
-    cancelling before departure. Both refund the whole fare. An
-    idempotency key makes a retry return the refund Stripe already created.
-    Returns the refund id, or None when Stripe says the charge was already
-    refunded and no id could be read back.
-    """
+    """Refund a test-mode charge for the whole fare. Returns the refund id, or None if Stripe already refunded it."""
     stripe = _configure_stripe()
     params: dict = {"payment_intent": payment_intent}
     if amount_cents is not None:

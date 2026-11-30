@@ -86,11 +86,7 @@ class Schedule(Base):
 
 
 class ScheduleStop(Base):
-    """A station this run calls at. `seq` orders the path: 0, 1, 2, ...
-
-    `fare_from_origin` is the cumulative fare from the first stop, so the fare
-    for any segment is a subtraction (see `segment_fare`).
-    """
+    """One stop on a run. Segment fare is the alight cumulative fare minus the board cumulative fare."""
 
     __tablename__ = "schedule_stops"
 
@@ -133,14 +129,7 @@ class Ticket(Base):
 
 
 class Booking(Base):
-    """One checkout, shared by every ticket with the same booking_ref.
-
-    Contact details, the Stripe payment, and the refund live here rather than
-    copied onto each seat. checkout_session_ids lists every Checkout Session
-    started for this booking, so a succeeded charge can be fulfilled or refunded
-    when the browser never returned and the webhook secret is unset. The email
-    timestamps are the once-only claims.
-    """
+    """One checkout shared by every ticket with the same booking reference."""
 
     __tablename__ = "bookings"
 
@@ -161,13 +150,7 @@ class Booking(Base):
 
 
 class BookingEvent(Base):
-    """One thing that happened to a booking. The API inserts rows and does not update them.
-
-    `event` is held, paid, cancelled, hold_expired, or checked_in.
-    `actor_user_id` is the passenger or the staff member. It is null when the
-    hold sweeper releases the seats, because nobody clicked anything.
-    `detail` is a short sentence, for example "Held seat 01A".
-    """
+    """One append-only booking event. The actor is null when the hold sweeper releases the seats."""
 
     __tablename__ = "booking_events"
 
@@ -192,23 +175,14 @@ SEAT_CLASSES = ("standard", "business")
 
 
 def _second_class_letters(remaining: int) -> str:
-    """2+3 when it uses every seat, otherwise 2+2.
-
-    A width that leaves seats over would make the train shorter than its
-    capacity, so the search would advertise seats that cannot be booked.
-    """
+    """2+3 when that uses every remaining seat, otherwise 2+2."""
     if remaining % len(SECOND_CLASS_LETTERS) == 0:
         return SECOND_CLASS_LETTERS
     return STANDARD_LETTERS
 
 
 def seat_plan(capacity: int, business_rows: int = 0) -> list[tuple[str, str]]:
-    """(seat label, class) for a train, front rows first.
-
-    Business rows are 2+1 (A, C, F). Remaining seats are 2+3 when that uses
-    every seat, and 2+2 otherwise, so the plan never advertises a seat that
-    cannot be booked.
-    """
+    """Seat labels and class, front rows first. Business is 2+1; second class is 2+3 or 2+2."""
     seats: list[tuple[str, str]] = []
     row = 1
     for _ in range(business_rows):

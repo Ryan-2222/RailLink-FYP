@@ -361,11 +361,7 @@ def list_booking_events(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ) -> list[BookingEventOut]:
-    """Oldest first. With no filter, only the latest 100 rows are returned.
-
-    `date` is the calendar day of `created_at` on the database clock, the same
-    clock the hold sweeper uses. A reference and a date can be combined.
-    """
+    """Oldest first. With no filter, only the latest 100 rows are returned."""
     query = db.query(BookingEvent).options(joinedload(BookingEvent.actor))
     ref = booking_ref.strip() if booking_ref else ""
     if ref:
@@ -454,11 +450,7 @@ def scan_ticket(
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> ScanOut:
-    """Staff phone: the signature is checked first, then the ticket is marked used.
-
-    A code the app invented, or a genuine code with any field changed, fails
-    the signature and is never looked up. A genuine code works once.
-    """
+    """Check the signature before looking the ticket up, then mark a genuine code used once."""
     booking_ref, ticket_id, train_code, service_date, seat_no = open_ticket_code(body.code)
     ticket = (
         db.query(Ticket)

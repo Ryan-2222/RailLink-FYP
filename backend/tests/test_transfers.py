@@ -460,11 +460,7 @@ def test_the_same_idempotency_key_books_a_transfer_once(run, link):
 
 
 def test_concurrent_transfers_on_a_shared_leg_have_one_winner(run, link):
-    """Eight passengers want seat 01A on the feeder, then one of two onward trains.
-
-    The feeder is locked together with the onward train, in schedule-id order.
-    One booking keeps both seats. The others keep neither.
-    """
+    """Eight passengers want one feeder seat. One booking keeps both legs."""
     bodies = [_transfer(run, link["feeder"], link["onward"]) for _ in range(4)]
     bodies += [_transfer(run, link["feeder"], link["later"]) for _ in range(4)]
     barrier = threading.Barrier(len(bodies))

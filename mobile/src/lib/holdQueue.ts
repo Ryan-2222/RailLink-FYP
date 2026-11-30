@@ -27,11 +27,7 @@ export interface BookingJob<T> {
   http_status: number | null
 }
 
-/**
- * Flash-sale bookings are queued. The worker writes the ticket, and the phone
- * waits the same way the website does. A sync answer, or a queue that is off,
- * comes back as the booking itself.
- */
+/** A queued flash-sale booking waits for the worker. A queue that is off returns the booking itself. */
 export async function settleQueuedBooking<T>(
   queued: QueuedBooking<T>,
   sentAt: number,

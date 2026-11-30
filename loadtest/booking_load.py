@@ -1,11 +1,5 @@
 #!/usr/bin/env python3
-"""HTTP load test: concurrent bookings against multi-worker Gunicorn.
-
-The seat lock is taken in separate worker processes, against MySQL and Redis.
-Refuses the dev ports (8000, 3306, 5173, 6379). Use docker-compose.loadtest.yml.
-Stdout is one JSON report. Progress goes to stderr. Exit 0 when every scenario
-passes, including oversell = 0.
-"""
+"""Concurrent bookings against multi-worker Gunicorn. Refuses dev ports 8000, 3306, 5173, and 6379."""
 
 from __future__ import annotations
 

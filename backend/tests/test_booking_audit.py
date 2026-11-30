@@ -1,8 +1,4 @@
-"""Rows written when a booking is held or cancelled.
-
-The log is append-only. A second cancel, or a retried hold with the same
-idempotency key, must not add another row.
-"""
+"""Append-only hold and cancel rows. A retry must not add another row."""
 
 import secrets
 import uuid

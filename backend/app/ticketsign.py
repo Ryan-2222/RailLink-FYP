@@ -1,12 +1,4 @@
-"""Ed25519 signature on a boarding code.
-
-The gate checks the signature before it reads any field. A code the app built,
-or a genuine code with one character changed, is rejected. A copied genuine
-code works until the ticket is marked used.
-
-TICKET_SIGNING_KEY is 32 raw bytes, base64. Empty derives the key from
-JWT_SECRET. Changing that secret invalidates codes already on phones.
-"""
+"""Ed25519 boarding code. The gate checks the signature before it trusts any field."""
 
 import base64
 

@@ -1,9 +1,4 @@
-"""Journeys with at most one change of train.
-
-Stations are nodes. A train that calls at two stops, in order, is a directed
-edge. Search returns the direct edges, plus paths of two edges that meet at
-one station with time to change.
-"""
+"""Direct trains, plus one change when the connection time fits."""
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta

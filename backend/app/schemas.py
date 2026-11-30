@@ -243,22 +243,14 @@ class TicketOut(BaseModel):
 
 
 class CheckoutOut(BaseModel):
-    """Hosted Checkout page.
-
-    `url` is what existing clients open. `session_id` is how a client confirms
-    later when it never loads the success URL. Both are always present.
-    """
+    """Hosted Checkout page. url and session_id are both set."""
 
     url: str
     session_id: str = Field(min_length=1, max_length=255)
 
 
 class ConfirmIn(BaseModel):
-    """Identifies the Checkout Session to attach.
-
-    `session_id` is the id from the checkout response or the success URL.
-    Omit it to reconcile by booking reference. A webhook secret is not required.
-    """
+    """Checkout Session to attach. Omit session_id to reconcile by booking reference."""
 
     session_id: str | None = Field(default=None, max_length=255)
 

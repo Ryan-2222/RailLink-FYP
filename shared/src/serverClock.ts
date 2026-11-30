@@ -1,13 +1,4 @@
-/**
- * Offset between this device's clock and the API clock.
- *
- * A sample is an HTTP Date value, truncated to one second: the response
- * Date header, or a stamp built from GET /time. The server wrote it during
- * the round trip, so serverTime - localTime lies in
- * [D - receivedAt, D + 1000 - sentAt]. Intersecting samples narrows that
- * window. GET /time is what the hold timer syncs from, because the Date
- * header alone is only accurate to a second.
- */
+/** Offset from the API clock. The hold timer uses GET /time because the Date header is only accurate to one second. */
 
 type Listener = () => void
 

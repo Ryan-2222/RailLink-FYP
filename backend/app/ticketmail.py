@@ -1,11 +1,4 @@
-"""Ticket text for the hold email and the payment email.
-
-The payment message is HTML. Each paid seat gets an inline QR whose payload
-is that ticket's signed boarding code, the same string the app already shows.
-A hold lists the same fields and never includes a boarding code: the code
-does not exist until the ticket is paid, and the gate would have nothing
-valid to read.
-"""
+"""Hold and paid email text. A hold has no boarding code."""
 
 import io
 from collections.abc import Sequence
@@ -18,12 +11,7 @@ import segno
 
 
 def boarding_qr_png(payload: str) -> bytes:
-    """PNG of a standard QR code that contains `payload` and nothing else.
-
-    Error correction M matches the ticket screen. The quiet zone is the four
-    modules from the QR spec, so the code can still be scanned if a mail
-    client trims the edge of the image.
-    """
+    """PNG of a QR code for the boarding payload."""
     if payload == "":
         raise ValueError("QR payload is empty")
     buffer = io.BytesIO()

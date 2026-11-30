@@ -1,10 +1,4 @@
-"""Server time with millisecond precision.
-
-The HTTP Date header is only accurate to a second, and uvicorn refreshes it
-once a second, so the client cannot sync a hold timer from it. This module
-answers GET /time with the database clock, which is the same clock that
-stamps ticket.created_at and decides when a hold expires.
-"""
+"""GET /time from the database clock. The HTTP Date header is only accurate to one second."""
 
 from datetime import datetime, timezone
 
@@ -18,13 +12,7 @@ router = APIRouter(tags=["time"])
 
 
 def db_now(db: Session) -> datetime:
-    """MySQL NOW(), tagged UTC.
-
-    Docker's MySQL runs with the system zone set to UTC, and DATETIME values
-    have no zone of their own. The tag is what tells the browser this is an
-    instant, not Hong Kong wall time. Without it a UTC+8 browser reads
-    08:23 as 08:23 local and the hold looks eight hours overdue.
-    """
+    """MySQL NOW() tagged UTC, so a UTC+8 browser does not treat it as local time."""
     moment = db.scalar(select(func.now(6)))
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=timezone.utc)

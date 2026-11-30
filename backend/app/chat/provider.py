@@ -1,14 +1,10 @@
-"""How the assistant decides which tool to call.
+"""Chooses which assistant backend runs a turn.
 
-FakeProvider is a small fixed script. It is what the tests and an offline
-demo use, so a missing API key still books the same way.
-
-OpenAIProvider talks to any server that speaks the OpenAI chat-completions
-API. HKBU GenAI Public REST v1 is that shape: POST {base}/chat/completions
-with a bearer key, and the reply is choices[0].message. The platform returns
-tool_calls and does not run them. This server runs the tools and sends the
-results back. LLM_PROVIDER=hkbu uses this client with HKBU's own URL, key,
-and deployment id. LLM_PROVIDER=openai uses the same client with OpenAI's.
+FakeProvider is the offline script for tests and the default demo, so a missing
+API key still books. OpenAIProvider posts to an OpenAI-shaped
+`/chat/completions` endpoint. HKBU uses that shape with its own URL, key, and
+model; LLM_PROVIDER=openai uses OpenAI's. The platform returns tool_calls and
+does not run them. This process runs the tools and sends the results back.
 """
 
 import json

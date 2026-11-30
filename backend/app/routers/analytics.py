@@ -22,18 +22,13 @@ def get_analytics(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ) -> AnalyticsOut:
-    """Sales and how full each train is, between two service dates.
+    """Sales between two service dates, inclusive.
 
-    Dates are the day the train runs, inclusive. When they are omitted the
-    window is today (MySQL UTC_DATE) through the next six days.
-
-    Seats sold are counted on each hop. A paid or checked-in ticket counts on
-    every hop it rides, and the same physical seat can be sold again after the
-    passenger gets off. Load factor is that hop's seats sold divided by the
-    train's capacity. The run's load factor is its busiest hop.
-
-    Revenue is the fare on paid and checked-in tickets only. Reserved and
-    cancelled tickets appear in the status counts and nowhere else.
+    Omitted dates are today (MySQL UTC_DATE) through the next six days. Only
+    `to_date` means the six days before it; only `from_date` means the six days
+    after it. Paid and checked-in tickets count on every hop they ride; holds
+    and cancellations do not. Raises 400 when from_date is after to_date or the
+    window is longer than MAX_DAYS.
     """
     start, end = _window(db, from_date, to_date)
     if start > end:

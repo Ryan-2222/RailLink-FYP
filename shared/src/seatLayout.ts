@@ -1,12 +1,10 @@
 import type { Seat, SeatClass } from './types'
 
 /**
- * Turns the backend's flat seat list ("01A", "01B", ...) into rows and
- * columns. A `null` column is the aisle.
+ * Flat seat labels ("01A") become rows and columns. A `null` column is the aisle.
  *
- *   2+2  A B | C D      what the backend generates today (4 seats a row)
- *   2+3  A B C | D F    CRH / Fuxing second class
- *   2+1  A C | F        business class
+ * Business rows are 2+1 (A C | F). Remaining seats are 2+3 (A B C | D F) when
+ * they divide by 5, and 2+2 (A B | C D) otherwise. `seat_plan` chooses that.
  */
 export type Column = string | null
 

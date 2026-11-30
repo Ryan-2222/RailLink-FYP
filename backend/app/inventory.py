@@ -1,15 +1,12 @@
-"""Seat availability rules.
+"""Seat availability.
 
-A seat is only occupied between the stop where a passenger boards and the stop
-where they alight, not for the whole run. Two journeys on the same run clash
-only when those ranges overlap:
+A seat is occupied only from its board stop to its alight stop. Two tickets on
+one run clash when the ranges overlap:
 
     existing.board_seq < wanted.alight_seq AND wanted.board_seq < existing.alight_seq
 
-On a run stopping at 0 Hong Kong West Kowloon, 1 Futian, 2 ShenZhenbei,
-3 Humen, 4 GuangZhouNan, seat 01A can be sold twice: Hong Kong West Kowloon
-to ShenZhenbei (0-2) and ShenZhenbei to GuangZhouNan (2-4). Futian to
-Humen (1-3) overlaps both and is refused.
+On stops 0-1-2-3-4, ranges 0-2 and 2-4 can share a seat. 1-3 overlaps both
+and is refused.
 """
 
 import logging
@@ -49,17 +46,14 @@ def expire_reserved(
     skip_locked: bool = False,
     keep_refs: frozenset[str] | None = None,
 ) -> int:
-    """Cancel unpaid tickets older than the hold limit, freeing their segments.
+    """Cancel unpaid tickets older than the hold limit. Returns how many tickets were cancelled.
 
-    The status filter is what keeps a paid or used ticket. A reserved ticket
-    whose Checkout Session has already succeeded is not cancelled either: that
-    charge is fulfilled, or refunded when the seats are already gone. Rows are
-    locked in id order so two replicas running this together, one of them the
-    background sweeper, don't deadlock. The sweeper passes skip_locked so it
-    leaves a row a payment is already holding; a booking request waits, then
-    sees whatever that payment committed. keep_refs is the booking a payment
-    is settling right now, so this pass does not cancel it out from under that
-    payment. Schedules that lose a hold are dropped from the search cache.
+    Paid and used tickets stay. A reserved ticket whose Checkout Session has
+    already succeeded is fulfilled, or refunded when the seats are gone. Rows
+    lock in id order so the sweeper and another replica do not deadlock.
+    skip_locked leaves a row a payment is holding; a booking request waits, then sees that commit.
+    keep_refs is the booking being settled and is not cancelled under it.
+    Schedules that lose a hold are dropped from the search cache.
     """
     # created_at is set by MySQL, whose clock can be in a different time zone.
     cutoff = db.scalar(select(func.now())) - timedelta(minutes=settings.hold_minutes)

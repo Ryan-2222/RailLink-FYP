@@ -1,15 +1,7 @@
 /**
- * A small finite state machine with one-way data flow:
- *
- *   UI  --send(event)-->  transition(state, event)  -->  new state  -->  UI
- *                                                     \-> entry effect --send(result)-->
- *
- * An event that the current state does not list is ignored. That is what
- * stops a double tap: while the machine is in `paying`, a second PAY has no
- * transition, so no second request is made. Side effects run only when a
- * state is entered, outside React's render, so StrictMode cannot repeat them.
- *
- * The transition table lives in shared/ so the phone app uses the same one.
+ * Events the current state does not list are ignored, so a second PAY while
+ * `paying` does not start another request. Entry effects run outside render,
+ * so StrictMode cannot repeat them. The phone uses the same tables in shared/.
  */
 
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'

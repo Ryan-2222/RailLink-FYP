@@ -1,16 +1,10 @@
 #!/usr/bin/env python3
-"""HTTP load test: N concurrent bookings against multi-worker Gunicorn.
+"""HTTP load test: concurrent bookings against multi-worker Gunicorn.
 
-The pytest race tests fire a handful of threads inside one process (or, in
-test_replica_race.py, at two uvicorn processes). This script books through a
-running API so the seat lock is taken in separate worker processes, against
-MySQL and Redis.
-
-It refuses the dev ports (8000, 3306, 5173, 6379). Point it at the stack in
-docker-compose.loadtest.yml. See loadtest/README.md.
-
-Stdout is one JSON report. Progress goes to stderr. Exit status is 0 when
-every scenario passes, including oversell = 0.
+The seat lock is taken in separate worker processes, against MySQL and Redis.
+Refuses the dev ports (8000, 3306, 5173, 6379). Use docker-compose.loadtest.yml.
+Stdout is one JSON report. Progress goes to stderr. Exit 0 when every scenario
+passes, including oversell = 0.
 """
 
 from __future__ import annotations
@@ -158,8 +152,8 @@ def log(message: str) -> None:
 def ensure_docker_host() -> None:
     if os.environ.get("DOCKER_HOST") or Path("/var/run/docker.sock").exists():
         return
-    # This VM publishes the daemon on TCP and has no socket. A desktop Docker
-    # install has the socket and does not come through here.
+    # Docker Desktop has a unix socket and returns above. With no socket and no
+    # DOCKER_HOST, the daemon is on TCP 2375.
     os.environ["DOCKER_HOST"] = "tcp://127.0.0.1:2375"
     log(f"DOCKER_HOST was unset and there is no docker socket; using {os.environ['DOCKER_HOST']}")
 

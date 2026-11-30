@@ -19,7 +19,7 @@ HKBU final-year project: a railway ticket booking system. A passenger searches a
 
 Seat inventory is protected by a database row lock and a transaction. Checkout uses Stripe's sandbox (`sk_test_` keys only). `POST /bookings/{ref}/pay-mock` remains for the automated seat tests. The website does not call it.
 
-A fresh clone needs Docker and a copy of the environment file. It does not need a machine-specific path.
+A fresh clone needs Docker and a copy of the environment file. It does not need a machine-specific path. The setup steps for the source submission are in [docs/system-setup-guide.md](docs/system-setup-guide.md). The user's manual, systems manual, technical manual, short summary, and test cases are in the same `docs/` folder.
 
 ```bash
 cp .env.example .env

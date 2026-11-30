@@ -105,9 +105,3 @@ export const ChatIcon = (p: IconProps) => (
     <path d="M5 6h14a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9l-4 3v-3H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" />
   </Icon>
 )
-export const TrainIcon = (p: IconProps) => (
-  <Icon {...p}>
-    <rect x="5" y="3" width="14" height="14" rx="3" />
-    <path d="M5 11h14M9 21l-2-4M15 21l2-4M9 14h.01M15 14h.01" />
-  </Icon>
-)

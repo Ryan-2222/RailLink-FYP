@@ -66,10 +66,6 @@ function subscribe(listener: Listener) {
   return () => listeners.delete(listener)
 }
 
-export function useAdmission(): string | null {
-  return useSyncExternalStore(subscribe, admission.get, admission.get)
-}
-
 export function useAdmissionReady(): boolean {
   return useSyncExternalStore(
     subscribe,

@@ -39,9 +39,9 @@ const NO_FILTERS: Filters = { sort: 'depart', directOnly: false, hideDeparted: f
  * filter, list and details panes leave less than that, and a seven-column
  * grid then crushes the train name to nothing. Below 50rem each journey stays
  * a full-width card, so the train and the change stay readable.
+ * The tracks are `.results-board-grid` in styles.css, shared with the column headings.
  */
-const BOARD = '@min-[50rem]/board:'
-const ROW_GRID = `${BOARD}grid ${BOARD}grid-cols-[4rem_4rem_5.5rem_minmax(10rem,1.4fr)_5.5rem_6rem_auto] ${BOARD}items-center ${BOARD}gap-x-3 ${BOARD}px-4`
+const ROW_GRID = 'results-board-grid'
 
 const offerId = (offer: JourneyOffer) => offer.legs.map((leg) => leg.schedule_id).join('-')
 const seatsLeft = (offer: JourneyOffer) => Math.min(...offer.legs.map((leg) => leg.remaining_seats))
@@ -291,8 +291,6 @@ export function ResultsPage() {
                       aria-hidden="true"
                       className={cx(
                         ROW_GRID,
-                        // `hidden` loses to the container `grid` rule, so the headings
-                        // stayed display:none on a wide board. The class sets display.
                         'results-board-head border-b border-slate-200 bg-slate-50 py-2 text-xs font-semibold tracking-wide text-slate-600 uppercase',
                       )}
                     >

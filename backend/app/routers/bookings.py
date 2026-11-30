@@ -46,7 +46,7 @@ from app.payments import (
     retrieve_payment,
 )
 from app.redis_client import RedisDown
-from app.refunds import hours_until, money_percent, parse_refund_tiers, select_percent, to_cents
+from app.refunds import to_cents
 from app.schemas import BookingIn, BookingJobOut, BookingOut, CheckoutOut, ConfirmIn, QueueBookingOut
 from app.search_cache import invalidate_schedules
 from app.serializers import hold_expires_at, ticket_out
@@ -91,10 +91,10 @@ def _preview(
     booking: Booking | None,
     now: datetime,
 ) -> tuple[Decimal | None, int | None, str | None]:
-    """Amount and percent a cancellation would refund, or a reason, or nothing.
+    """The full fare a cancellation would refund, or a reason, or nothing.
 
-    Nothing means this is not a paid booking. A reason means it is paid (or
-    already used) and cannot be refunded. Used tickets are never rewritten.
+    Nothing means this is not a paid booking. A reason means it is paid and
+    cannot be refunded. The amount is the whole fare. There is no partial refund.
     """
     if any(ticket.status == "used" for ticket in tickets):
         return None, None, "Used tickets cannot be refunded"
@@ -107,19 +107,8 @@ def _preview(
         return None, None, "This booking has no departure time"
     if depart <= now:
         return None, None, "This train has already departed"
-    try:
-        tiers = parse_refund_tiers(settings.refund_tiers)
-    except ValueError as error:
-        raise HTTPException(
-            status.HTTP_500_INTERNAL_SERVER_ERROR,
-            f"REFUND_TIERS is invalid: {error}",
-        ) from error
-    percent = select_percent(hours_until(depart, now), tiers)
     total = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
-    amount = money_percent(total, percent)
-    if percent <= 0 or amount <= 0:
-        return None, None, "This booking is too close to departure to refund"
-    return amount, percent, None
+    return total, None, None
 
 
 def _seat_words(seats: list[str]) -> str:
@@ -918,9 +907,9 @@ def cancel(
     A second call, or a call after the hold has already expired, is a success:
     the seats are already free, so nothing else has to change. A hold Stripe
     has already captured is refunded instead of being dropped, unless
-    unpaid_only is set. Without unpaid_only, a paid booking is refunded. With
-    unpaid_only, a paid booking is left as it is, so a stale phone hold cannot
-    refund a ticket.
+    unpaid_only is set. Without unpaid_only, a paid, unused booking before
+    departure is refunded in full. With unpaid_only, a paid booking is left
+    as it is, so a stale phone hold cannot refund a ticket.
     """
     # Same first step as booking and payment, so an expired hold is cancelled
     # before we decide there is nothing left to release.

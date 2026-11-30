@@ -58,7 +58,6 @@ Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `
 | `TICKET_SIGNING_KEY` | Optional. A 32-byte Ed25519 seed, base64. Empty derives the boarding-pass key from `JWT_SECRET`, which is enough to develop and to run the tests. Set it when you want the key to stay put even if `JWT_SECRET` changes. Changing the key invalidates codes already saved on phones. |
 | `SMTP_HOST` / `SMTP_PORT` | Where hold and paid emails are sent. Leave `SMTP_HOST` empty and the booking still completes without a message. This project's preview uses Gmail (`smtp.gmail.com`, port 587, `SMTP_STARTTLS=true`). `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM` stay in the gitignored `.env`. The example From address is `RailLink <raillink.cs@gmail.com>`. Compose does not replace those SMTP settings. |
 | `REDIS_URL` | Search cache, waiting room, and the flash-sale queue. Host tools use `127.0.0.1`. Compose sets `redis://redis:6379/0`. |
-| `REFUND_TIERS` | Hours before departure, then the percent refunded. The first threshold still met wins. `48:100,24:80,2:50,0:20` is a full refund at 48 hours, then 80%, 50%, and 20% up to departure. |
 | `LLM_PROVIDER` | `hkbu` (default) or `openai`. Anything else is rejected. Chat does not book without a model. |
 | `HKBU_BASE_URL` | HKBU GenAI root, used only when `LLM_PROVIDER=hkbu`. Default `https://genai.hkbu.edu.hk/api/v1`. |
 | `HKBU_API_KEY` | Bearer key for HKBU. Required when `LLM_PROVIDER=hkbu`. Do not commit it, and do not put it in the web or mobile app. |
@@ -173,7 +172,7 @@ In Swagger: login → Authorize → `Bearer <access_token>`.
 4. `GET /schedules/{id}/seats`
 5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`. A booking holds 1 to 9 passengers. Optional `contact_email` and `contact_phone` are stored on the booking. A hold email goes out once when `SMTP_HOST` is set.
 6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. `pay-mock` remains for tests only. The paid email is sent from confirm and from the webhook, once.
-7. `POST /bookings/{booking_ref}/cancel` releases an unpaid hold straight away. Calling it again after the hold has expired still succeeds. A paid, unused booking before departure is refunded through Stripe test mode. The percent comes from `REFUND_TIERS`. The orders page shows that amount before confirm.
+7. `POST /bookings/{booking_ref}/cancel` releases an unpaid hold straight away. Calling it again after the hold has expired still succeeds. A paid, unused booking before departure is refunded in full through Stripe test mode. The orders page shows that amount before confirm.
 
 An admin uses `/admin/stations`, `/admin/trains`, `/admin/schedules`, `/admin/tickets`, and `/admin/audit`. A normal user receives 403. Check-in is `POST /admin/tickets/{ticket_id}/check-in`. `GET /admin/booking-events` lists the append-only log, filtered by `booking_ref` and `date`. A row is written in the same transaction when a booking is held, paid, cancelled, released by the hold sweeper, or checked in. The row is not updated afterwards. Repeating a request with the same Idempotency-Key does not write a second row.
 
@@ -268,7 +267,7 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 | `backend/app/routers/bookings.py` | Lock the schedule row, recheck the overlap, insert in one transaction. Checkout calls Stripe. Cancel refunds a paid unused booking |
 | `backend/app/payments.py` | Stripe Checkout in test mode, refund if the hold has already lapsed |
 | `backend/app/mailer.py` | Hold and paid emails through SMTP. The paid email embeds each ticket's gate QR |
-| `backend/app/refunds.py` | Refund percent from `REFUND_TIERS` |
+| `backend/app/refunds.py` | Turns a full-fare refund into the cents Stripe expects |
 | `backend/app/routers/admin.py` | Stations, trains, schedules, ticket list, and check-in |
 | `frontend/` | React client. Production image proxies `/api` to the API |
 | `mobile/` | Expo client for search, seats, holds, Stripe, tickets, and the gate |

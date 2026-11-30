@@ -1,9 +1,7 @@
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-from app.refunds import parse_refund_tiers
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,8 +39,6 @@ class Settings(BaseSettings):
     smtp_from: str = "RailLink <noreply@raillink.local>"
     smtp_starttls: bool = False
     smtp_use_ssl: bool = False
-    # Hours before departure, then the percent refunded. First match wins.
-    refund_tiers: str = "48:100,24:80,2:50,0:20"
     # Empty uses the machine's hostname. Set this when several replicas sit
     # behind one address, so /health shows which process answered.
     instance_name: str = ""
@@ -78,12 +74,6 @@ class Settings(BaseSettings):
     hkbu_api_key: str = ""
     # Exact id from GET /api/v1/models. gemini-3.8-flash accepts tool calls.
     hkbu_model: str = "gemini-3.8-flash"
-
-    @field_validator("refund_tiers")
-    @classmethod
-    def refund_tiers_are_readable(cls, value: str) -> str:
-        parse_refund_tiers(value)
-        return value
 
 
 settings = Settings()

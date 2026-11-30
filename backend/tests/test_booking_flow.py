@@ -1,4 +1,4 @@
-"""Hold emails, contact details, sliding refunds, and party-size search."""
+"""Hold emails, contact details, full-fare refunds, and party-size search."""
 
 import threading
 import uuid
@@ -7,41 +7,19 @@ from datetime import datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 
-import pytest
 from sqlalchemy import func, select
 
 from app.config import settings
 from app.db import SessionLocal
 from app.models import Booking, ScheduleStop
 from app.payments import CheckoutPayment
-from app.refunds import hours_until, money_percent, parse_refund_tiers, select_percent, to_cents
+from app.refunds import to_cents
 from app.routers.bookings import fulfill_checkout
 
 
-def test_refund_percent_shrinks_as_the_train_gets_closer():
-    tiers = parse_refund_tiers("48:100, 24:80, 2:50, 0:20")
-
-    assert select_percent(Decimal(48), tiers) == 100
-    assert select_percent(Decimal("47.9"), tiers) == 80
-    assert select_percent(Decimal(24), tiers) == 80
-    assert select_percent(Decimal(2), tiers) == 50
-    assert select_percent(Decimal(0), tiers) == 20
-    assert money_percent(Decimal("100.00"), 80) == Decimal("80.00")
-    assert money_percent(Decimal("10.01"), 50) == Decimal("5.01")
-    assert to_cents(Decimal("80.00")) == 8000
-
-
-def test_a_bad_refund_tier_is_rejected():
-    with pytest.raises(ValueError):
-        parse_refund_tiers("48:150")
-    with pytest.raises(ValueError):
-        parse_refund_tiers("soon")
-
-
-def test_hours_until_uses_the_clock_difference():
-    depart = datetime(2026, 10, 22, 8, 0)
-    now = datetime(2026, 10, 20, 8, 0)
-    assert hours_until(depart, now) == Decimal(48)
+def test_a_refund_amount_is_sent_to_stripe_in_cents():
+    assert to_cents(Decimal("100.00")) == 10000
+    assert to_cents(Decimal("10.01")) == 1001
 
 
 def test_reservation_email_is_sent_once_and_names_the_hold(run, mailbox, monkeypatch):
@@ -158,8 +136,8 @@ def test_orders_show_the_refund_before_cancel_and_a_second_cancel_does_not_pay_a
     _fulfill(run, booked, "pi_refund_me")
 
     preview = _find(run, booked["booking_ref"])
-    assert Decimal(preview["refund_available"]) == Decimal("100.00")
-    assert preview["refund_percent"] == 100
+    assert Decimal(preview["refund_available"]) == Decimal(preview["total_fare"])
+    assert preview["refund_percent"] is None
 
     first = run.client.post(f"/bookings/{booked['booking_ref']}/cancel", headers=run.headers)
     second = run.client.post(f"/bookings/{booked['booking_ref']}/cancel", headers=run.headers)
@@ -177,20 +155,22 @@ def test_orders_show_the_refund_before_cancel_and_a_second_cancel_does_not_pay_a
     assert again.status_code == 201, again.text
 
 
-def test_the_refund_shrinks_when_departure_is_closer(run, monkeypatch):
+def test_a_refund_stays_the_full_fare_near_departure(run, monkeypatch):
     calls = _capture_refunds(monkeypatch)
-    monkeypatch.setattr(settings, "refund_tiers", "100000:100,0:30")
     booked = _book(run, "01B")
-    _fulfill(run, booked, "pi_partial")
+    _fulfill(run, booked, "pi_full")
+    original = _shift_departure(run.stop["A"], minutes=30)
+    try:
+        preview = _find(run, booked["booking_ref"])
+        cancelled = run.client.post(f"/bookings/{booked['booking_ref']}/cancel", headers=run.headers)
+    finally:
+        _shift_departure(run.stop["A"], at=original)
 
-    preview = _find(run, booked["booking_ref"])
-    assert preview["refund_percent"] == 30
-    assert Decimal(preview["refund_available"]) == Decimal("30.00")
-
-    cancelled = run.client.post(f"/bookings/{booked['booking_ref']}/cancel", headers=run.headers)
+    assert preview["refund_percent"] is None
+    assert Decimal(preview["refund_available"]) == Decimal(preview["total_fare"])
     assert cancelled.status_code == 200, cancelled.text
-    assert Decimal(cancelled.json()["refund_amount"]) == Decimal("30.00")
-    assert calls[0]["amount_cents"] == 3000
+    assert Decimal(cancelled.json()["refund_amount"]) == Decimal(booked["total_fare"])
+    assert calls[0]["amount_cents"] == int((Decimal(booked["total_fare"]) * 100).quantize(Decimal("1")))
 
 
 def test_a_refund_frees_only_that_segment(run, monkeypatch):

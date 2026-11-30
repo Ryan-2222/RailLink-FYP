@@ -233,8 +233,8 @@ def refund_payment(
 ) -> str | None:
     """Refund a test-mode charge. Omit the amount to refund whatever is left.
 
-    The same helper covers a hold that expired on Stripe's page (full refund)
-    and a passenger cancelling before departure (a smaller amount). An
+    The same helper covers a hold that expired on Stripe's page and a passenger
+    cancelling before departure. Both refund the whole fare. An
     idempotency key makes a retry return the refund Stripe already created.
     Returns the refund id, or None when Stripe says the charge was already
     refunded and no id could be read back.

@@ -84,9 +84,9 @@ test('contact details are kept and the refund is shown before confirm', async ({
   await page.getByRole('button', { name: 'Refresh' }).click()
   const card = page.getByRole('article').filter({ hasText: ref! })
   await expect(card.getByText('ada.trip@example.com')).toBeVisible()
-  const offer = card.getByText(/Cancelling now refunds/)
+  const offer = card.getByText(/Cancelling now refunds the full fare/)
   await expect(offer).toBeVisible()
-  const amount = ((await offer.textContent()) ?? '').match(/refunds (.+?) \(/)?.[1]
+  const amount = ((await offer.textContent()) ?? '').match(/HK\$[\d,.]+/)?.[0]
   expect(amount).toBeTruthy()
 
   await card.getByRole('button', { name: 'Cancel and refund' }).click()

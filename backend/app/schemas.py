@@ -286,6 +286,7 @@ class BookingOut(BaseModel):
     refund_amount: Decimal | None = None
     refund_id: str | None = None
     # What cancelling would refund right now. Null when this booking is not refundable.
+    # The amount is the whole fare. refund_percent stays null; there is no partial refund.
     refund_available: Decimal | None = None
     refund_percent: int | None = None
     refund_unavailable_reason: str | None = None

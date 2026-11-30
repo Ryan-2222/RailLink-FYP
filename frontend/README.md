@@ -29,7 +29,7 @@ Demo login: `user@example.com` / `user12345`, admin `admin@example.com` / `admin
 
 Search and booking take 1 to 9 passengers. The party control is a +/− stepper. Zero can appear in the stepper and is not sent with the search. The booking assistant replies in English only, and it asks before it holds seats, opens checkout, or cancels a hold.
 
-Compose does not start Mailpit. The waiting room is shown only when the API has `WAITING_ROOM_ENABLED` set. There is no admin button for that flag. When it is off, joining the room returns 400.
+The waiting room is shown only when the API has `WAITING_ROOM_ENABLED` set. There is no admin button for that flag. When it is off, joining the room returns 400.
 
 With Compose on port 5173, `npx playwright install chromium` once, then `npm run e2e`. That test clicks through search and sign-in.
 

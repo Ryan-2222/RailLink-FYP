@@ -1,6 +1,6 @@
 # Backend
 
-FastAPI + MySQL 8.4 + Redis 7. From the repository root, [../README.md](../README.md) is the setup guide. `docker compose up --build` starts MySQL, Redis, this API, and the website. Swagger is http://localhost:8000/docs. Mailpit is not in that stack. An empty `SMTP_HOST` skips mail and leaves the booking as it is.
+FastAPI + MySQL 8.4 + Redis 7. From the repository root, [../README.md](../README.md) is the setup guide. `docker compose up --build` starts MySQL, Redis, this API, and the website. Swagger is http://localhost:8000/docs. An empty `SMTP_HOST` skips mail and leaves the booking as it is.
 
 To run uvicorn on the host against the Compose database:
 

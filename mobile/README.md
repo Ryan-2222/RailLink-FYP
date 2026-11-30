@@ -4,7 +4,7 @@ Expo SDK 58, React Native, and TypeScript, for the same booking API as `frontend
 
 ## Run it against your API
 
-Compose starts MySQL, Redis, and the API. It does not start this app, and it does not start Mailpit. Leave the API container on port 8000. A second `uvicorn` on that port will not bind.
+Compose starts MySQL, Redis, and the API. It does not start this app. Leave the API container on port 8000. A second `uvicorn` on that port will not bind.
 
 ```bash
 docker compose up -d

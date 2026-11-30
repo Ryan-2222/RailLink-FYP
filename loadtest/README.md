@@ -1,6 +1,6 @@
 # Booking load test
 
-This is the concurrent-booking check for the FYP report. It sends many `POST /bookings` calls at once to a running API and then reads the tickets back. Oversell is 0 when no two active tickets (`reserved`, `paid`, or `used`) share a seat on overlapping segments.
+This sends many `POST /bookings` calls at once to a running API and then reads the tickets back. Oversell is 0 when no two active tickets (`reserved`, `paid`, or `used`) share a seat on overlapping segments.
 
 The pytest files `backend/tests/test_booking_race.py` and `backend/tests/test_replica_race.py` are still the fast lock tests. They are not this load test. The race file runs in one process. The replica file starts two uvicorn processes from pytest. This script hits Gunicorn worker processes over HTTP, with MySQL and Redis behind them.
 
@@ -14,7 +14,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 `docker compose up` uses that command. Day-to-day development is unchanged.
 
-The load test does not attach to that stack. It uses `docker-compose.loadtest.yml`, project name `raillink-loadtest`, and the image in `loadtest/Dockerfile`. That file is not the everyday Compose file. The script refuses the development ports 8000, 3306, 5173, and 6379. There is no Mailpit service. That image copies `loadtest/serve.sh` and starts:
+The load test does not attach to that stack. It uses `docker-compose.loadtest.yml`, project name `raillink-loadtest`, and the image in `loadtest/Dockerfile`. That file is not the everyday Compose file. The script refuses the development ports 8000, 3306, 5173, and 6379. That image copies `loadtest/serve.sh` and starts:
 
 ```text
 gunicorn app.main:app --worker-class uvicorn.workers.UvicornWorker --workers $WEB_CONCURRENCY --bind 0.0.0.0:8000
@@ -96,6 +96,6 @@ Per scenario:
 | `checks` | Each boolean that `pass` requires |
 | `workers_observed` | Gunicorn worker processes inside the API container, not counting the master |
 
-`worker_comparison` repeats the headline numbers for 2 workers and for 4 workers so they can be copied into the report.
+`worker_comparison` repeats the headline numbers for 2 workers and for 4 workers.
 
 Exit status is 0 when `pass` is true, and 1 otherwise.

@@ -10,13 +10,11 @@ HKBU final-year project: a railway ticket booking system. A passenger searches a
 | Web | React, TypeScript, Vite. Node 22.12 or newer for a host dev server |
 | Phone | Expo SDK 58, React Native. Compose does not start it |
 
-The November 2026 developer report describes Git commit `b5ebc029` (Remove unused code Integration (#55)). This tree is later.
-
-- Search and booking take 1 to 9 passengers. The website and the phone use a +/− stepper. Zero can appear in the stepper and is not sent. The report's 1–5 menu is the older control.
-- `LLM_PROVIDER` defaults to `hkbu`. `openai` is the other choice. `fake` and any other name are rejected, and chat does not fall back to a keyword script. The report's default `fake` provider is the older path.
+- Search and booking take 1 to 9 passengers. The website and the phone use a +/− stepper. Zero can appear in the stepper and is not sent.
+- `LLM_PROVIDER` defaults to `hkbu`. `openai` is the other choice. `fake` and any other name are rejected, and chat does not fall back to a keyword script.
 - The assistant replies in English only. Hold, checkout, and cancel cards are English, and confirmation is a short `yes` or the button. Station aliases such as `西九龍` still select Hong Kong West Kowloon.
 - There is no GitHub Actions workflow. The tests below run on the machine.
-- Mailpit is not in this stack. There is no inbox on port 8025. Hold and paid mail use `SMTP_*`. An empty `SMTP_HOST` skips sending and leaves the booking as it is.
+- Hold and paid mail use `SMTP_*`. An empty `SMTP_HOST` skips sending and leaves the booking as it is.
 - The waiting room and the async booking queue stay off unless `WAITING_ROOM_ENABLED` or `ASYNC_BOOKING_ENABLED` is set. There is no admin switch. When the room is off, `POST /waiting-room/join` returns 400.
 
 Seat inventory is protected by a database row lock and a transaction. Checkout uses Stripe's sandbox (`sk_test_` keys only). `POST /bookings/{ref}/pay-mock` remains for the automated seat tests. The website does not call it.

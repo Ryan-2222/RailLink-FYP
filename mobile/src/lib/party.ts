@@ -1,8 +1,8 @@
-/** The web search sends a party of 1 to 5. Anything else is omitted so the server does not filter. */
+/** Search sends a party of 1 to 9. Zero and anything above 9 are left off the request. */
 
 export function partySize(value: unknown): number | undefined {
   const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
-  if (!Number.isInteger(number) || number < 1 || number > 5) return undefined
+  if (!Number.isInteger(number) || number < 1 || number > 9) return undefined
   return number
 }
 

@@ -346,11 +346,17 @@ def test_search_hides_a_segment_without_enough_seats(run):
     overlapping = _search(run, "A", "C", date, passengers=1)
     assert overlapping[0]["remaining_seats"] == 0
 
-    too_many = run.client.get(
+    accepted = run.client.get(
         "/schedules/search",
         params={"origin": run.station_name["A"], "destination": run.station_name["C"], "date": date, "passengers": 9},
     )
-    assert too_many.status_code == 422, too_many.text
+    assert accepted.status_code == 200, accepted.text
+    for count in (0, 10):
+        refused = run.client.get(
+            "/schedules/search",
+            params={"origin": run.station_name["A"], "destination": run.station_name["C"], "date": date, "passengers": count},
+        )
+        assert refused.status_code == 422, refused.text
 
 
 def _book(run, seat, board="A", alight="C", **extra) -> dict:

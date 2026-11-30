@@ -20,7 +20,7 @@ import { stationLabel, stationPath } from '@/lib/stations'
 import { useAddRecentSearch, useFavourites, useSearch, useStations, useToggleFavourite } from '@/lib/queries'
 import { ArrowRightIcon, ChevronLeftIcon, StarIcon } from '@/components/icons'
 import { Alert, Button, cx, Empty, LoadingList, PageHeader, Panel, SelectField } from '@/components/ui'
-import { PassengerCount, StationPair } from './SearchFields'
+import { PassengerCount, StationPair, ZERO_PASSENGER_MESSAGE, searchParty } from './SearchFields'
 
 type SortKey = 'depart' | 'duration' | 'fare'
 
@@ -109,11 +109,13 @@ export function ResultsPage() {
   const date = params.get('date') ?? todayIso()
   const highlight = params.get('train')
   const chosen = params.get('sel')
-  const requested = Number(params.get('passengers'))
-  const passengers = requested >= 1 && requested <= 5 ? requested : undefined
+  const rawParty = params.get('passengers')
+  const requested = rawParty === null ? Number.NaN : Number(rawParty)
+  const passengers = searchParty(requested) ?? undefined
+  const zeroPassengers = requested === 0
   const stations = useStations()
   const online = useOnline()
-  const results = useSearch(from, to, date, passengers)
+  const results = useSearch(zeroPassengers ? '' : from, zeroPassengers ? '' : to, date, passengers)
   const [filters, setFilters] = useState<Filters>(NO_FILTERS)
   const [showFilters, setShowFilters] = useState(false)
   const [showSearch, setShowSearch] = useState(false)
@@ -198,11 +200,11 @@ export function ResultsPage() {
         </div>
         <div id="change-search" className={cx(showSearch ? 'block' : 'hidden', 'lg:block')}>
           <SearchBar
-            key={`${from}|${to}|${date}|${passengers ?? 1}`}
+            key={`${from}|${to}|${date}|${zeroPassengers ? 0 : (passengers ?? 1)}`}
             from={from}
             to={to}
             date={date}
-            passengers={passengers ?? 1}
+            passengers={zeroPassengers ? 0 : (passengers ?? 1)}
             onSearch={(next) => {
               setShowSearch(false)
               setParams(new URLSearchParams(next))
@@ -227,7 +229,9 @@ export function ResultsPage() {
                   }`)}
           </div>
 
-          {results.isPending ? (
+          {zeroPassengers ? (
+            <Alert kind="error">{ZERO_PASSENGER_MESSAGE}</Alert>
+          ) : results.isPending ? (
             results.fetchStatus === 'paused' ? (
               <Alert kind="warning" title="You are offline">
                 This search has not been saved on this device. Try again when you have a connection.
@@ -387,6 +391,7 @@ function SearchBar({
     const { origin, destination } = draft
     if (!origin || !destination) return setError('Choose where you are leaving from and going to.')
     if (origin === destination) return setError('The two stations must be different.')
+    if (searchParty(count) == null) return setError(ZERO_PASSENGER_MESSAGE)
     setError(null)
     addRecent.mutate({ origin, destination, date: day, at: Date.now() })
     onSearch({ from: origin, to: destination, date: day, passengers: String(count) })
@@ -421,7 +426,14 @@ function SearchBar({
           className="tap block w-full rounded-lg border border-slate-500 bg-white px-3 py-2.5 text-base font-semibold text-slate-900"
         />
       </div>
-      <PassengerCount value={count} onChange={setCount} />
+      <PassengerCount
+        value={count}
+        invalid={error === ZERO_PASSENGER_MESSAGE}
+        onChange={(next) => {
+          setCount(next)
+          if (searchParty(next) != null) setError((current) => (current === ZERO_PASSENGER_MESSAGE ? null : current))
+        }}
+      />
       <Button type="submit" variant="secondary" disabled={list.length === 0}>
         Update search
       </Button>

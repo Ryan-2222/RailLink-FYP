@@ -9,7 +9,7 @@
  */
 import { execSync } from 'node:child_process'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
-import { admissionHeaders, chooseStation, passWaitingRoom, resetAdmission } from './support'
+import { admissionHeaders, choosePassengers, chooseStation, passWaitingRoom, resetAdmission } from './support'
 
 const API = 'http://127.0.0.1:8000'
 
@@ -127,7 +127,7 @@ async function search(page: Page, day: string, passengers: string) {
   await chooseStation(page, 'From', 'XiJiu', /Hong Kong West Kowloon(?! Station)/)
   await chooseStation(page, 'To', 'GuangZhou', /GuangZhouNan/)
   await page.locator('input[type="date"]').fill(day)
-  await page.getByLabel('Passengers', { exact: true }).selectOption(passengers)
+  await choosePassengers(page, Number(passengers))
   await page.getByRole('button', { name: 'Search trains' }).click()
   await expect(page.getByRole('heading', { level: 1 })).toContainText(/Hong Kong West Kowloon(?! Station)/)
 }

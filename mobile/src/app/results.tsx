@@ -35,10 +35,12 @@ export default function ResultsScreen() {
   const from = one(params.from)
   const to = one(params.to)
   const date = one(params.date) || todayIso()
-  const passengers = partySize(one(params.passengers))
+  const rawPassengers = one(params.passengers)
+  const passengers = partySize(rawPassengers)
+  const zeroPassengers = rawPassengers === '0'
   const train = one(params.train)
   const stations = useStations()
-  const results = useSearch(from, to, date, passengers)
+  const results = useSearch(zeroPassengers ? '' : from, zeroPassengers ? '' : to, date, passengers)
   const session = useSession()
   const router = useRouter()
   const navigation = useNavigation()
@@ -70,7 +72,9 @@ export default function ResultsScreen() {
         <Button label="Previous day" tone="secondary" disabled={date <= todayIso()} onPress={() => setDate(addDays(date, -1))} />
         <Button label="Next day" tone="secondary" onPress={() => setDate(addDays(date, 1))} />
       </View>
-      {results.isPending ? (
+      {zeroPassengers ? (
+        <Alert>Choose at least 1 passenger.</Alert>
+      ) : results.isPending ? (
         <Loading label="Searching trains" />
       ) : results.isError ? (
         <Alert title="Search failed">{errorMessage(results.error)}</Alert>

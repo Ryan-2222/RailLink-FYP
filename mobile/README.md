@@ -59,4 +59,4 @@ npm run test:e2e
 
 ## What is on the phone
 
-Search, results, passengers, the SVG seat map (business 2+1, second class 2+2 or 2+3), a hold countdown synced with `GET /time`, Stripe, orders, offline tickets, and cancel. Paid tickets store the server's `ticket_code` and show it as a QR code. The Gate tab is only on an admin account: the camera reads that code and `POST /admin/tickets/scan` checks it in.
+Search, results, a passenger stepper for a party of 1 to 9, the SVG seat map (business 2+1, second class 2+2 or 2+3), a hold countdown synced with `GET /time`, Stripe, orders, offline tickets, and cancel. Zero on the stepper is not sent. Paid tickets store the server's `ticket_code` and show it as a QR code. The Gate tab is only on an admin account: the camera reads that code and `POST /admin/tickets/scan` checks it in.

@@ -27,6 +27,8 @@ npm run dev            # http://localhost:5173
 
 Demo login: `user@example.com` / `user12345`, admin `admin@example.com` / `admin123`.
 
+Search and booking take 1 to 9 passengers. The party control is a +/− stepper. Zero can appear in the stepper and is not sent with the search.
+
 With Compose on port 5173, `npx playwright install chromium` once, then `npm run e2e`. That test clicks through search and sign-in.
 
 Demo runs stay on today and the next 6 days. The API adds any missing ones

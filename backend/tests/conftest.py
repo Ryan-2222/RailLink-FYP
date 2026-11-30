@@ -90,8 +90,8 @@ def _delete_booking_events(db, schedule_ids: list[int], user_ids: list[int]) -> 
 
 @pytest.fixture(scope="module")
 def run():
-    # GitHub Actions starts an empty MySQL. The API creates tables when it
-    # boots, which is later than this fixture's inserts, so do it here too.
+    # A fresh MySQL has no tables until the API boots. This fixture inserts
+    # before that, so create the tables here too.
     ensure_runtime_schema()
     suffix = secrets.token_hex(3).upper()
     service_date = date.today() + timedelta(days=60)

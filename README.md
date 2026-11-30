@@ -191,7 +191,7 @@ python -m pytest
 
 On Windows, activate with `.venv\Scripts\activate`.
 
-The tests create their own stations, train, run, and users, then delete them. The booking race tests need MySQL. SQLite ignores `SELECT ... FOR UPDATE`, so a run against SQLite skips those tests instead of pretending the lock works. On your machine that skip is a warning. In GitHub Actions `PYTEST_REQUIRE_MYSQL=1`, and a skip fails the job. `backend/tests/test_health.py` mocks MySQL and Redis, so that file runs without Docker.
+The tests create their own stations, train, run, and users, then delete them. The booking race tests need MySQL. SQLite ignores `SELECT ... FOR UPDATE`, so a run against SQLite skips those tests instead of pretending the lock works. Set `PYTEST_REQUIRE_MYSQL=1` when a missing MySQL should fail the run instead of skipping. `backend/tests/test_health.py` mocks MySQL and Redis, so that file runs without Docker.
 
 `backend/tests/test_booking_race.py` runs those races inside one process. `backend/tests/test_replica_race.py` starts two uvicorn processes. Neither starts Gunicorn. The HTTP load test in [loadtest/README.md](loadtest/README.md) books against a separate Compose project (`docker-compose.loadtest.yml`) with several Gunicorn workers, MySQL, and Redis, and checks that a seat is not sold twice. It listens on port 18080. It does not use the dev API on port 8000.
 
@@ -214,16 +214,6 @@ cd frontend
 npx playwright install --with-deps chromium
 npm run e2e
 ```
-
-## Continuous integration
-
-`.github/workflows/ci.yml` runs on every push and pull request.
-
-- **Backend.** Python 3.12 and pytest against a `mysql:8.4` service, including `tests/test_booking_race.py`, `tests/test_chat.py`, and `tests/test_llm_provider.py`. The job fails if that MySQL is missing, rather than skipping the race tests. `STRIPE_SECRET_KEY` is passed from the repository secret of the same name when it exists. Live Stripe tests are skipped when that secret is missing or is not an `sk_test_` key. `STRIPE_WEBHOOK_SECRET` is optional and only needed by a live webhook test. The chat tests do not call HKBU or OpenAI, and no model key is required.
-- **Frontend.** `npm ci`, `npm run typecheck`, and `npm run build`.
-- **Browser.** Compose starts the stack, then Playwright searches Futian to Humen and signs in. That job clears `SMTP_HOST`, so a booking does not send mail and no mail password is required.
-
-No secret is required for the current suite to pass. Add `STRIPE_SECRET_KEY` only when you introduce a test that calls Stripe.
 
 ## Develop on the host
 
@@ -283,7 +273,6 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 | `frontend/` | React client. Production image proxies `/api` to the API |
 | `mobile/` | Expo client for search, seats, holds, Stripe, tickets, and the gate |
 | `shared/` | Types and booking helpers used by the website and the phone |
-| `.github/workflows/ci.yml` | pytest on MySQL 8.4, and the frontend type-check and build |
 
 Overlapping journeys are refused with 409 and this body:
 

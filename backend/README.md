@@ -58,4 +58,4 @@ cd backend
 python -m pytest
 ```
 
-The tests need MySQL (Compose publishes it on `127.0.0.1:3306`). They create their own train, run and users, and delete them afterwards. They do not call Stripe. Mark a test that does with `stripe_live`; it is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`. Chat tests stub `httpx.post`, so they do not call HKBU or OpenAI and do not need a key. GitHub Actions runs this suite against `mysql:8.4`. `tests/test_health.py` mocks MySQL and Redis, so those checks run without Docker. `tests/test_llm_provider.py` checks provider selection without MySQL.
+The tests need MySQL (Compose publishes it on `127.0.0.1:3306`). They create their own train, run and users, and delete them afterwards. They do not call Stripe. Mark a test that does with `stripe_live`; it is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`. Chat tests stub `httpx.post`, so they do not call HKBU or OpenAI and do not need a key. `tests/test_health.py` mocks MySQL and Redis, so those checks run without Docker. `tests/test_llm_provider.py` checks provider selection without MySQL.

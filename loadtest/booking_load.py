@@ -6,7 +6,7 @@ test_replica_race.py, at two uvicorn processes). This script books through a
 running API so the seat lock is taken in separate worker processes, against
 MySQL and Redis.
 
-It refuses the dev ports (8000, 3306, 6379). Point it at the stack in
+It refuses the dev ports (8000, 3306, 5173, 6379). Point it at the stack in
 docker-compose.loadtest.yml. See loadtest/README.md.
 
 Stdout is one JSON report. Progress goes to stderr. Exit status is 0 when
@@ -35,7 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 COMPOSE_FILE = ROOT / "docker-compose.loadtest.yml"
 PROJECT = "raillink-loadtest"
-DEV_PORTS = {8000, 3306, 5173, 6379, 8025}
+DEV_PORTS = {8000, 3306, 5173, 6379}
 ACTIVE = {"reserved", "paid", "used"}
 # Three stops, seq 0-1-2. A full ticket is (0, 2). A split pair is (0, 1) and (1, 2).
 FULL = ((0, 2),)

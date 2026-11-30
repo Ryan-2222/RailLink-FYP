@@ -20,7 +20,7 @@ The load test does not attach to that stack. It uses `docker-compose.loadtest.ym
 gunicorn app.main:app --worker-class uvicorn.workers.UvicornWorker --workers $WEB_CONCURRENCY --bind 0.0.0.0:8000
 ```
 
-Each worker is its own process, with its own database pool. `WEB_CONCURRENCY` is 2, then 4, unless you pass something else. Redis is up so the search-cache invalidation on a successful hold runs. The waiting room and the async booking queue stay off, so `POST /bookings` is the synchronous seat lock. `SMTP_HOST` is empty, so a hold does not wait on Mailpit. The mail function still runs and then skips sending.
+Each worker is its own process, with its own database pool. `WEB_CONCURRENCY` is 2, then 4, unless you pass something else. Redis is up so the search-cache invalidation on a successful hold runs. The waiting room and the async booking queue stay off, so `POST /bookings` is the synchronous seat lock. `SMTP_HOST` is empty, so a hold does not open an SMTP connection. The mail function still runs and then skips sending.
 
 | | Dev stack | This load test |
 |---|---|---|
@@ -37,7 +37,7 @@ Do not combine the two compose files. Do not run `docker compose down -v` in the
 docker compose -f docker-compose.loadtest.yml -p raillink-loadtest down
 ```
 
-The script's `--down` flag runs that command. It never passes `-v`. The script also refuses a base URL on port 8000, 3306, 6379, 5173, or 8025.
+The script's `--down` flag runs that command. It never passes `-v`. The script also refuses a base URL on port 8000, 3306, 6379, or 5173.
 
 ## Run
 

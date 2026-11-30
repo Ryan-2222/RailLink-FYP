@@ -45,10 +45,10 @@ services:
       - .env
     environment:
       DATABASE_URL: mysql+pymysql://railway:railway@db:3306/railway
-      # .env points Redis and SMTP at the host. Inside this container those
-      # names are the Compose services.
+      # .env points Redis at 127.0.0.1. Inside this container that name is
+      # the Compose service. Mail uses the SMTP_* values from .env.
+      # An empty SMTP_HOST skips sending.
       REDIS_URL: redis://redis:6379/0
-      SMTP_HOST: mailpit
       CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173}
       PUBLIC_APP_URL: ${PUBLIC_APP_URL:-http://localhost:5173}
     ports:
@@ -58,8 +58,6 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
-      mailpit:
-        condition: service_started
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health')"]
       interval: 5s
@@ -90,13 +88,6 @@ services:
       retries: 10
       start_period: 5s
     restart: unless-stopped
-
-  mailpit:
-    image: axllent/mailpit:latest
-    container_name: fyp-mailpit
-    ports:
-      - "1025:1025"
-      - "8025:8025"
 
   redis:
     image: redis:7

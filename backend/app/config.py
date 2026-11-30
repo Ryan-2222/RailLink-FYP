@@ -32,9 +32,10 @@ class Settings(BaseSettings):
     # Empty talks to Stripe's own API. Tests can point this at a local stub.
     stripe_api_base: str = ""
     public_app_url: str = "http://localhost:5173"
-    # Mailpit in development: SMTP 1025, web UI 8025. Empty host skips sending.
+    # Empty SMTP_HOST skips sending. 587 is the submission port.
+    # STARTTLS stays off until SMTP_STARTTLS is set.
     smtp_host: str = ""
-    smtp_port: int = 1025
+    smtp_port: int = 587
     smtp_username: str = ""
     smtp_password: str = ""
     smtp_from: str = "RailLink <noreply@raillink.local>"

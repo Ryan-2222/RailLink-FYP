@@ -14,6 +14,8 @@ The November 2026 developer report describes Git commit `b5ebc029` (Remove unuse
 
 - Search and booking take 1 to 9 passengers. The website and the phone use a +/− stepper. Zero can appear in the stepper and is not sent. The report's 1–5 menu is the older control.
 - `LLM_PROVIDER` defaults to `hkbu`. `openai` is the other choice. `fake` and any other name are rejected, and chat does not fall back to a keyword script. The report's default `fake` provider is the older path.
+- The assistant replies in English only. Hold, checkout, and cancel cards are English, and confirmation is a short `yes` or the button. Station aliases such as `西九龍` still select Hong Kong West Kowloon.
+- There is no GitHub Actions workflow. The tests below run on the machine.
 - Mailpit is not in this stack. There is no inbox on port 8025. Hold and paid mail use `SMTP_*`. An empty `SMTP_HOST` skips sending and leaves the booking as it is.
 - The waiting room and the async booking queue stay off unless `WAITING_ROOM_ENABLED` or `ASYNC_BOOKING_ENABLED` is set. There is no admin switch. When the room is off, `POST /waiting-room/join` returns 400.
 
@@ -71,7 +73,7 @@ After editing `.env`, recreate the API container: `docker compose up -d --force-
 
 ## Booking chat
 
-`POST /chat` is the signed-in passenger's assistant. What it may and may not do is in [docs/booking-chat-assistant.md](docs/booking-chat-assistant.md). The system prompt is `SYSTEM` in `backend/app/chat/service.py`, and the tools are `TOOL_SPECS` in `backend/app/chat/tools.py`. It can search trains, look at seats, and prepare a hold or the checkout page. A hold or the checkout page still starts only after the passenger confirms. The model may only call tools this API already implements. It does not change fares or who is allowed to book. A chat hold sends the same reservation email as `POST /bookings`. Payment and the paid email stay on the checkout page.
+`POST /chat` is the signed-in passenger's assistant. It replies in English only, on the website and on the phone. What it may and may not do is in [docs/booking-chat-assistant.md](docs/booking-chat-assistant.md). The system prompt is `SYSTEM` in `backend/app/chat/service.py`, and the tools are `TOOL_SPECS` in `backend/app/chat/tools.py`. It can search trains, look at seats, and prepare a hold or the checkout page. A hold, checkout, or cancellation still starts only after a short `yes` or the confirm button. A Chinese word such as `好` does not confirm. The model may only call tools this API already implements. It does not change fares or who is allowed to book. A chat hold sends the same reservation email as `POST /bookings`. Payment and the paid email stay on the checkout page.
 
 `LLM_PROVIDER` defaults to `hkbu`. `openai` is the other choice. A blank value, `fake`, or any other name is rejected. If the chosen key, base URL, or model is missing, `POST /chat` returns 503. If the model cannot be reached, it returns 502. Chat does not fall back to keyword matching.
 

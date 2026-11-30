@@ -116,16 +116,26 @@
 }
 
 /*
- * Journey column headings follow the results board, not the viewport.
- * At 1440px the board is wide enough for the timetable columns (about 824px)
- * while a `hidden` utility stays `display: none` and beats the container
- * query that shows the grid. These rules set display themselves.
+ * Timetable columns once the results board is at least 50rem wide.
+ * The heading and each journey row share this grid. The tracks used to be
+ * a Tailwind class built by prefixing `@min-[50rem]/board:`, which the
+ * compiler never emits, so the heading was `display: grid` with one column:
+ * the labels stacked and Fare sat on the right. Display stays outside the
+ * utilities layer because an unlayered `display: none` beats a layered `grid`.
  */
 .results-board-head {
   display: none;
 }
 
 @container board (min-width: 50rem) {
+  .results-board-grid {
+    display: grid;
+    grid-template-columns: 4rem 4rem 5.5rem minmax(10rem, 1.4fr) 5.5rem 6rem auto;
+    align-items: center;
+    column-gap: 0.75rem;
+    padding-inline: 1rem;
+  }
+
   .results-board-head {
     display: grid;
   }

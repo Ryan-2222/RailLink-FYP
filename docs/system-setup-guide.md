@@ -11,23 +11,47 @@ This file is the steps to start RailLink on one computer.
 
 The phone app is not started by Docker. The phone steps are at the end.
 
-## Start the website and the API
+## Set up `.env`
+
+`.env.example` is the template. `.env` is the real file for this computer. Git ignores `.env`, so a password or a key in it is not pushed.
 
 In the project folder:
 
 ```bash
 cp .env.example .env
-docker compose up --build
 ```
 
 On Windows PowerShell:
 
 ```powershell
 Copy-Item .env.example .env
-docker compose up --build
 ```
 
-Open `.env` and set `HKBU_API_KEY` and `STRIPE_SECRET_KEY` if you want chat and checkout. Do not commit `.env`.
+Open `.env`. Most lines can stay as they are. Fill these:
+
+| Name | What to put |
+|---|---|
+| `HKBU_API_KEY` | Your HKBU GenAI key. Chat returns 503 if this is empty. |
+| `STRIPE_SECRET_KEY` | A Stripe test secret key. It must start with `sk_test_`. Checkout returns 503 if this is empty. A live key (`sk_live_`) is rejected. |
+| `SMTP_PASSWORD` | The Gmail app password, if you want hold and paid email. Leave it empty and the booking still works, but no email is sent. |
+
+Leave `LLM_PROVIDER=hkbu` unless you want OpenAI. For OpenAI, set `LLM_PROVIDER=openai` and fill `OPENAI_API_KEY`.
+
+`DATABASE_URL` in this file uses `127.0.0.1` for tests on the host. Docker Compose replaces it inside the API container, so do not change it to `db` yourself.
+
+After you edit `.env` on a stack that is already running:
+
+```bash
+docker compose up -d --force-recreate api
+```
+
+If you also change `HOLD_MINUTES`, rebuild the website too: `docker compose up -d --build`.
+
+## Start the website and the API
+
+```bash
+docker compose up --build
+```
 
 When the build finishes:
 

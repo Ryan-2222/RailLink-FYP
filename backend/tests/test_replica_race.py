@@ -1,8 +1,4 @@
-"""The one-seat race from test_booking_race.py, across two API processes.
-
-A thread barrier fires the bookings together. Requests alternate between the
-two processes, the way a load balancer would. One booking wins the seat.
-"""
+"""The one-seat race across two API processes. One booking wins the seat."""
 
 import os
 import socket

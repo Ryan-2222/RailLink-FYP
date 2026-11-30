@@ -1,8 +1,4 @@
-/**
- * Per-user data: saved passengers, favourite trains, search history, and the
- * stations last picked on the home screen. All of it lives on the server
- * under /me, and the query cache keeps a copy on the device.
- */
+/** Saved passengers, favourites, search history, and home stations. The server is the source of truth. */
 
 import { request } from './client'
 

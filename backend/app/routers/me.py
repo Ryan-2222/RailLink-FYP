@@ -1,8 +1,4 @@
-"""Data that belongs to the signed-in user and is not a booking.
-
-The web client keeps a copy of each list on the device so the home screen
-opens with no connection. These endpoints are the source of truth.
-"""
+"""Saved data for the signed-in user, other than bookings."""
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func

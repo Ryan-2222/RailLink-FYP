@@ -15,11 +15,7 @@ import { countdown } from '../../../shared/src/format'
 import { holdReleasePlan, type Hold } from '../../../shared/src/holds'
 import { ConfirmDialog } from './ui'
 
-/**
- * Lives beside the navigator, so a hold expires on time whichever screen is open.
- * A checkout that this phone started is confirmed or reconciled before any cancel.
- * Cancelling a reserved booking that Stripe has already captured refunds the charge.
- */
+/** A hold expires from any screen. Confirm a started checkout before cancelling it. */
 export function HoldWatcher() {
   const session = useSession()
   const bookings = useBookings()

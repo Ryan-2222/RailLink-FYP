@@ -60,11 +60,7 @@ export const api = {
       { signal },
     ),
 
-  /**
-   * The Idempotency-Key lets the server return the first answer when a flaky
-   * connection sends the same request twice. The admission token is sent when
-   * the waiting room issued one.
-   */
+  /** Same Idempotency-Key returns the first answer. The admission token is sent when the waiting room issued one. */
   createBooking: (body: BookingIn, idempotencyKey: string) =>
     requestTimed<Booking>('/bookings', {
       method: 'POST',

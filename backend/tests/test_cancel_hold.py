@@ -1,10 +1,4 @@
-"""Cancelling an unpaid hold puts the seats back on sale.
-
-The passenger must be signed in, and the booking must be theirs. Paying
-for it, or cancelling it a second time after it has already expired, does
-not free a seat that somebody else has since taken, and does not error
-just because the hold is already gone.
-"""
+"""Cancelling an unpaid hold puts those seats back on sale."""
 
 import threading
 from concurrent.futures import ThreadPoolExecutor

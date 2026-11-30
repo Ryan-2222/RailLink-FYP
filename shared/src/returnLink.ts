@@ -1,16 +1,4 @@
-/**
- * Where Stripe should send the browser when Checkout finishes.
- *
- * Linking.createURL('checkout') is one of:
- * - `raillink:///checkout` on a standalone build (empty host, path /checkout)
- * - `raillink://checkout` when the scheme uses checkout as the host
- * - `exp://host/--/checkout` in Expo Go
- * - `http://host/checkout` on the web
- *
- * Android closes the auth session only when the Stripe URL starts with that
- * exact redirect. Stripping `raillink:///checkout` down to `raillink://` makes
- * Stripe open `raillink://checkout/<ref>`, which does not have the prefix.
- */
+/** Stripe return base. Android matches the redirect prefix, so an empty-host raillink URL is not stripped. */
 export function returnBaseFrom(checkoutUrl: string): string {
   if (checkoutUrl.endsWith(':///checkout')) return checkoutUrl.slice(0, -'checkout'.length)
   if (checkoutUrl.endsWith('://checkout')) return checkoutUrl.slice(0, -'checkout'.length)

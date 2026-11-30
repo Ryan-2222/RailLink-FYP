@@ -32,11 +32,7 @@ import { colors } from '@/lib/theme'
 
 WebBrowser.maybeCompleteAuthSession()
 
-/**
- * The local timer marks a hold expired before the unpaid-only cancel returns,
- * so "released" is only fair once this visit's booking is cancelled.
- * A refund message names a real charge, and stays even after that.
- */
+/** "Released" is shown only after this visit's unpaid hold is cancelled. A refund message stays. */
 function holdEndedCopy(status: string, error: string | null): string {
   if (error && /refund/i.test(error)) return error
   if (status === 'cancelled') return 'The seats were released.'

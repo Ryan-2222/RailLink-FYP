@@ -118,11 +118,7 @@ def _station(db: Session, code: str, name: str) -> Station:
 
 
 def run() -> None:
-    """Create demo users and any missing runs for today and the next 6 days.
-
-    Existing schedules are left alone, including ones that already have
-    bookings. Station names are set to the names in STATIONS.
-    """
+    """Create demo users and any missing runs for today and the next 6 days. Existing schedules stay."""
     from app.demo_window import ensure_demo_schedules
 
     Base.metadata.create_all(bind=engine)

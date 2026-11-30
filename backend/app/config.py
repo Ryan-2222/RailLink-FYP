@@ -1,9 +1,7 @@
 from pathlib import Path
 
-from pydantic import Field, field_validator
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-from app.refunds import parse_refund_tiers
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,8 +39,6 @@ class Settings(BaseSettings):
     smtp_from: str = "RailLink <noreply@raillink.local>"
     smtp_starttls: bool = False
     smtp_use_ssl: bool = False
-    # Hours before departure, then the percent refunded. First match wins.
-    refund_tiers: str = "48:100,24:80,2:50,0:20"
     # Empty uses the machine's hostname. Set this when several replicas sit
     # behind one address, so /health shows which process answered.
     instance_name: str = ""
@@ -64,10 +60,7 @@ class Settings(BaseSettings):
     # Empty skips the booking-worker check. The worker stores a unix time here.
     worker_heartbeat_key: str = ""
     worker_heartbeat_max_age_seconds: int = Field(default=30, gt=0, le=86400)
-    # "hkbu" calls HKBU GenAI at HKBU_BASE_URL. "openai" calls OPENAI_BASE_URL,
-    # which defaults to api.openai.com and can point at another compatible server.
-    # Each provider has its own key and deployment id. The browser never sees them.
-    # A blank, fake, or unknown value is rejected. Chat does not book without a model.
+    # hkbu or openai, each with its own key. A blank or unknown name is rejected.
     llm_provider: str = "hkbu"
     openai_base_url: str = "https://api.openai.com/v1"
     openai_api_key: str = ""
@@ -78,12 +71,6 @@ class Settings(BaseSettings):
     hkbu_api_key: str = ""
     # Exact id from GET /api/v1/models. gemini-3.8-flash accepts tool calls.
     hkbu_model: str = "gemini-3.8-flash"
-
-    @field_validator("refund_tiers")
-    @classmethod
-    def refund_tiers_are_readable(cls, value: str) -> str:
-        parse_refund_tiers(value)
-        return value
 
 
 settings = Settings()

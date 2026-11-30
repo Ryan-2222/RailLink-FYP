@@ -1,9 +1,4 @@
-/**
- * The backend sends naive local times ("2026-10-20T08:15:00") for the
- * railway's own time zone. They are formatted from their parts, never through
- * the device time zone, so a traveller's phone set to another zone still sees
- * the timetable time.
- */
+/** Timetable times are formatted from their parts, not the device time zone. */
 
 export function hhmm(value: string | null | undefined): string {
   return value ? value.slice(11, 16) : '--:--'

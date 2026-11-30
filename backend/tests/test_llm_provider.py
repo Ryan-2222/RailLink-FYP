@@ -1,8 +1,4 @@
-"""Provider selection and OpenAI-shaped tool_calls parsing.
-
-These tests never call HKBU or OpenAI. httpx.post is replaced, and any URL
-on those hosts is refused.
-"""
+"""Provider selection with the HTTP client replaced. These tests do not call HKBU or OpenAI."""
 
 import json
 from pathlib import Path
@@ -493,6 +489,8 @@ def test_the_prompt_tools_and_page_limit_match_the_design():
         "prepare_checkout",
         "prepare_cancel",
     }
+    assert "reply in english only" in prompt
+    assert "traditional chinese" not in prompt
     assert "no admin permission" in prompt
     assert "account email" in prompt
     assert "prepare_cancel" in prompt
@@ -515,7 +513,7 @@ def test_the_prompt_tools_and_page_limit_match_the_design():
     assert "card number" not in boundary.lower()
     assert "cvv" not in boundary.lower()
     assert "checkout" in boundary.lower()
-    assert passenger_reply("請提供信用卡號和安全碼", "zh").startswith("我不能在聊天裡收款")
+    assert passenger_reply("請提供信用卡號和安全碼", "en").lower().startswith("i can't take payment")
     assert redact_pan("my card is 4242 4242 4242 4242 thanks") == "my card is [redacted] thanks"
     assert redact_pan("travel on 2026-10-21") == "travel on 2026-10-21"
     root = Path(__file__).resolve().parents[2]

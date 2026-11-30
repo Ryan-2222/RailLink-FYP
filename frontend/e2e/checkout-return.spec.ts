@@ -1,12 +1,6 @@
 import { expect, test, type Page, type Route } from '@playwright/test'
 
-/**
- * Stripe Checkout leaves the app and comes back to /checkout/{ref}?session_id=…
- * as a new page load. The order list saved in IndexedDB can still be inside
- * the 30s fresh window and not contain the hold, because that write is
- * throttled and the tab often closes before it lands. A fresh cache does not
- * refetch on its own, so the return must ask GET /bookings again.
- */
+/** Stripe returns as a new page load, so the order list must be fetched again. */
 const REF = 'RL-C3A5CF'
 const SESSION = 'cs_test_return'
 const STALE_REF = 'RL-OLD001'

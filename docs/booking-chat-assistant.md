@@ -1,6 +1,10 @@
 # Booking chat assistant
 
-The assistant is `POST /chat` for the passenger who is signed in. It does not start a second booking system. Search, seats, saved passengers, this passenger's bookings, the hold, cancelling an unpaid hold, and the reservation email are the same code the website already uses. Paying still happens on `/checkout/{booking_ref}`. Refunds of paid bookings stay on the website.
+The assistant is `POST /chat` for the passenger who is signed in. It uses the same booking code as the website. It does not start a second booking system.
+
+It can search, look at seats and saved passengers, and see this passenger's own bookings. A hold, an unpaid hold cancel, and the reservation email go through that same code. Paying still happens on `/checkout/{booking_ref}`. A refund of a paid booking stays on the website, and that refund is the whole fare.
+
+The reply is English only. A short `yes` confirms. `好` does not.
 
 The assistant has no admin permission. It cannot open admin routes, list every ticket, check a passenger in, or change system settings.
 
@@ -8,12 +12,12 @@ The rules below are also in the system prompt (`SYSTEM` in `backend/app/chat/ser
 
 ## Can
 
-- Search trains and explain only the options `search_trains` returned, in English or 繁體中文. The reply language follows the passenger's latest message.
+- Search trains and explain only the options `search_trains` returned, in English only.
 - Read the signed-in user's saved passengers and use only those names on a hold.
 - Read the signed-in user's own bookings and unpaid holds with `list_my_bookings`, so a pending hold can be found by train code without guessing a reference. The list never includes another passenger's tickets.
 - Resolve the station text the passenger typed. `Hong Kong West Kowloon`, `Hong Kong West Kowloon Station`, `XiJiuLong`, `西九龍`, `香港西九龍`, and `HKW` select station `HKW`. The name shown is `Hong Kong West Kowloon`, the one stored on the station row. Other stations keep their current display names.
 - Prepare a hold card with `prepare_hold`. That card does not insert a ticket.
-- Hold the seats after an explicit confirmation: a short reply such as `yes` or `好`, or the confirm button. The hold uses the same booking path as `POST /bookings`, including that path's once-only reservation email.
+- Hold the seats after an explicit confirmation: a short reply such as `yes`, or the confirm button. The hold uses the same booking path as `POST /bookings`, including that path's once-only reservation email.
 - Prepare the on-site checkout page with `prepare_checkout`, and open `/checkout/{ref}` only after the passenger confirms that step.
 - Prepare a cancel card with `prepare_cancel` for one unpaid hold that belongs to this passenger. After a short `yes` or the confirm button, the server cancels it through `POST /bookings/{booking_ref}/cancel` (`_cancel_unpaid`). The card does not cancel anything by itself.
 
@@ -57,4 +61,4 @@ Tool parameters in that same body are reduced to the schema keywords HKBU Gemini
 
 The page and nginx allow 120 seconds for one `POST /chat` or `POST /chat/confirm`. Each model call is capped at 45 seconds. The tool loop stops after 100 seconds and returns what it has, including a hold card that was already prepared. The passenger can send the journey again if the budget runs out.
 
-On a machine that already runs Compose, build the API image for this code and the web image for the longer page limit: `docker compose up -d --build api frontend`. Put the provider settings in `.env` first. The web image does not receive the key.
+Put `HKBU_API_KEY` or `OPENAI_API_KEY` in `.env` first. Each key is listed in [the setup guide](system-setup-guide.md). Then build the API and the website: `docker compose up -d --build api frontend`. The web image does not receive the key. A later edit of `.env` needs `docker compose up -d --force-recreate api`.

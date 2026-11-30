@@ -1,9 +1,4 @@
-"""Journeys with at most one change of train.
-
-Stations are nodes. A train that calls at two stops, in order, is a directed
-edge. Search returns the direct edges, plus paths of two edges that meet at
-one station with time to change.
-"""
+"""Direct trains, plus one change when the connection time fits."""
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
@@ -89,12 +84,9 @@ def wait_ok(arrive: datetime | None, depart: datetime | None) -> bool:
 
 
 def visible_for_party(remainings: list[int | None], passengers: int) -> bool:
-    """Keep a sold-out itinerary. Drop one that still has too few seats.
+    """Keep a sold-out itinerary. Drop one that still has seats but fewer than the party.
 
-    Journey search and the schedules list both use this. A party size used to
-    hide a run with nothing left, so the results page never received the
-    journeys it already knows how to mark Sold out. A run that still has some
-    seats, but fewer than the party, is left out.
+    Search and the schedule list share this so a sold-out run still reaches the page.
     """
     counts: list[int] = []
     for remaining in remainings:

@@ -79,9 +79,8 @@ def _listed_segments(
     for schedule, board, alight in rows:
         sold = seats_sold_on_segment(db, schedule.id, board.seq, alight.seq)
         remaining = max(schedule.train.capacity - sold, 0)
-        # Hide a run that still has seats, but not enough for the party.
-        # A sold-out run stays in the list. Omit the parameter and every run
-        # stays, as before.
+        # A party hides a run that still has some seats but not enough.
+        # A sold-out run stays. Omit passengers and every run stays.
         if passengers is not None and not visible_for_party([remaining], passengers):
             continue
         out.append(
@@ -110,12 +109,7 @@ def segments_between(
     day: date_type,
     passengers: int | None = None,
 ) -> list[SegmentOut]:
-    """Trains between two stations for a caller that already holds a session.
-
-    Chat calls this instead of the route. `search`'s fourth parameter is the
-    party size and the session is injected with Depends, so
-    `search(origin, destination, date, db)` binds the session to `passengers`.
-    """
+    """Trains between two stations. The fourth argument is the party size, so a session must not be passed there."""
     expire_reserved(db)
     segments, _versions = _listed_segments(db, origin.strip(), destination.strip(), day, passengers)
     return segments

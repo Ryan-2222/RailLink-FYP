@@ -1,14 +1,4 @@
-"""Stripe Checkout return URLs.
-
-The web app uses PUBLIC_APP_URL. The phone may pass return_base (`raillink://`
-or the Expo client). Any other base is rejected: the value is written into
-Stripe's success URL. `{CHECKOUT_SESSION_ID}` is sent literally.
-
-Stripe requires a host. https, http, and `exp://{host}/--` keep a slash before
-`checkout/{ref}`. `raillink://` and `raillink:///` have an empty host; both are
-sent as `raillink://checkout/{ref}`, because `raillink:///checkout/{ref}` is
-rejected as "Not a valid URL". Success adds `?session_id={CHECKOUT_SESSION_ID}`.
-"""
+"""Stripe return URLs. An empty-host raillink base is sent as raillink://checkout/{ref}."""
 
 import ipaddress
 from urllib.parse import urlparse
@@ -21,11 +11,7 @@ _APP_SCHEMES = {"raillink", "exp"}
 
 
 def _clean(raw: str) -> str:
-    """Drop a trailing slash without eating an empty-host scheme prefix.
-
-    `raillink://` is already safe. `raillink:///` is the same prefix with an
-    empty host: str.rstrip("/") would remove every slash and leave `raillink:`.
-    """
+    """Drop a trailing slash without turning raillink:/// into raillink:."""
     marker = "://"
     index = raw.find(marker)
     if index == -1:
@@ -40,14 +26,7 @@ def _clean(raw: str) -> str:
 
 
 def _join(base: str, tail: str) -> str:
-    """Join a return base and a path into a URL that has a host.
-
-    `raillink://` and `raillink:///` are empty-host prefixes. Appending the
-    path with a third slash yields `raillink:///checkout/{ref}`, which Stripe
-    rejects. The first path segment is the host instead:
-    `raillink://checkout/{ref}`. Bases that already have a host, including
-    `exp://192.168.1.20:8081/--` and https, keep a slash before the path.
-    """
+    """Join a return base and a path. An empty-host base uses the first path segment as the host."""
     scheme, sep, rest = base.partition("://")
     if sep and rest.strip("/") == "":
         return f"{scheme}://{tail}"

@@ -52,9 +52,19 @@ search_history
 user_preferences
 ```
 
-`seq` is the order along the run, starting at 0. Search only returns a journey
-when the boarding stop has a smaller `seq` than the alighting stop, so the
-reverse direction does not match the same train.
+## How the tables connect
+
+This is the link between the main tables. It is the same idea as an ERD, written as a list. There is no separate diagram file.
+
+- One `users` row can have many `bookings`.
+- One `bookings` row can have many `tickets`. The refund amount and the Stripe ids sit on the booking, not on each seat.
+- One `trains` row can have many `schedules`. One schedule is that train on one date.
+- One `schedules` row has many `schedule_stops`, in `seq` order, starting at 0.
+- A `tickets` row points at one schedule and at two stops on it: where the passenger boards and where they get off.
+- `booking_events` only gains rows. A row is not edited later.
+- `saved_passengers`, `favourites`, `search_history`, and `user_preferences` each belong to one user.
+
+Search only returns a journey when the boarding stop has a smaller `seq` than the alighting stop, so the reverse direction does not match the same train.
 
 Tickets use `reserved`, `paid`, `cancelled`, and `used` statuses. A `used`
 ticket remains in the inventory calculation so check-in does not free its seat

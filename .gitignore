@@ -1,5 +1,6 @@
 .env
 .env*.local
+.env.example.notes
 __pycache__/
 *.py[cod]
 .DS_Store
@@ -20,3 +21,6 @@ backend/.idea/
 *.docx
 FYP-Guide.md
 SamplePastFYP/
+
+# Tooling notes for coding agents. Not part of the project.
+AGENTS.md

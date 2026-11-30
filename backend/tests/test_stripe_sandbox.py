@@ -1,12 +1,4 @@
-"""Stripe sandbox rules that do not call Stripe.
-
-A live key is refused. Without a test key, checkout does not pretend to pay.
-A paid Checkout session marks the booking paid. If the hold has already been
-cancelled, the charge is refunded and the ticket stays cancelled.
-
-A test that calls Stripe's API must use @pytest.mark.stripe_live. Those tests
-are skipped unless STRIPE_SECRET_KEY starts with sk_test_.
-"""
+"""Stripe sandbox rules with Stripe replaced. A live key is refused."""
 
 from decimal import Decimal
 

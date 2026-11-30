@@ -34,8 +34,7 @@ def pytest_collection_modifyitems(config, items):
 
 
 def _skip_or_stop(items, reason: str) -> None:
-    # Locally a missing database skips the suite. CI sets PYTEST_REQUIRE_MYSQL
-    # so a SQLite URL or a downed server fails the job instead of looking green.
+    # A missing database skips the suite. PYTEST_REQUIRE_MYSQL=1 fails the run instead.
     if os.environ.get("PYTEST_REQUIRE_MYSQL") == "1":
         pytest.exit(reason, returncode=1)
     for item in items:
@@ -90,8 +89,8 @@ def _delete_booking_events(db, schedule_ids: list[int], user_ids: list[int]) -> 
 
 @pytest.fixture(scope="module")
 def run():
-    # GitHub Actions starts an empty MySQL. The API creates tables when it
-    # boots, which is later than this fixture's inserts, so do it here too.
+    # A fresh MySQL has no tables until the API boots. This fixture inserts
+    # before that, so create the tables here too.
     ensure_runtime_schema()
     suffix = secrets.token_hex(3).upper()
     service_date = date.today() + timedelta(days=60)

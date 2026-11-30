@@ -1,10 +1,4 @@
-"""A succeeded Stripe Checkout must not be thrown away with the seat hold.
-
-The webhook secret may be unset, and the browser may never call confirm.
-Checkout therefore returns the session id and stores it. Hold expiry and
-cancel ask Stripe before they treat the booking as unpaid. Reconcile attaches
-that charge from the booking reference alone.
-"""
+"""A succeeded Checkout is stored and settled even when the browser never calls confirm."""
 
 from datetime import timedelta
 from decimal import Decimal
@@ -59,11 +53,7 @@ def test_checkout_returns_the_session_id_with_the_url(run, monkeypatch):
 
 
 def test_checkout_sends_stripe_a_hosted_raillink_return_url(run, monkeypatch):
-    """return_base=raillink:/// is stored as an empty host, then sent with one.
-
-    Stripe accepted return_base=raillink:// and rejected raillink:///checkout/{ref}.
-    Both prefixes therefore send the host form Stripe already accepted.
-    """
+    """raillink:/// is sent as raillink://checkout/{ref}, the form Stripe accepts."""
     monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_paid_hold")
     monkeypatch.setattr(settings, "stripe_webhook_secret", "")
     booked = run.client.post("/bookings", json=_body(run, "01A"), headers=run.headers)
@@ -269,12 +259,7 @@ def test_confirm_accepts_the_session_id_when_the_return_url_was_lost(run, monkey
 
 
 def test_empty_reconcile_of_an_open_unpaid_session_is_not_a_stripe_outage(run, monkeypatch):
-    """The saved Checkout Session was retrieved and is simply unpaid.
-
-    Search is a fallback for a session id that was never stored. It must not
-    turn this into 503 when retrieve already succeeded. Confirm with no
-    session id uses the same path. The webhook secret stays unset.
-    """
+    """An open unpaid session that retrieve already read is not a Stripe outage."""
     ref, body, booked = _checkout(run, monkeypatch)
     monkeypatch.setattr(settings, "stripe_webhook_secret", "")
     _install_retrieve(monkeypatch, run, booked, paid_ids=set())

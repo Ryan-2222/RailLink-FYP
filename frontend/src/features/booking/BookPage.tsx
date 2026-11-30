@@ -362,11 +362,7 @@ function Booking({
         <JourneySummary journey={journey} />
       </div>
 
-      {/*
-        One workspace. On a wide screen the passengers, the seat map, and the
-        price sit side by side; the state machine still decides which of them
-        can be edited. Narrower screens show the active step and the price.
-      */}
+      {/* One workspace. A wide screen shows the steps side by side; a narrow screen shows the active step. */}
       <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem] xl:grid-cols-[22rem_minmax(0,1fr)_20rem]">
         {editingPassengers ? (
           <form

@@ -10,16 +10,16 @@ HKBU final-year project: a railway ticket booking system. A passenger searches a
 | Web | React, TypeScript, Vite. Node 22.12 or newer for a host dev server |
 | Phone | Expo SDK 58, React Native. Compose does not start it |
 
-The November 2026 developer report describes Git commit `b5ebc029` (Remove unused code Integration (#55)). This tree is later.
-
-- Search and booking take 1 to 9 passengers. The website and the phone use a +/− stepper. Zero can appear in the stepper and is not sent. The report's 1–5 menu is the older control.
-- `LLM_PROVIDER` defaults to `hkbu`. `openai` is the other choice. `fake` and any other name are rejected, and chat does not fall back to a keyword script. The report's default `fake` provider is the older path.
-- Mailpit is not in this stack. There is no inbox on port 8025. Hold and paid mail use `SMTP_*`. An empty `SMTP_HOST` skips sending and leaves the booking as it is.
+- Search and booking take 1 to 9 passengers. The website and the phone use a +/− stepper. Zero can appear in the stepper and is not sent.
+- `LLM_PROVIDER` defaults to `hkbu`. `openai` is the other choice. `fake` and any other name are rejected, and chat does not fall back to a keyword script.
+- The assistant replies in English only. Hold, checkout, and cancel cards are English, and confirmation is a short `yes` or the button. Station aliases such as `西九龍` still select Hong Kong West Kowloon.
+- There is no GitHub Actions workflow. The tests below run on the machine.
+- Hold and paid mail use `SMTP_*`. An empty `SMTP_HOST` skips sending and leaves the booking as it is.
 - The waiting room and the async booking queue stay off unless `WAITING_ROOM_ENABLED` or `ASYNC_BOOKING_ENABLED` is set. There is no admin switch. When the room is off, `POST /waiting-room/join` returns 400.
 
 Seat inventory is protected by a database row lock and a transaction. Checkout uses Stripe's sandbox (`sk_test_` keys only). `POST /bookings/{ref}/pay-mock` remains for the automated seat tests. The website does not call it.
 
-A fresh clone needs Docker and a copy of the environment file. It does not need a machine-specific path.
+A fresh clone needs Docker and a copy of the environment file. It does not need a machine-specific path. The setup steps for the source submission are in [docs/system-setup-guide.md](docs/system-setup-guide.md). The user's manual, systems manual, technical manual, short summary, and test cases are in the same `docs/` folder.
 
 ```bash
 cp .env.example .env
@@ -58,7 +58,6 @@ Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `
 | `TICKET_SIGNING_KEY` | Optional. A 32-byte Ed25519 seed, base64. Empty derives the boarding-pass key from `JWT_SECRET`, which is enough to develop and to run the tests. Set it when you want the key to stay put even if `JWT_SECRET` changes. Changing the key invalidates codes already saved on phones. |
 | `SMTP_HOST` / `SMTP_PORT` | Where hold and paid emails are sent. Leave `SMTP_HOST` empty and the booking still completes without a message. This project's preview uses Gmail (`smtp.gmail.com`, port 587, `SMTP_STARTTLS=true`). `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM` stay in the gitignored `.env`. The example From address is `RailLink <raillink.cs@gmail.com>`. Compose does not replace those SMTP settings. |
 | `REDIS_URL` | Search cache, waiting room, and the flash-sale queue. Host tools use `127.0.0.1`. Compose sets `redis://redis:6379/0`. |
-| `REFUND_TIERS` | Hours before departure, then the percent refunded. The first threshold still met wins. `48:100,24:80,2:50,0:20` is a full refund at 48 hours, then 80%, 50%, and 20% up to departure. |
 | `LLM_PROVIDER` | `hkbu` (default) or `openai`. Anything else is rejected. Chat does not book without a model. |
 | `HKBU_BASE_URL` | HKBU GenAI root, used only when `LLM_PROVIDER=hkbu`. Default `https://genai.hkbu.edu.hk/api/v1`. |
 | `HKBU_API_KEY` | Bearer key for HKBU. Required when `LLM_PROVIDER=hkbu`. Do not commit it, and do not put it in the web or mobile app. |
@@ -67,11 +66,13 @@ Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `
 | `OPENAI_API_KEY` | OpenAI key. Required when `LLM_PROVIDER=openai`. |
 | `OPENAI_MODEL` | Exact model id for OpenAI. Default `gpt-5-mini`. |
 
+Every key in `.env.example` is explained in [docs/system-setup-guide.md](docs/system-setup-guide.md). The three you usually type yourself are `HKBU_API_KEY`, `STRIPE_SECRET_KEY` (`sk_test_` only), and `SMTP_PASSWORD` if you want email.
+
 After editing `.env`, recreate the API container: `docker compose up -d --force-recreate api`. `HOLD_MINUTES` is also baked into the web build, so a change there needs `docker compose up -d --build`.
 
 ## Booking chat
 
-`POST /chat` is the signed-in passenger's assistant. What it may and may not do is in [docs/booking-chat-assistant.md](docs/booking-chat-assistant.md). The system prompt is `SYSTEM` in `backend/app/chat/service.py`, and the tools are `TOOL_SPECS` in `backend/app/chat/tools.py`. It can search trains, look at seats, and prepare a hold or the checkout page. A hold or the checkout page still starts only after the passenger confirms. The model may only call tools this API already implements. It does not change fares or who is allowed to book. A chat hold sends the same reservation email as `POST /bookings`. Payment and the paid email stay on the checkout page.
+`POST /chat` is the signed-in passenger's assistant. It replies in English only, on the website and on the phone. What it may and may not do is in [docs/booking-chat-assistant.md](docs/booking-chat-assistant.md). The system prompt is `SYSTEM` in `backend/app/chat/service.py`, and the tools are `TOOL_SPECS` in `backend/app/chat/tools.py`. It can search trains, look at seats, and prepare a hold or the checkout page. A hold, checkout, or cancellation still starts only after a short `yes` or the confirm button. A Chinese word such as `好` does not confirm. The model may only call tools this API already implements. It does not change fares or who is allowed to book. A chat hold sends the same reservation email as `POST /bookings`. Payment and the paid email stay on the checkout page.
 
 `LLM_PROVIDER` defaults to `hkbu`. `openai` is the other choice. A blank value, `fake`, or any other name is rejected. If the chosen key, base URL, or model is missing, `POST /chat` returns 503. If the model cannot be reached, it returns 502. Chat does not fall back to keyword matching.
 
@@ -173,7 +174,7 @@ In Swagger: login → Authorize → `Bearer <access_token>`.
 4. `GET /schedules/{id}/seats`
 5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`. A booking holds 1 to 9 passengers. Optional `contact_email` and `contact_phone` are stored on the booking. A hold email goes out once when `SMTP_HOST` is set.
 6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. `pay-mock` remains for tests only. The paid email is sent from confirm and from the webhook, once.
-7. `POST /bookings/{booking_ref}/cancel` releases an unpaid hold straight away. Calling it again after the hold has expired still succeeds. A paid, unused booking before departure is refunded through Stripe test mode. The percent comes from `REFUND_TIERS`. The orders page shows that amount before confirm.
+7. `POST /bookings/{booking_ref}/cancel` releases an unpaid hold straight away. Calling it again after the hold has expired still succeeds. A paid, unused booking before departure is refunded in full through Stripe test mode. There is no partial refund. The orders page shows that amount before confirm.
 
 An admin uses `/admin/stations`, `/admin/trains`, `/admin/schedules`, `/admin/tickets`, and `/admin/audit`. A normal user receives 403. Check-in is `POST /admin/tickets/{ticket_id}/check-in`. `GET /admin/booking-events` lists the append-only log, filtered by `booking_ref` and `date`. A row is written in the same transaction when a booking is held, paid, cancelled, released by the hold sweeper, or checked in. The row is not updated afterwards. Repeating a request with the same Idempotency-Key does not write a second row.
 
@@ -191,7 +192,7 @@ python -m pytest
 
 On Windows, activate with `.venv\Scripts\activate`.
 
-The tests create their own stations, train, run, and users, then delete them. The booking race tests need MySQL. SQLite ignores `SELECT ... FOR UPDATE`, so a run against SQLite skips those tests instead of pretending the lock works. On your machine that skip is a warning. In GitHub Actions `PYTEST_REQUIRE_MYSQL=1`, and a skip fails the job. `backend/tests/test_health.py` mocks MySQL and Redis, so that file runs without Docker.
+The tests create their own stations, train, run, and users, then delete them. The booking race tests need MySQL. SQLite ignores `SELECT ... FOR UPDATE`, so a run against SQLite skips those tests instead of pretending the lock works. Set `PYTEST_REQUIRE_MYSQL=1` when a missing MySQL should fail the run instead of skipping. `backend/tests/test_health.py` mocks MySQL and Redis, so that file runs without Docker.
 
 `backend/tests/test_booking_race.py` runs those races inside one process. `backend/tests/test_replica_race.py` starts two uvicorn processes. Neither starts Gunicorn. The HTTP load test in [loadtest/README.md](loadtest/README.md) books against a separate Compose project (`docker-compose.loadtest.yml`) with several Gunicorn workers, MySQL, and Redis, and checks that a seat is not sold twice. It listens on port 18080. It does not use the dev API on port 8000.
 
@@ -214,16 +215,6 @@ cd frontend
 npx playwright install --with-deps chromium
 npm run e2e
 ```
-
-## Continuous integration
-
-`.github/workflows/ci.yml` runs on every push and pull request.
-
-- **Backend.** Python 3.12 and pytest against a `mysql:8.4` service, including `tests/test_booking_race.py`, `tests/test_chat.py`, and `tests/test_llm_provider.py`. The job fails if that MySQL is missing, rather than skipping the race tests. `STRIPE_SECRET_KEY` is passed from the repository secret of the same name when it exists. Live Stripe tests are skipped when that secret is missing or is not an `sk_test_` key. `STRIPE_WEBHOOK_SECRET` is optional and only needed by a live webhook test. The chat tests do not call HKBU or OpenAI, and no model key is required.
-- **Frontend.** `npm ci`, `npm run typecheck`, and `npm run build`.
-- **Browser.** Compose starts the stack, then Playwright searches Futian to Humen and signs in. That job clears `SMTP_HOST`, so a booking does not send mail and no mail password is required.
-
-No secret is required for the current suite to pass. Add `STRIPE_SECRET_KEY` only when you introduce a test that calls Stripe.
 
 ## Develop on the host
 
@@ -278,12 +269,11 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 | `backend/app/routers/bookings.py` | Lock the schedule row, recheck the overlap, insert in one transaction. Checkout calls Stripe. Cancel refunds a paid unused booking |
 | `backend/app/payments.py` | Stripe Checkout in test mode, refund if the hold has already lapsed |
 | `backend/app/mailer.py` | Hold and paid emails through SMTP. The paid email embeds each ticket's gate QR |
-| `backend/app/refunds.py` | Refund percent from `REFUND_TIERS` |
+| `backend/app/refunds.py` | Turns a full-fare refund into the cents Stripe expects |
 | `backend/app/routers/admin.py` | Stations, trains, schedules, ticket list, and check-in |
 | `frontend/` | React client. Production image proxies `/api` to the API |
 | `mobile/` | Expo client for search, seats, holds, Stripe, tickets, and the gate |
 | `shared/` | Types and booking helpers used by the website and the phone |
-| `.github/workflows/ci.yml` | pytest on MySQL 8.4, and the frontend type-check and build |
 
 Overlapping journeys are refused with 409 and this body:
 

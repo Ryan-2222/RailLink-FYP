@@ -1,11 +1,4 @@
-"""Chooses which assistant backend runs a turn.
-
-OpenAIProvider posts to an OpenAI-shaped `/chat/completions` endpoint.
-HKBU and OpenAI both use that class, each with its own URL, key, and model.
-The platform returns tool_calls and does not run them; this process does.
-There is no offline keyword assistant. A missing key, a blank provider, or an
-unreachable model fails the turn instead of booking on its own.
-"""
+"""HKBU and OpenAI share one client. A missing key or an unreachable model fails the turn."""
 
 import json
 from dataclasses import dataclass, field
@@ -43,10 +36,8 @@ class ModelTurn:
     extra: dict = field(default_factory=dict)
 
 
-def _pay_question(chinese: bool, checkout: dict) -> str:
+def _pay_question(checkout: dict) -> str:
     lines = "\n".join(checkout.get("summary") or [])
-    if chinese:
-        return f"座位已鎖定。回覆「好」就會前往結帳付款。付款在結帳頁完成。\n{lines}"
     return (
         "The seats are held. Reply yes to review and pay. "
         "Payment stays on the checkout page.\n" + lines
@@ -72,12 +63,7 @@ class ChatEndpoint:
 
 
 class OpenAIProvider:
-    """POST {base}/chat/completions and read an OpenAI-shaped message.
-
-    HKBU and OpenAI both use this class. The endpoint is chosen from
-    LLM_PROVIDER. A tool_calls entry is parsed here and run by the booking
-    loop, not by the model platform.
-    """
+    """POST {base}/chat/completions. This process runs the tool_calls."""
 
     def __init__(self, endpoint: ChatEndpoint) -> None:
         self.endpoint = endpoint
@@ -120,10 +106,7 @@ class OpenAIProvider:
             raise ProviderError("The language model could not be reached") from error
 
 
-# OpenAI accepts a wide JSON Schema. HKBU Gemini's function schema does not:
-# exclusiveMinimum is rejected with HTTP 400, and other draft keywords are not
-# fields on that schema either. The wire payload keeps the shared subset.
-# Integer gt/lt bounds are rewritten to inclusive minimum/maximum first.
+# Gemini rejects exclusiveMinimum, so the wire schema keeps the shared subset.
 _MODEL_SCHEMA_KEYS = frozenset({
     "type",
     "description",

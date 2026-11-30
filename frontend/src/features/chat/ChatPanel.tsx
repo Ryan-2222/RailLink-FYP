@@ -9,14 +9,7 @@ import { holdStore, parseServerInstant } from '@/lib/holds'
 import { ChatIcon, XIcon } from '@/components/icons'
 import { Button, cx } from '@/components/ui'
 
-/**
- * Search, hold, and unpaid cancel run only as the signed-in passenger, and
- * only after they confirm. Payment leaves this panel for the in-app checkout
- * page. Card numbers and the account email are not collected here.
- *
- * The shell owns `open`. The close control stays above the phone sheet, and
- * the launcher stays in the top bar so it does not cover the hold button.
- */
+/** Signed-in booking chat. A hold or cancel runs only after the passenger confirms, and payment leaves this panel. */
 export function ChatPanel({
   id,
   open,
@@ -119,7 +112,6 @@ export function ChatPanel({
     void send(draft)
   }
 
-  const waitingInChinese = /[\u4e00-\u9fff]/.test(messages.findLast((message) => message.role === 'user')?.content ?? '')
 
   return (
     <>
@@ -141,7 +133,7 @@ export function ChatPanel({
             </span>
             <div className="min-w-0 flex-1">
               <p className="font-semibold text-slate-900">RailLink assistant</p>
-              <p className="text-xs text-slate-600">English or 繁體中文 · confirms before it changes a booking</p>
+              <p className="text-xs text-slate-600">English only · confirms before it changes a booking</p>
             </div>
             <button
               type="button"
@@ -189,7 +181,7 @@ export function ChatPanel({
                 </div>
               </div>
             )}
-            {busy && <p className="text-sm text-slate-600">{waitingInChinese ? '請稍等…' : 'One moment…'}</p>}
+            {busy && <p className="text-sm text-slate-600">One moment…</p>}
             {error && (
               <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 ring-1 ring-red-300">
                 {error}
@@ -210,7 +202,7 @@ export function ChatPanel({
               maxLength={2000}
               autoComplete="off"
               disabled={busy}
-              placeholder={waitingInChinese ? '輸入訊息' : 'Message'}
+              placeholder="Message"
               className="tap min-w-0 flex-1 rounded-lg border border-slate-500 bg-white px-3 text-base text-slate-900 placeholder:text-slate-500 disabled:bg-slate-100"
             />
             <Button type="submit" disabled={busy || !draft.trim()}>

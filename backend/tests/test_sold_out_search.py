@@ -1,8 +1,4 @@
-"""Passenger search keeps a journey that has no seats left.
-
-The results page says Sold out when remaining_seats is 0. That card never
-appears if search drops those journeys for a party of one.
-"""
+"""Search keeps a journey with no seats left so the page can mark it sold out."""
 
 import pytest
 from pydantic import ValidationError

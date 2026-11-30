@@ -1,15 +1,4 @@
-"""One reservation email and one paid email per booking.
-
-The paid message is sent only after Stripe has confirmed the payment, from
-`fulfill_checkout` (the browser return and the webhook). It is HTML, with a
-plain-text copy, and each seat's gate QR is that ticket's signed boarding
-code. The hold message lists the same ticket fields and does not include a
-boarding code. The seat hold length comes from HOLD_MINUTES.
-
-Sending happens after the booking transaction has committed. If the mail
-server fails, the claim is cleared so a later retry can try again, and the
-tickets are left untouched.
-"""
+"""One hold email and one paid email, sent after the booking commits."""
 
 import logging
 from datetime import datetime, timezone

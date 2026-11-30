@@ -1,8 +1,4 @@
-/**
- * The other-date box follows the selected day. A chip tap clears any draft.
- * Typing a full YYYY-MM-DD commits that day so the matching chip can light up.
- * A half-written value stays in the box and does not move the chips.
- */
+/** A finished YYYY-MM-DD selects that day. A half-written value stays in the box. */
 export function shownTravelDate(selected: string, draft: string | null): string {
   return draft ?? selected
 }

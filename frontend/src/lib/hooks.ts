@@ -34,11 +34,7 @@ export function usePageTitle(title: string) {
   }, [title])
 }
 
-/**
- * Server time, re-rendered on each server-second boundary. Derived from the
- * absolute clock every tick rather than by counting down, so a throttled
- * background tab or a sleeping phone shows the right value on wake.
- */
+/** Server time from the absolute clock, so a sleeping tab shows the right value on wake. */
 export function useServerNow(enabled = true) {
   const [now, setNow] = useState(() => serverClock.now())
   useEffect(() => {

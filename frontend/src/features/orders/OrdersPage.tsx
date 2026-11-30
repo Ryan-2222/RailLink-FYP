@@ -219,8 +219,7 @@ function OrderCard({ booking }: { booking: Booking }) {
         {refundable && (
           <div className="col-span-full flex flex-wrap items-center justify-between gap-2 lg:mt-1 lg:rounded-lg lg:bg-slate-50 lg:px-3 lg:py-2">
             <p className="text-sm text-slate-700">
-              Cancelling now refunds {formatMoney(booking.refund_available ?? 0)}
-              {booking.refund_percent != null ? ` (${booking.refund_percent}%)` : ''}.
+              Cancelling now refunds the full fare, {formatMoney(booking.refund_available ?? 0)}.
             </p>
             <Button variant="danger" size="sm" onClick={() => setConfirmRefund(true)}>
               Cancel and refund

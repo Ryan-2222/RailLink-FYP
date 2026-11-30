@@ -1,10 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 
-/**
- * Hong Kong West Kowloon → GuangZhouNan on the seeded timetable is one direct
- * train (G6531) and three one-change journeys. Two or more changes are not
- * planned by search, so that section is checked with a stubbed response.
- */
+/** The seeded Kowloon to GuangZhouNan search is one direct train and three one-change journeys. */
 
 function daysFromToday(days: number): string {
   const date = new Date()

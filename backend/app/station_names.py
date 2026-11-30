@@ -1,10 +1,4 @@
-"""Station names a passenger might type, mapped to the station code.
-
-The name stored on the station row is what the API returns. HKW's official
-English name is Hong Kong West Kowloon. Older labels, including Hong Kong
-West Kowloon Station, plus pinyin and Chinese names, still select that same
-code. Other stations keep their compact names.
-"""
+"""Passenger wording mapped to a station code. The API returns the stored station name."""
 
 from sqlalchemy import or_
 from sqlalchemy.orm import Session
@@ -58,11 +52,7 @@ def station_code_for(text: str) -> str | None:
 
 
 def station_for(db: Session, text: str) -> Station | None:
-    """The station for an official name, a code, or a known alias.
-
-    Partial names stay with the chat resolver. Search stores a code after
-    this lookup, so an old label still saves HKW.
-    """
+    """The station for an official name, a code, or a known alias."""
     raw = normalised_station_text(text)
     if not raw:
         return None

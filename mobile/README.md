@@ -4,7 +4,7 @@ Expo SDK 58, React Native, and TypeScript, for the same booking API as `frontend
 
 ## Run it against your API
 
-Compose starts MySQL, Redis, and the API. It does not start this app, and it does not start Mailpit. Leave the API container on port 8000. A second `uvicorn` on that port will not bind.
+Compose starts MySQL, Redis, and the API. It does not start this app. Leave the API container on port 8000. A second `uvicorn` on that port will not bind.
 
 ```bash
 docker compose up -d
@@ -57,4 +57,4 @@ npm run test:e2e
 
 ## What is on the phone
 
-Search, results, a passenger stepper for a party of 1 to 9, the SVG seat map (business 2+1, second class 2+2 or 2+3), a hold countdown synced with `GET /time`, Stripe, orders, offline tickets, and cancel. Zero on the stepper is not sent. Paid tickets store the server's `ticket_code` and show it as a QR code. The Gate tab is only on an admin account: the camera reads that code and `POST /admin/tickets/scan` checks it in.
+Search, results, a passenger stepper for a party of 1 to 9, the seat map (business 2+1, second class 2+2 or 2+3), a hold countdown synced with `GET /time`, Stripe, orders, offline tickets, and cancel. Zero on the stepper is not sent. A paid cancel before departure returns the full fare. A signed-in passenger can open the booking assistant. It replies in English only and asks before it holds seats, opens checkout, or cancels a hold. Paid tickets store the server's `ticket_code` and show it as a QR code. The Gate tab is only on an admin account: the camera reads that code and `POST /admin/tickets/scan` checks it in. Phone steps for a passenger are also in [../docs/users-manual.md](../docs/users-manual.md).

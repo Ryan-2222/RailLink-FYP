@@ -20,3 +20,6 @@ backend/.idea/
 *.docx
 FYP-Guide.md
 SamplePastFYP/
+
+# Tooling notes for coding agents. Not part of the project.
+AGENTS.md

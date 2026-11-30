@@ -1,8 +1,24 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type APIRequestContext, type TestInfo } from '@playwright/test'
 
 const API = 'http://127.0.0.1:8000'
 
-test('a passenger types a booking and opens checkout for that hold', async ({ page, request }) => {
+async function skipWhenChatHasNoModel(request: APIRequestContext, testInfo: TestInfo) {
+  const login = await request.post(`${API}/auth/login`, {
+    data: { email: 'user@example.com', password: 'user12345' },
+  })
+  expect(login.ok()).toBeTruthy()
+  const { access_token: token } = await login.json()
+  const probe = await request.post(`${API}/chat`, {
+    headers: { Authorization: `Bearer ${token}` },
+    data: { messages: [{ role: 'user', content: 'hello' }] },
+  })
+  if (probe.status() === 503) {
+    testInfo.skip(true, 'Chat needs HKBU_API_KEY or OPENAI_API_KEY. This run has no model key.')
+  }
+}
+
+test('a passenger types a booking and opens checkout for that hold', async ({ page, request }, testInfo) => {
+  await skipWhenChatHasNoModel(request, testInfo)
   const login = await request.post(`${API}/auth/login`, {
     data: { email: 'user@example.com', password: 'user12345' },
   })
@@ -74,7 +90,8 @@ test('a passenger types a booking and opens checkout for that hold', async ({ pa
   await expect(page.getByLabel(/card number/i)).toHaveCount(0)
 })
 
-test('a passenger cancels their own unpaid hold only after confirming', async ({ page, request }) => {
+test('a passenger cancels their own unpaid hold only after confirming', async ({ page, request }, testInfo) => {
+  await skipWhenChatHasNoModel(request, testInfo)
   const login = await request.post(`${API}/auth/login`, {
     data: { email: 'user@example.com', password: 'user12345' },
   })

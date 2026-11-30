@@ -27,7 +27,7 @@ The rules below are also in the system prompt (`SYSTEM` in `backend/app/chat/ser
 - Pay or capture card data in the chat. There is no payment tool. A model reply that asks for a card number, card details, CVV, or 卡號 is replaced, and a card number in the conversation is redacted before it is sent to the model. Confirming checkout returns a path on this site. It does not open Stripe and it does not send the paid email.
 - Send its own email. The only mail a chat hold sends is `deliver_booking_email(..., "reserved")`, which is the same claim-once reservation email as `POST /bookings`. A failed send can be retried by confirming the same hold again. The assistant cannot address an arbitrary message. Cancelling a hold does not send email.
 - Call `hold_seats`, `pay_booking`, `refund_booking`, `capture_card`, `send_email`, `cancel_booking`, or `create_checkout`. Those names are refused. A raw cancel tool that acts immediately is not available. Cancellation is `prepare_cancel` plus confirmation.
-- Act as a general chatbot. The offline assistant asks for a journey instead. A live model is told to refuse and ask for the origin, destination, and date. Tools outside the booking list, including anything named like an admin or staff tool, do nothing.
+- Act as a general chatbot. The model is told to refuse and ask for the origin, destination, and date. Tools outside the booking list, including anything named like an admin or staff tool, do nothing.
 
 ## Confirmation
 
@@ -40,17 +40,16 @@ A second confirm of the same hold card does not book a second time. A second con
 
 ## Providers
 
-`LLM_PROVIDER=fake` is the default. Tests and a demo with no key use it. No model call is made.
+`LLM_PROVIDER` is `hkbu` or `openai`. The default is `hkbu`. There is no keyword assistant. If the chosen provider's key, base URL, or model is missing, `POST /chat` returns 503. If the model cannot be reached, it returns 502. Chat does not book on its own in either case.
 
 | `LLM_PROVIDER` | Settings |
 |---|---|
-| `fake` | No key and no network. |
 | `hkbu` | `HKBU_BASE_URL`, `HKBU_API_KEY`, `HKBU_MODEL`. Default model `gemini-3.8-flash`. |
 | `openai` | `OPENAI_BASE_URL`, `OPENAI_API_KEY`, `OPENAI_MODEL`. Default model `gpt-5-mini`. |
 
-Switching providers is an environment change. The two real providers do not share a key. The key stays in the API process. It is not in git, the web image, or the browser.
+Switching providers is an environment change. The two providers do not share a key. The key stays in the API process. It is not in git, the web image, or the browser.
 
-Both real providers use one client: `POST {base}/chat/completions`, bearer auth, `Content-Type: application/json`, `stream` false. `tool_calls[].function.arguments` is a JSON string. This API parses it and runs the tool. `gpt-5`, `gpt-5-mini`, and `gpt-5-nano` are sent without `temperature`, which those ids reject. Other ids, including the HKBU default, still send `temperature` 0. A 400 that names `temperature` is retried once without the field. The response body is not returned to the passenger.
+Both providers use one client: `POST {base}/chat/completions`, bearer auth, `Content-Type: application/json`, `stream` false. `tool_calls[].function.arguments` is a JSON string. This API parses it and runs the tool. `gpt-5`, `gpt-5-mini`, and `gpt-5-nano` are sent without `temperature`, which those ids reject. Other ids, including the HKBU default, still send `temperature` 0. A 400 that names `temperature` is retried once without the field. The response body is not returned to the passenger.
 
 Tool parameters in that same body are reduced to the schema keywords HKBU Gemini accepts. An integer `exclusiveMinimum` is sent as `minimum` (a positive id is `minimum: 1`). Python still rejects a zero id, an extra field, or a fare before any ticket is written.
 

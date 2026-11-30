@@ -14,7 +14,6 @@ from pydantic_settings import SettingsConfigDict
 from app.chat.provider import (
     CHAT_COMPLETION_TIMEOUT_SECONDS,
     ChatEndpoint,
-    FakeProvider,
     LLMNotConfigured,
     OpenAIProvider,
     ProviderError,
@@ -92,16 +91,17 @@ def _stub(monkeypatch, payload, *, status_code=200, error=None):
     return seen
 
 
-def test_settings_default_to_fake_and_the_documented_real_models(monkeypatch):
+def test_settings_default_to_hkbu_and_keep_the_openai_model(monkeypatch):
     _clear_provider_env(monkeypatch)
     fresh = IsolatedSettings()
-    assert fresh.llm_provider == "fake"
+    assert fresh.llm_provider == "hkbu"
     assert fresh.openai_base_url == "https://api.openai.com/v1"
     assert fresh.openai_api_key == ""
     assert fresh.openai_model == "gpt-5-mini"
     assert fresh.hkbu_base_url == "https://genai.hkbu.edu.hk/api/v1"
     assert fresh.hkbu_api_key == ""
     assert fresh.hkbu_model == "gemini-3.8-flash"
+    assert Settings.model_fields["llm_provider"].default == "hkbu"
     assert Settings.model_fields["hkbu_model"].default == "gemini-3.8-flash"
     assert Settings.model_fields["openai_model"].default == "gpt-5-mini"
 
@@ -138,47 +138,23 @@ def test_env_selects_openai_without_replacing_hkbu(monkeypatch):
     assert fresh.hkbu_model == "gemini-3.8-flash"
 
 
-@pytest.mark.parametrize("raw", ["fake", "FAKE", "", "  "])
-def test_blank_or_fake_provider_stays_offline(monkeypatch, raw):
+@pytest.mark.parametrize("raw", ["fake", "FAKE", "", "  ", "keyword"])
+def test_blank_or_fake_provider_is_rejected(monkeypatch, raw):
     monkeypatch.setattr(settings, "llm_provider", raw)
     monkeypatch.setattr(settings, "hkbu_api_key", "present")
     monkeypatch.setattr(settings, "openai_api_key", "present")
 
     def explode(*_args, **_kwargs):
-        raise AssertionError("fake provider must not call HTTP")
+        raise AssertionError("a rejected provider must not call HTTP")
 
     monkeypatch.setattr("app.chat.provider.httpx.post", explode)
-    provider = get_provider()
-    assert isinstance(provider, FakeProvider)
-    hello = provider.complete([{"role": "user", "content": "hello"}], _TOOLS)
-    assert hello.tool_calls == []
-    assert "Tell me the stations" in (hello.content or "")
-
-
-def test_fake_provider_still_plans_a_search():
-    provider = FakeProvider()
-    turn = provider.complete(
-        [
-            {"role": "system", "content": "The passenger is writing in English."},
-            {
-                "role": "user",
-                "content": "Book the first train from XiJiuLong to Futian on 2026-11-16 for my saved passenger",
-            },
-        ],
-        _TOOLS,
-    )
-    assert len(turn.tool_calls) == 1
-    assert turn.tool_calls[0].name == "search_trains"
-    assert turn.tool_calls[0].arguments == {
-        "origin": "XiJiuLong",
-        "destination": "Futian",
-        "date": "2026-11-16",
-    }
+    with pytest.raises(LLMNotConfigured, match="hkbu or openai"):
+        get_provider()
 
 
 def test_unknown_provider_is_rejected(monkeypatch):
     monkeypatch.setattr(settings, "llm_provider", "azure")
-    with pytest.raises(LLMNotConfigured, match="fake, openai, or hkbu"):
+    with pytest.raises(LLMNotConfigured, match="hkbu or openai"):
         get_provider()
 
 
@@ -701,105 +677,3 @@ def test_a_real_tool_call_keeps_the_thought_signature_the_model_returned(monkeyp
     assert sent["tool_calls"][0]["extra_content"] == extra
     assert sent["tool_calls"][0]["function"]["name"] == "search_trains"
     assert "hold_seats" not in json.dumps(sent)
-
-
-def test_fake_provider_cancels_the_named_hold_and_does_not_change_email():
-    provider = FakeProvider()
-    first = provider.complete(
-        [
-            {"role": "system", "content": "The passenger is writing in English."},
-            {"role": "user", "content": "I have a pending G6531 seat hold but my email is wrong."},
-        ],
-        [],
-    )
-    assert first.tool_calls == []
-    reply = (first.content or "").lower()
-    assert "account" in reply
-    assert "email" in reply
-    assert "cancel" in reply
-    assert "update_email" not in reply
-
-    asked = provider.complete(
-        [
-            {"role": "system", "content": "The passenger is writing in English."},
-            {"role": "user", "content": "I have a pending G6531 seat hold but my email is wrong."},
-            {"role": "assistant", "content": first.content},
-            {"role": "user", "content": "can you help me to cancel it?"},
-        ],
-        [],
-    )
-    assert asked.tool_calls[0].name == "list_my_bookings"
-    listed = {
-        "bookings": [
-            {
-                "booking_ref": "RL-AAA111",
-                "status": "reserved",
-                "train_code": "G6531",
-                "origin": "Hong Kong West Kowloon",
-                "destination": "Futian",
-            },
-            {
-                "booking_ref": "RL-BBB222",
-                "status": "reserved",
-                "train_code": "G1001",
-                "origin": "Futian",
-                "destination": "Humen",
-            },
-            {
-                "booking_ref": "RL-CCC333",
-                "status": "paid",
-                "train_code": "G6531",
-                "origin": "Hong Kong West Kowloon",
-                "destination": "Futian",
-            },
-        ]
-    }
-    chosen = provider.complete(
-        [
-            {"role": "system", "content": "The passenger is writing in English."},
-            {"role": "user", "content": "I have a pending G6531 seat hold but my email is wrong."},
-            {"role": "assistant", "content": first.content},
-            {"role": "user", "content": "can you help me to cancel it?"},
-            {
-                "role": "assistant",
-                "tool_calls": [{"id": "call_1", "function": {"name": "list_my_bookings", "arguments": "{}"}}],
-            },
-            {"role": "tool", "tool_call_id": "call_1", "content": json.dumps(listed)},
-        ],
-        [],
-    )
-    assert chosen.tool_calls[0].name == "prepare_cancel"
-    assert chosen.tool_calls[0].arguments == {"booking_ref": "RL-AAA111"}
-
-    ambiguous = dict(listed)
-    ambiguous["bookings"] = [
-        *listed["bookings"],
-        {
-            "booking_ref": "RL-DDD444",
-            "status": "reserved",
-            "train_code": "G6531",
-            "origin": "Hong Kong West Kowloon",
-            "destination": "Futian",
-        },
-    ]
-    unsure = provider.complete(
-        [
-            {"role": "user", "content": "can you help me to cancel the G6531 hold?"},
-            {
-                "role": "assistant",
-                "tool_calls": [{"id": "call_1", "function": {"name": "list_my_bookings", "arguments": "{}"}}],
-            },
-            {"role": "tool", "tool_call_id": "call_1", "content": json.dumps(ambiguous)},
-        ],
-        [],
-    )
-    assert unsure.tool_calls == []
-    assert "RL-AAA111" in (unsure.content or "")
-    assert "RL-DDD444" in (unsure.content or "")
-
-    direct = provider.complete(
-        [{"role": "user", "content": "Cancel unpaid hold RL-ABC123"}],
-        [],
-    )
-    assert direct.tool_calls[0].name == "prepare_cancel"
-    assert direct.tool_calls[0].arguments == {"booking_ref": "RL-ABC123"}

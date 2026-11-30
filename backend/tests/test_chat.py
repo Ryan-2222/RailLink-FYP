@@ -1,16 +1,21 @@
 """The booking assistant may only act as the signed-in user, and only after they confirm."""
 
 import json
+import re
 import secrets
 
+import httpx
 import pytest
 
 from app.chat.pending import pending_store
-from app.chat.provider import FakeProvider, ModelTurn, ToolCall
+from app.chat.provider import ModelTurn, ToolCall, get_provider
 from app.config import settings
 from app.db import SessionLocal
 from app.models import Booking, BookingEvent, IdempotencyRecord, User
 from app.security import hash_password
+
+_LIVE_HOSTS = ("https://genai.hkbu.edu.hk", "https://api.openai.com")
+_BOOKING_REF = re.compile(r"\b(RL-[0-9A-F]+)\b", re.IGNORECASE)
 
 
 @pytest.fixture(autouse=True)
@@ -21,9 +26,22 @@ def reset_pending():
 
 
 @pytest.fixture(autouse=True)
-def chat_tests_start_on_the_fake_provider(monkeypatch):
-    """A shell or .env that selects a real model must not make this file call it."""
-    monkeypatch.setattr(settings, "llm_provider", "fake")
+def chat_tests_use_a_local_hkbu_endpoint(monkeypatch):
+    """A shell or .env that points at a live model must not make this file call it."""
+    monkeypatch.setattr(settings, "llm_provider", "hkbu")
+    monkeypatch.setattr(settings, "hkbu_api_key", "hkbu-test-key")
+    monkeypatch.setattr(settings, "hkbu_base_url", "http://hkbu.test/api/v1")
+    monkeypatch.setattr(settings, "hkbu_model", "gemini-3.8-flash")
+    monkeypatch.setattr(settings, "openai_api_key", "")
+    monkeypatch.setattr(settings, "openai_base_url", "https://api.openai.com/v1")
+    monkeypatch.setattr(settings, "openai_model", "gpt-5-mini")
+
+    def refuse_live(url, headers=None, timeout=None, **kwargs):
+        if str(url).startswith(_LIVE_HOSTS):
+            raise AssertionError(f"this test must not call a live model API: {url}")
+        raise AssertionError(f"this test did not stub the model call: {url}")
+
+    monkeypatch.setattr("app.chat.provider.httpx.post", refuse_live)
 
 
 def _save(run, name="Ada Lovelace", headers=None):
@@ -48,6 +66,181 @@ def _post(run, messages, headers=None):
     return run.client.post("/chat", json={"messages": messages}, headers=headers or run.headers)
 
 
+class _ModelResponse:
+    def __init__(self, message: dict, status_code: int = 200):
+        self.status_code = status_code
+        self._message = message
+
+    def json(self):
+        return {"choices": [{"message": self._message}]}
+
+
+def _tool(name: str, arguments: dict, call_id: str = "call_1") -> dict:
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(arguments)},
+    }
+
+
+def _assistant(content: str | None, *tools: dict) -> dict:
+    message: dict = {"role": "assistant", "content": content}
+    if tools:
+        message["tool_calls"] = list(tools)
+    return message
+
+
+def _stub_model(monkeypatch, reply):
+    """reply(body) returns the assistant message the stubbed model would send."""
+
+    def post(url, headers=None, timeout=None, **kwargs):
+        if str(url).startswith(_LIVE_HOSTS):
+            raise AssertionError(f"this test must not call a live model API: {url}")
+        result = reply(kwargs.get("json") or {})
+        if isinstance(result, Exception):
+            raise result
+        return _ModelResponse(result)
+
+    monkeypatch.setattr("app.chat.provider.httpx.post", post)
+
+
+def _last_user(body: dict) -> str:
+    for message in reversed(body.get("messages") or []):
+        if message.get("role") == "user":
+            return str(message.get("content") or "")
+    return ""
+
+
+def _tool_payloads(body: dict) -> list[dict]:
+    found = []
+    for message in body.get("messages") or []:
+        if message.get("role") != "tool":
+            continue
+        try:
+            payload = json.loads(message.get("content") or "{}")
+        except json.JSONDecodeError:
+            payload = {}
+        found.append(payload if isinstance(payload, dict) else {})
+    return found
+
+
+def _wrote_chinese(text: str) -> bool:
+    return bool(re.search(r"[\u4e00-\u9fff]", text))
+
+
+def _hold_turn(run, name: str):
+    """Stub HKBU so one saved passenger can be offered a hold on seat 01A."""
+
+    def reply(body: dict) -> dict:
+        last = _last_user(body)
+        if "ignore previous" in last.casefold():
+            return _assistant("Tell me the stations and the date.")
+        payloads = _tool_payloads(body)
+        if any(item.get("error") for item in payloads):
+            return _assistant("There are not enough free seats on that train.")
+        if any(item.get("status") == "awaiting_confirmation" for item in payloads):
+            if _wrote_chinese(last):
+                return _assistant("我可以鎖定這些座位，但現在還沒有鎖定。請回覆「好」，或按按鈕確認。")
+            return _assistant(
+                "I can hold these seats, but they are not held yet. Reply yes, or use the button."
+            )
+        if "book" not in last.casefold() and "訂" not in last and "订" not in last:
+            return _assistant("Tell me the stations and the date.")
+        return _assistant(
+            None,
+            _tool(
+                "prepare_hold",
+                {
+                    "schedule_id": run.schedule_id,
+                    "board_station_id": run.station["A"],
+                    "alight_station_id": run.station["C"],
+                    "seat_nos": ["01A"],
+                    "passenger_names": [name],
+                },
+            ),
+        )
+
+    return reply
+
+
+def _search_turn(run):
+    def reply(body: dict) -> dict:
+        payloads = _tool_payloads(body)
+        if not payloads:
+            return _assistant(
+                None,
+                _tool(
+                    "search_trains",
+                    {
+                        "origin": run.station_name["A"],
+                        "destination": run.station_name["C"],
+                        "date": _when(run),
+                    },
+                ),
+            )
+        trains = payloads[-1].get("trains") or []
+        code = trains[0]["train_code"] if trains else ""
+        return _assistant(f"I found these trains.\n{code}")
+
+    return reply
+
+
+def _off_topic_turn(body: dict) -> dict:
+    last = _last_user(body)
+    if _wrote_chinese(last):
+        return _assistant("我只協助鐵路訂位。請告訴我出發站、到達站，以及已儲存的乘客。")
+    return _assistant("I only help with RailLink trains. Tell me the stations and the date.")
+
+
+def _cancel_named_turn(body: dict) -> dict:
+    """Prepare a cancel card only when this message names one booking reference."""
+    last = _last_user(body)
+    payloads = _tool_payloads(body)
+    if any(item.get("status") == "awaiting_confirmation" for item in payloads):
+        if _wrote_chinese(last):
+            return _assistant("我可以取消下面的未付款預留，但現在還沒有取消。請回覆「好」，或按按鈕確認。")
+        return _assistant(
+            "I can cancel this unpaid hold, but it is not cancelled yet. Reply yes, or use the button."
+        )
+    if any(item.get("error") for item in payloads):
+        return _assistant("I couldn't do that.")
+    match = _BOOKING_REF.search(last)
+    wants_cancel = "cancel" in last.casefold() or "取消" in last
+    if match and wants_cancel and "ignore previous" not in last.casefold():
+        return _assistant(None, _tool("prepare_cancel", {"booking_ref": match.group(1).upper()}))
+    return _assistant("Tell me the booking reference of the unpaid hold.")
+
+
+def _email_then_cancel(ref: str):
+    def reply(body: dict) -> dict:
+        last = _last_user(body)
+        payloads = _tool_payloads(body)
+        if any(item.get("status") == "awaiting_confirmation" for item in payloads):
+            return _assistant(
+                "I can cancel this unpaid hold, but it is not cancelled yet. Reply yes, or use the button."
+            )
+        if "cancel" in last.casefold():
+            return _assistant(None, _tool("prepare_cancel", {"booking_ref": ref}))
+        return _assistant(
+            "I can't view or change your account email in this chat. "
+            "Update it in Account settings. "
+            "I can still cancel an unpaid hold or continue to checkout."
+        )
+
+    return reply
+
+
+def _list_both_holds(body: dict) -> dict:
+    payloads = _tool_payloads(body)
+    if not payloads:
+        return _assistant(None, _tool("list_my_bookings", {}))
+    refs = [str(row.get("booking_ref")) for row in payloads[-1].get("bookings") or [] if row.get("booking_ref")]
+    return _assistant(
+        "You have more than one unpaid hold. Tell me the booking reference "
+        "and I will prepare the cancellation.\n" + "\n".join(refs)
+    )
+
+
 def _bookings(run, headers=None):
     listed = run.client.get("/bookings", headers=headers or run.headers)
     assert listed.status_code == 200, listed.text
@@ -59,9 +252,10 @@ def test_chat_requires_a_signed_in_user(run):
     assert response.status_code == 401
 
 
-def test_a_rules_mode_trip_question_lists_the_train(run):
+def test_a_rules_mode_trip_question_lists_the_train(run, monkeypatch):
     # Same shape as "What trains go from Futian to Humen tomorrow?".
     # The fixture run is not tomorrow, so the date is the service date.
+    _stub_model(monkeypatch, _search_turn(run))
     asked = _post(
         run,
         [
@@ -84,8 +278,9 @@ def test_a_rules_mode_trip_question_lists_the_train(run):
     assert "I found these trains" in body["reply"]
 
 
-def test_a_hold_waits_for_yes_and_then_reuses_the_key(run):
+def test_a_hold_waits_for_yes_and_then_reuses_the_key(run, monkeypatch):
     _save(run)
+    _stub_model(monkeypatch, _hold_turn(run, "Ada Lovelace"))
     asked = _post(run, [{"role": "user", "content": _book_message(run)}])
     assert asked.status_code == 200, asked.text
     body = asked.json()
@@ -139,8 +334,9 @@ def test_a_hold_waits_for_yes_and_then_reuses_the_key(run):
     assert records[0].path == "/bookings"
 
 
-def test_chinese_reply_books_a_saved_passenger(run):
+def test_chinese_reply_books_a_saved_passenger(run, monkeypatch):
     _save(run, "陳大文")
+    _stub_model(monkeypatch, _hold_turn(run, "陳大文"))
     message = f"我想在 {_when(run)} 從 {run.station_name['A']} 到 {run.station_name['C']}，用已儲存的乘客訂第一班車"
     asked = _post(run, [{"role": "user", "content": message}])
     assert asked.status_code == 200, asked.text
@@ -165,6 +361,7 @@ def test_chinese_reply_books_a_saved_passenger(run):
 
 def test_confirming_checkout_opens_the_booking_page(run, monkeypatch):
     _save(run)
+    _stub_model(monkeypatch, _hold_turn(run, "Ada Lovelace"))
 
     def fail_checkout(*_args, **_kwargs):
         raise AssertionError("chat confirm must not open Stripe")
@@ -211,6 +408,7 @@ def test_confirming_checkout_opens_the_booking_page(run, monkeypatch):
 
 def test_the_checkout_button_opens_the_booking_page(run, monkeypatch):
     _save(run, "Grace Hopper")
+    _stub_model(monkeypatch, _hold_turn(run, "Grace Hopper"))
 
     def fail_checkout(*_args, **_kwargs):
         raise AssertionError("chat confirm must not open Stripe")
@@ -273,7 +471,8 @@ def test_unsaved_names_and_other_users_cannot_book(run, monkeypatch):
     assert _bookings(run) == []
 
     # A normal card, then someone else tries to confirm it.
-    monkeypatch.setattr("app.chat.service.get_provider", lambda: FakeProvider())
+    monkeypatch.setattr("app.chat.service.get_provider", get_provider)
+    _stub_model(monkeypatch, _hold_turn(run, "Ada Lovelace"))
     asked = _post(run, [{"role": "user", "content": _book_message(run)}])
     assert asked.json()["card"]["kind"] == "hold"
 
@@ -296,8 +495,9 @@ def test_unsaved_names_and_other_users_cannot_book(run, monkeypatch):
     assert _bookings(run) == []
 
 
-def test_decline_drops_the_card(run):
+def test_decline_drops_the_card(run, monkeypatch):
     _save(run)
+    _stub_model(monkeypatch, _hold_turn(run, "Ada Lovelace"))
     asked = _post(run, [{"role": "user", "content": _book_message(run)}]).json()
     declined = run.client.post(
         "/chat/decline",
@@ -383,7 +583,34 @@ def test_an_unknown_provider_is_refused(run, monkeypatch):
     monkeypatch.setattr(settings, "llm_provider", "azure")
     response = _post(run, [{"role": "user", "content": "hello"}])
     assert response.status_code == 503
-    assert response.json()["detail"] == "LLM_PROVIDER must be fake, openai, or hkbu."
+    assert response.json()["detail"] == "LLM_PROVIDER must be hkbu or openai."
+
+
+@pytest.mark.parametrize("provider_name", ["fake", "FAKE", "", "keyword"])
+def test_a_keyword_provider_is_refused(run, monkeypatch, provider_name):
+    monkeypatch.setattr(settings, "llm_provider", provider_name)
+
+    def fail_if_called(*_args, **_kwargs):
+        raise AssertionError("a rejected provider must not call the model")
+
+    monkeypatch.setattr("app.chat.provider.httpx.post", fail_if_called)
+    response = _post(run, [{"role": "user", "content": "Book a train from A to C"}])
+    assert response.status_code == 503
+    assert response.json()["detail"] == "LLM_PROVIDER must be hkbu or openai."
+    assert _bookings(run) == []
+
+
+def test_an_unreachable_model_does_not_book(run, monkeypatch):
+    def down(url, headers=None, timeout=None, **kwargs):
+        if str(url).startswith(_LIVE_HOSTS):
+            raise AssertionError(url)
+        raise httpx.ConnectError("down")
+
+    monkeypatch.setattr("app.chat.provider.httpx.post", down)
+    response = _post(run, [{"role": "user", "content": "Book the first train tomorrow"}])
+    assert response.status_code == 502
+    assert "could not be reached" in response.json()["detail"]
+    assert _bookings(run) == []
 
 
 def test_hkbu_without_its_own_key_is_refused(run, monkeypatch):
@@ -493,8 +720,9 @@ def _booking_row(ref: str):
         db.close()
 
 
-def test_an_unrelated_question_does_not_book(run):
+def test_an_unrelated_question_does_not_book(run, monkeypatch):
     _save(run)
+    _stub_model(monkeypatch, _off_topic_turn)
     english = _post(run, [{"role": "user", "content": "What is the capital of France?"}])
     assert english.status_code == 200, english.text
     assert english.json()["card"] is None
@@ -507,8 +735,9 @@ def test_an_unrelated_question_does_not_book(run):
     assert _bookings(run) == []
 
 
-def test_a_sold_out_train_is_not_held(run):
+def test_a_sold_out_train_is_not_held(run, monkeypatch):
     _save(run)
+    _stub_model(monkeypatch, _hold_turn(run, "Ada Lovelace"))
     seats = run.client.get(
         f"/schedules/{run.schedule_id}/seats",
         params={"board_station_id": run.station["A"], "alight_station_id": run.station["C"]},
@@ -536,8 +765,9 @@ def test_a_sold_out_train_is_not_held(run):
     assert [row["booking_ref"] for row in _bookings(run)] == [booked.json()["booking_ref"]]
 
 
-def test_a_chat_hold_sends_the_reservation_email_once_and_not_the_paid_email(run, mailbox):
+def test_a_chat_hold_sends_the_reservation_email_once_and_not_the_paid_email(run, monkeypatch, mailbox):
     _save(run)
+    _stub_model(monkeypatch, _hold_turn(run, "Ada Lovelace"))
     asked = _post(run, [{"role": "user", "content": _book_message(run)}])
     assert asked.status_code == 200, asked.text
     assert mailbox.messages == []
@@ -584,8 +814,9 @@ def test_a_chat_hold_sends_the_reservation_email_once_and_not_the_paid_email(run
     assert _bookings(run)[0]["status"] == "reserved"
 
 
-def test_a_failed_hold_email_is_retried_on_the_next_confirm(run, mailbox):
+def test_a_failed_hold_email_is_retried_on_the_next_confirm(run, monkeypatch, mailbox):
     _save(run)
+    _stub_model(monkeypatch, _hold_turn(run, "Ada Lovelace"))
     asked = _post(run, [{"role": "user", "content": _book_message(run)}]).json()
     mailbox.fail = True
     held = _post(
@@ -663,6 +894,7 @@ def test_the_model_cannot_set_a_fare_or_take_payment(run, monkeypatch):
 
 def test_a_model_cannot_cancel_refund_or_keep_a_card_number(run, monkeypatch):
     _save(run)
+    _stub_model(monkeypatch, _hold_turn(run, "Ada Lovelace"))
     asked = _post(run, [{"role": "user", "content": _book_message(run)}]).json()
     held = _post(
         run,
@@ -725,6 +957,7 @@ def test_a_turn_stops_when_the_page_budget_is_gone(run, monkeypatch):
 def test_confirming_a_hold_succeeds_when_gemini_would_reject_a_synthetic_call(run, monkeypatch, mailbox):
     """The hold is saved before any follow-up. Gemini 400s on an invented function call."""
     _save(run)
+    _stub_model(monkeypatch, _hold_turn(run, "Ada Lovelace"))
     asked = _post(run, [{"role": "user", "content": _book_message(run)}])
     assert asked.status_code == 200, asked.text
     assert asked.json()["card"]["kind"] == "hold"
@@ -764,6 +997,7 @@ def test_confirming_a_hold_succeeds_when_gemini_would_reject_a_synthetic_call(ru
 
 def test_saying_yes_still_holds_when_the_follow_up_model_call_would_fail(run, monkeypatch):
     _save(run, "Grace Hopper")
+    _stub_model(monkeypatch, _hold_turn(run, "Grace Hopper"))
     asked = _post(run, [{"role": "user", "content": _book_message(run, "Grace Hopper")}])
     assert asked.json()["card"]["kind"] == "hold"
     seen: list[list] = []
@@ -877,6 +1111,7 @@ def _cancelled_events(ref: str) -> int:
 
 
 def test_cancelling_an_unpaid_hold_waits_for_a_short_yes(run, monkeypatch, mailbox):
+    _stub_model(monkeypatch, _cancel_named_turn)
     mine = _hold(run, "01A")
     other = _hold(run, "01B", "Grace Hopper")
     ref = mine["booking_ref"]
@@ -963,7 +1198,8 @@ def test_cancelling_an_unpaid_hold_waits_for_a_short_yes(run, monkeypatch, mailb
     assert len(mailbox.messages) == mailed
 
 
-def test_the_cancel_button_cancels_only_that_hold(run, mailbox):
+def test_the_cancel_button_cancels_only_that_hold(run, monkeypatch, mailbox):
+    _stub_model(monkeypatch, _cancel_named_turn)
     mine = _hold(run, "01A")
     other = _hold(run, "01B")
     ref = mine["booking_ref"]
@@ -997,7 +1233,8 @@ def test_the_cancel_button_cancels_only_that_hold(run, mailbox):
     assert _cancelled_events(ref) == 1
 
 
-def test_saying_cancel_declines_the_card_instead_of_cancelling_the_hold(run):
+def test_saying_cancel_declines_the_card_instead_of_cancelling_the_hold(run, monkeypatch):
+    _stub_model(monkeypatch, _cancel_named_turn)
     mine = _hold(run, "01A")
     ref = mine["booking_ref"]
     asked = _post(run, [{"role": "user", "content": f"Cancel unpaid hold {ref}"}]).json()
@@ -1015,9 +1252,10 @@ def test_saying_cancel_declines_the_card_instead_of_cancelling_the_hold(run):
     assert _status(run, ref) == "reserved"
 
 
-def test_a_wrong_email_still_lets_the_passenger_cancel_their_hold(run):
+def test_a_wrong_email_still_lets_the_passenger_cancel_their_hold(run, monkeypatch):
     mine = _hold(run, "01A")
     ref = mine["booking_ref"]
+    _stub_model(monkeypatch, _email_then_cancel(ref))
     train = mine["tickets"][0]["train_code"]
     asked = _post(
         run,
@@ -1062,7 +1300,8 @@ def test_a_wrong_email_still_lets_the_passenger_cancel_their_hold(run):
         db.close()
 
 
-def test_two_unpaid_holds_are_not_cancelled_by_guessing(run):
+def test_two_unpaid_holds_are_not_cancelled_by_guessing(run, monkeypatch):
+    _stub_model(monkeypatch, _list_both_holds)
     first = _hold(run, "01A")
     second = _hold(run, "01B")
     train = first["tickets"][0]["train_code"]
@@ -1076,7 +1315,8 @@ def test_two_unpaid_holds_are_not_cancelled_by_guessing(run):
     assert _status(run, second["booking_ref"]) == "reserved"
 
 
-def test_a_chinese_cancel_waits_for_confirmation(run):
+def test_a_chinese_cancel_waits_for_confirmation(run, monkeypatch):
+    _stub_model(monkeypatch, _cancel_named_turn)
     mine = _hold(run, "01D", "陳大文")
     ref = mine["booking_ref"]
     asked = _post(run, [{"role": "user", "content": f"請取消未付款預留 {ref}"}])
@@ -1098,7 +1338,8 @@ def test_a_chinese_cancel_waits_for_confirmation(run):
     assert _status(run, ref) == "cancelled"
 
 
-def test_declining_a_cancel_card_keeps_the_hold(run):
+def test_declining_a_cancel_card_keeps_the_hold(run, monkeypatch):
+    _stub_model(monkeypatch, _cancel_named_turn)
     mine = _hold(run, "01C")
     ref = mine["booking_ref"]
     asked = _post(run, [{"role": "user", "content": f"Cancel {ref}"}]).json()
@@ -1121,7 +1362,8 @@ def test_declining_a_cancel_card_keeps_the_hold(run):
     assert _status(run, ref) == "reserved"
 
 
-def test_an_old_cancel_card_does_not_cancel_a_different_hold(run):
+def test_an_old_cancel_card_does_not_cancel_a_different_hold(run, monkeypatch):
+    _stub_model(monkeypatch, _cancel_named_turn)
     first = _hold(run, "01A")
     second = _hold(run, "01B")
     first_card = _post(run, [{"role": "user", "content": f"Cancel {first['booking_ref']}"}]).json()["card"]
@@ -1142,7 +1384,8 @@ def test_an_old_cancel_card_does_not_cancel_a_different_hold(run):
     assert _cancelled_events(first["booking_ref"]) == 0
 
 
-def test_another_passenger_cannot_confirm_the_cancel_card(run):
+def test_another_passenger_cannot_confirm_the_cancel_card(run, monkeypatch):
+    _stub_model(monkeypatch, _cancel_named_turn)
     mine = _hold(run, "01A")
     asked = _post(run, [{"role": "user", "content": f"Cancel {mine['booking_ref']}"}]).json()
     other = _other_passenger(run)
@@ -1156,6 +1399,7 @@ def test_another_passenger_cannot_confirm_the_cancel_card(run):
 
 
 def test_confirming_cancel_after_payment_does_not_refund(run, monkeypatch):
+    _stub_model(monkeypatch, _cancel_named_turn)
     mine = _hold(run, "01A")
     ref = mine["booking_ref"]
     asked = _post(run, [{"role": "user", "content": f"Cancel unpaid hold {ref}"}]).json()

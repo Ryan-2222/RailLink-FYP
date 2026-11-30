@@ -20,7 +20,7 @@ The load test does not attach to that stack. It uses `docker-compose.loadtest.ym
 gunicorn app.main:app --worker-class uvicorn.workers.UvicornWorker --workers $WEB_CONCURRENCY --bind 0.0.0.0:8000
 ```
 
-Each worker is its own process, with its own database pool. `WEB_CONCURRENCY` is 2, then 4, unless you pass something else. Redis is up so the search-cache invalidation on a successful hold runs. The waiting room and the async booking queue stay off, so `POST /bookings` is the synchronous seat lock. `SMTP_HOST` is empty, so a hold does not open an SMTP connection. The mail function still runs and then skips sending.
+Each worker is its own process, with its own database pool. `WEB_CONCURRENCY` is 2, then 4, unless you pass something else. Redis is up so the search-cache invalidation on a successful hold runs. The waiting room and the async booking queue stay off, so `POST /bookings` is the synchronous seat lock. `SMTP_HOST` is empty, so a hold does not open an SMTP connection. The mail function still runs and then skips sending. `LLM_PROVIDER` is `hkbu` and no model key is set, so this test does not call the booking assistant. `POST /chat` returns 503 until `HKBU_API_KEY` is provided.
 
 | | Dev stack | This load test |
 |---|---|---|

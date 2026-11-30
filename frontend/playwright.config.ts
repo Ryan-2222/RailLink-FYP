@@ -45,7 +45,8 @@ export default defineConfig({
       reuseExistingServer: true,
       timeout: 60_000,
       env: env({
-        LLM_PROVIDER: 'fake',
+        // Chat needs a real key. The booking-chat spec skips when /chat returns 503.
+        LLM_PROVIDER: process.env.LLM_PROVIDER === 'openai' ? 'openai' : 'hkbu',
         STRIPE_SECRET_KEY: 'sk_test_e2e_chat',
         STRIPE_API_BASE: 'http://127.0.0.1:8099',
         // Same host as baseURL, so Stripe's return keeps the signed-in tab.

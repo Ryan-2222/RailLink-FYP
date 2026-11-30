@@ -8,12 +8,12 @@ The rules below are also in the system prompt (`SYSTEM` in `backend/app/chat/ser
 
 ## Can
 
-- Search trains and explain only the options `search_trains` returned, in English or 繁體中文. The reply language follows the passenger's latest message.
+- Search trains and explain only the options `search_trains` returned, in English only.
 - Read the signed-in user's saved passengers and use only those names on a hold.
 - Read the signed-in user's own bookings and unpaid holds with `list_my_bookings`, so a pending hold can be found by train code without guessing a reference. The list never includes another passenger's tickets.
 - Resolve the station text the passenger typed. `Hong Kong West Kowloon`, `Hong Kong West Kowloon Station`, `XiJiuLong`, `西九龍`, `香港西九龍`, and `HKW` select station `HKW`. The name shown is `Hong Kong West Kowloon`, the one stored on the station row. Other stations keep their current display names.
 - Prepare a hold card with `prepare_hold`. That card does not insert a ticket.
-- Hold the seats after an explicit confirmation: a short reply such as `yes` or `好`, or the confirm button. The hold uses the same booking path as `POST /bookings`, including that path's once-only reservation email.
+- Hold the seats after an explicit confirmation: a short reply such as `yes`, or the confirm button. The hold uses the same booking path as `POST /bookings`, including that path's once-only reservation email.
 - Prepare the on-site checkout page with `prepare_checkout`, and open `/checkout/{ref}` only after the passenger confirms that step.
 - Prepare a cancel card with `prepare_cancel` for one unpaid hold that belongs to this passenger. After a short `yes` or the confirm button, the server cancels it through `POST /bookings/{booking_ref}/cancel` (`_cancel_unpaid`). The card does not cancel anything by itself.
 

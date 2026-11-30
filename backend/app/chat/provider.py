@@ -43,10 +43,8 @@ class ModelTurn:
     extra: dict = field(default_factory=dict)
 
 
-def _pay_question(chinese: bool, checkout: dict) -> str:
+def _pay_question(checkout: dict) -> str:
     lines = "\n".join(checkout.get("summary") or [])
-    if chinese:
-        return f"座位已鎖定。回覆「好」就會前往結帳付款。付款在結帳頁完成。\n{lines}"
     return (
         "The seats are held. Reply yes to review and pay. "
         "Payment stays on the checkout page.\n" + lines

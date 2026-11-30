@@ -209,12 +209,9 @@ def _hold_lines(schedule, board, alight, pairs: list[tuple[str, str]], total: De
         f" · {_clock(board.depart_at)}–{_clock(alight.arrive_at)}"
     )
     route = f"{board.station.name} → {alight.station.name}"
-    if locale == "zh":
-        who = [f"{name} · 座位 {seat}" for seat, name in pairs]
-        note = f"尚未鎖定 · 確認後保留約 {settings.hold_minutes} 分鐘"
-    else:
-        who = [f"{name} · seat {seat}" for seat, name in pairs]
-        note = f"Not held yet · about {settings.hold_minutes} minutes after you confirm"
+    del locale
+    who = [f"{name} · seat {seat}" for seat, name in pairs]
+    note = f"Not held yet · about {settings.hold_minutes} minutes after you confirm"
     return [when, route, *who, f"HK${total:.2f} · {note}"]
 
 
@@ -287,20 +284,13 @@ def _checkout_lines(tickets, locale: str) -> tuple[str, list[str]]:
     total = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
     names = ", ".join(ticket.passenger_name for ticket in tickets)
     route = f"{first.board_stop.station.name} → {first.alight_stop.station.name}"
-    if locale == "zh":
-        lines = [
-            f"訂單 {first.booking_ref}",
-            route,
-            names,
-            f"HK${total:.2f} · 在結帳頁付款，聊天不處理付款",
-        ]
-    else:
-        lines = [
-            f"Booking {first.booking_ref}",
-            route,
-            names,
-            f"HK${total:.2f} · pay on the checkout page, not in this chat",
-        ]
+    del locale
+    lines = [
+        f"Booking {first.booking_ref}",
+        route,
+        names,
+        f"HK${total:.2f} · pay on the checkout page, not in this chat",
+    ]
     return first.booking_ref, lines
 
 
@@ -347,14 +337,10 @@ def _cancel_lines(tickets, locale: str) -> list[str]:
         f"{first.schedule.train.code} · {first.schedule.service_date.isoformat()}"
         f" · {_clock(first.board_stop.depart_at)}–{_clock(first.alight_stop.arrive_at)}"
     )
-    if locale == "zh":
-        who = [f"{ticket.passenger_name} · 座位 {ticket.seat_no}" for ticket in tickets]
-        head = f"訂單 {first.booking_ref}"
-        note = "未付款預留 · 確認後才會取消"
-    else:
-        who = [f"{ticket.passenger_name} · seat {ticket.seat_no}" for ticket in tickets]
-        head = f"Booking {first.booking_ref}"
-        note = "Unpaid hold · not cancelled until you confirm"
+    del locale
+    who = [f"{ticket.passenger_name} · seat {ticket.seat_no}" for ticket in tickets]
+    head = f"Booking {first.booking_ref}"
+    note = "Unpaid hold · not cancelled until you confirm"
     return [head, when, route, *who, f"HK${total:.2f} · {note}"]
 
 
@@ -433,20 +419,11 @@ def perform_checkout(db: Session, user: User, action: PendingAction) -> str:
 
 def card_for(action: PendingAction) -> ChatCardOut:
     if action.kind == "hold":
-        if action.locale == "zh":
-            title, confirm, cancel = "要鎖定這些座位嗎？", "鎖定座位", "先不要"
-        else:
-            title, confirm, cancel = "Hold these seats?", "Hold these seats", "Not now"
+        title, confirm, cancel = "Hold these seats?", "Hold these seats", "Not now"
         kind = "hold"
     elif action.kind == "cancel":
-        if action.locale == "zh":
-            title, confirm, cancel = "要取消這個預留嗎？", "取消預留", "保留座位"
-        else:
-            title, confirm, cancel = "Cancel this hold?", "Cancel this hold", "Keep the hold"
+        title, confirm, cancel = "Cancel this hold?", "Cancel this hold", "Keep the hold"
         kind = "cancel"
-    elif action.locale == "zh":
-        title, confirm, cancel = "前往結帳？", "查看並付款", "稍後再付"
-        kind = "checkout"
     else:
         title, confirm, cancel = "Continue to checkout?", "Review and pay", "Not now"
         kind = "checkout"

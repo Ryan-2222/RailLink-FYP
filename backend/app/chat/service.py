@@ -53,7 +53,7 @@ SYSTEM = """You are the RailLink booking assistant for the signed-in passenger. 
 
 You can:
 - Search trains with search_trains and explain only the trains, times, fares, and seats that tool returned.
-- Reply in English or Traditional Chinese, matching the passenger.
+- Reply in English only. Do not reply in Chinese.
 - Use list_saved_passengers. A hold may name only those passengers.
 - Use list_my_bookings to see this passenger's own bookings and unpaid holds. Use it to find a hold they describe, such as a train code, instead of guessing a reference.
 - Pass station text through as the passenger wrote it. The tools accept Hong Kong West Kowloon, XiJiuLong, 西九龍, codes such as HKW, the older wording Hong Kong West Kowloon Station, and the other stored names. Quote the station name the tool returns.
@@ -86,27 +86,21 @@ _PAN = re.compile(r"\b\d(?:[ -]?\d){12,18}\b")
 _HOLD_YES = {
     "yes", "yes please", "yes hold", "yes hold them", "yes hold it",
     "confirm", "confirmed", "ok", "okay", "hold", "hold them", "hold it", "book it", "go ahead", "do it",
-    "好", "好的", "好呀", "好啊", "確認", "确认", "可以", "同意", "沒問題", "没问题", "係", "是", "要", "鎖定", "锁定",
 }
 _PAY_YES = {
     "yes", "yes please", "yes pay", "pay", "pay now", "checkout", "ok", "okay",
     "confirm", "confirmed", "go ahead",
-    "付款", "去付款", "支付", "確認付款", "确认付款", "好", "好的", "好呀", "可以", "同意", "係", "是",
 }
 _CANCEL_YES = {
     "yes", "yes please", "yes cancel", "yes cancel it", "confirm", "confirmed",
     "ok", "okay", "go ahead", "do it",
-    "好", "好的", "好呀", "好啊", "確認", "确认", "可以", "同意", "沒問題", "没问题", "係", "是", "要",
 }
-_NO = {"no", "nope", "cancel", "not now", "stop", "不要", "先不要", "取消", "唔好", "不用", "算了"}
+_NO = {"no", "nope", "cancel", "not now", "stop"}
 
 
 def language_of(messages: list[ChatMessageIn]) -> str:
-    for message in reversed(messages):
-        if message.role == "user" and re.search(r"[\u4e00-\u9fff]", message.content):
-            return "zh"
-        if message.role == "user" and re.search(r"[A-Za-z]", message.content):
-            return "en"
+    """The assistant replies in English only. Station aliases may still be Chinese."""
+    del messages
     return "en"
 
 
@@ -135,38 +129,29 @@ def _is_no(text: str) -> bool:
 
 
 def _system(locale: str) -> dict:
-    language = "Traditional Chinese" if locale == "zh" else "English"
-    return {
-        "role": "system",
-        "content": SYSTEM + f"\nThe passenger is writing in {language}. Reply in {language}.",
-    }
+    del locale
+    return {"role": "system", "content": SYSTEM}
 
 
 def _fallback(locale: str) -> str:
-    if locale == "zh":
-        return "我一時接不上。請再說一次出發站、到達站和日期。"
+    del locale
     return "I lost the thread. Please tell me the stations and the date again."
 
 
 def _declined(locale: str, kind: str | None = None) -> str:
+    del locale
     if kind == "cancel":
-        if locale == "zh":
-            return "好，我不會取消這個預留。"
         return "Okay. I will not cancel that hold."
-    if locale == "zh":
-        return "好，我不會鎖定座位，也不會打開付款頁。"
     return "Okay. I will not hold the seats or open payment."
 
 
 def _cancelled_reply(locale: str, ref: str) -> str:
-    if locale == "zh":
-        return f"已取消訂單 {ref} 的未付款預留，座位已釋出。"
+    del locale
     return f"Cancelled the unpaid hold {ref}. Those seats are free again."
 
 
 def _checkout_reply(locale: str, ref: str) -> str:
-    if locale == "zh":
-        return f"正在打開訂單 {ref} 的結帳頁。請在結帳頁付款，不要在聊天裡提供付款資料。"
+    del locale
     return (
         f"Opening checkout for {ref}. "
         "Review the hold and pay on that page. This chat never takes payment details."
@@ -174,14 +159,12 @@ def _checkout_reply(locale: str, ref: str) -> str:
 
 
 def _out_of_time(locale: str) -> str:
-    if locale == "zh":
-        return "這一步用的時間太長。請再說一次出發站、到達站和日期。"
+    del locale
     return "That is taking too long to finish in one turn. Tell me the stations and the date again."
 
 
 def _payment_boundary(locale: str) -> str:
-    if locale == "zh":
-        return "我不能在聊天裡收款或退款。未付款的訂單請到結帳頁處理。請不要在這裡提供付款資料。"
+    del locale
     return (
         "I can't take payment or a refund in this chat. "
         "Open the checkout page when you want to pay for a hold. Don't send payment details here."
@@ -357,7 +340,7 @@ def _offer_checkout(db: Session, user: User, held: dict, payload: dict, locale: 
     ref = str(held.get("booking_ref") or "")
     prepared = prepare_checkout(db, user, CheckoutArgs(booking_ref=ref), locale) if ref else {}
     if prepared.get("status") == "awaiting_confirmation":
-        reply = _pay_question(locale == "zh", prepared)
+        reply = _pay_question(prepared)
     else:
         reply = _already_held(locale, ref) if ref else _fallback(locale)
     return ChatOut(
@@ -369,8 +352,7 @@ def _offer_checkout(db: Session, user: User, held: dict, payload: dict, locale: 
 
 
 def _already_held(locale: str, ref: str) -> str:
-    if locale == "zh":
-        return f"訂單 {ref} 的座位已經鎖定。如果要付款，請前往結帳頁。"
+    del locale
     return f"Booking {ref} is already holding the seats. Continue to checkout if you want to pay."
 
 
@@ -414,7 +396,7 @@ def complete_with_tools(
                 folded = reply.lower()
                 mentioned = "stripe" in folded or "checkout" in folded or "付款" in reply or "結帳" in reply
                 if prepared.get("status") == "awaiting_confirmation" and not mentioned:
-                    extra = "回覆「好」就會前往結帳。" if locale == "zh" else "Reply yes to continue to checkout."
+                    extra = "Reply yes to continue to checkout."
                     reply = f"{reply}\n\n{extra}"
             return ChatOut(
                 reply=reply,

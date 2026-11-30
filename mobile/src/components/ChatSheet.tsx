@@ -91,7 +91,6 @@ export function ChatSheet({ visible, onClose }: { visible: boolean; onClose: () 
     }
   }
 
-  const waitingInChinese = /[\u4e00-\u9fff]/.test([...messages].reverse().find((message) => message.role === 'user')?.content ?? '')
 
   return (
     <Modal visible={visible} animationType="slide" onRequestClose={onClose}>
@@ -101,7 +100,7 @@ export function ChatSheet({ visible, onClose }: { visible: boolean; onClose: () 
             <Text accessibilityRole="header" style={styles.title}>
               RailLink assistant
             </Text>
-            <Text style={styles.subtitle}>English or 繁體中文 · confirms before it changes a booking</Text>
+            <Text style={styles.subtitle}>English only · confirms before it changes a booking</Text>
           </View>
           <Pressable accessibilityRole="button" accessibilityLabel="Hide assistant" onPress={onClose} style={styles.close}>
             <Text style={styles.closeText}>Close</Text>
@@ -130,7 +129,7 @@ export function ChatSheet({ visible, onClose }: { visible: boolean; onClose: () 
               <Button label={card.cancel_label} tone="secondary" disabled={busy} onPress={() => void decline()} />
             </View>
           ) : null}
-          {busy ? <Text style={styles.intro}>{waitingInChinese ? '請稍等…' : 'One moment…'}</Text> : null}
+          {busy ? <Text style={styles.intro}>One moment…</Text> : null}
           {error ? (
             <Text accessibilityRole="alert" style={styles.error}>
               {error}
@@ -144,7 +143,7 @@ export function ChatSheet({ visible, onClose }: { visible: boolean; onClose: () 
             onChangeText={setDraft}
             maxLength={2000}
             editable={!busy}
-            placeholder={waitingInChinese ? '輸入訊息' : 'Message'}
+            placeholder="Message"
             style={styles.input}
           />
           <Button label="Send" disabled={busy || !draft.trim()} onPress={() => void send(draft)} />

@@ -1,10 +1,9 @@
 """Keep a succeeded Stripe charge attached to its booking.
 
-Checkout can finish after the browser misses the return URL, and the webhook
-secret may be unset. A reserved ticket is therefore not proof that nobody was
-charged. These helpers read the Checkout Sessions saved when checkout started,
-or search Stripe by booking reference, and either mark the booking paid or
-refund the charge.
+The return URL can be missed and the webhook secret can be unset. A reserved
+ticket is not proof that nobody was charged. These helpers read the saved
+Checkout Sessions, or search Stripe by booking reference, then mark the
+booking paid or refund the charge.
 """
 
 import logging

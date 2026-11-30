@@ -101,8 +101,8 @@ def store(origin: str, destination: str, day: str, rows: list, versions: dict[in
 def invalidate_schedules(schedule_ids: list[int]) -> None:
     """Drop cached searches that include these schedules.
 
-    A missing id is skipped. A transfer has no single schedule_id, and turning
-    that None into int() used to raise after the booking had already committed.
+    Skip a missing id. A transfer has no schedule_id, and int(None) would raise
+    after the booking had already committed.
     """
     if not settings.search_cache_enabled or not schedule_ids:
         return

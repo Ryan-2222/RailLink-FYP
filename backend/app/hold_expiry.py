@@ -1,15 +1,9 @@
-"""Periodically release reservations whose payment window has elapsed.
+"""Release reservations whose payment window has elapsed.
 
-Every API process starts this loop. The pass takes a named lock in MySQL, so
-when several replicas are up only one of them sweeps. The others see the lock
-and skip. The lock is tied to one database connection, and a session commit
-does not release it, so the lock is held on its own connection and let go
-before that connection goes back in the pool.
-
-Search, the seat map, and booking still call expire_reserved on their own.
-They do not take this lock. A request can free a seat while a sweep is in
-progress on another replica. A succeeded Stripe charge is fulfilled, or
-refunded if the seats are already gone. Paid and used tickets are not cancelled.
+The loop takes a named MySQL lock on its own connection, so one replica sweeps
+and a commit does not drop the lock. Search, the seat map, and booking call
+expire_reserved without that lock. A succeeded Stripe charge is fulfilled, or
+refunded when the seats are already gone. Paid and used tickets stay.
 """
 
 import asyncio

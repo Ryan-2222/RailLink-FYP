@@ -1,13 +1,7 @@
-"""Confirm queued bookings in MySQL.
+"""Confirm queued bookings in MySQL. Run with `python -m app.booking_worker`.
 
-Run one or more copies beside the API:
-
-    python -m app.booking_worker
-
-The copies share a Redis consumer group. A booking is acknowledged only
-after MySQL commits. If the worker dies before that, another copy claims
-the message and runs it again. The Idempotency-Key stops the second run
-from selling a second ticket.
+Workers share a Redis consumer group. A message is acknowledged only after
+MySQL commits. A retry uses the Idempotency-Key, so it does not sell a second ticket.
 """
 
 import json

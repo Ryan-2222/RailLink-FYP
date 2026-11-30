@@ -1,15 +1,11 @@
 """Ed25519 signature on a boarding code.
 
-The server holds the private key. A ticket code is the fields joined together,
-then a signature over those exact bytes. The gate checks the signature before
-it trusts any field, so a code assembled by the app, or a real code with one
-character changed, is rejected. Copying a genuine code still works until that
-ticket is marked used.
+The gate checks the signature before it reads any field. A code the app built,
+or a genuine code with one character changed, is rejected. A copied genuine
+code works until the ticket is marked used.
 
-The key is TICKET_SIGNING_KEY (32 raw bytes, base64) when set. Otherwise it is
-derived from JWT_SECRET, so a development machine signs and verifies with one
-stable key without extra setup. Changing the secret invalidates codes already
-on phones.
+TICKET_SIGNING_KEY is 32 raw bytes, base64. Empty derives the key from
+JWT_SECRET. Changing that secret invalidates codes already on phones.
 """
 
 import base64

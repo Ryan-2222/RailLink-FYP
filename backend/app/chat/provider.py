@@ -1,10 +1,8 @@
 """Chooses which assistant backend runs a turn.
 
-OpenAIProvider posts to an OpenAI-shaped `/chat/completions` endpoint.
-HKBU and OpenAI both use that class, each with its own URL, key, and model.
-The platform returns tool_calls and does not run them; this process does.
-There is no offline keyword assistant. A missing key, a blank provider, or an
-unreachable model fails the turn instead of booking on its own.
+HKBU and OpenAI share one OpenAI-shaped client, each with its own URL, key,
+and model. The platform returns tool_calls and this process runs them. A
+missing key, a blank provider, or an unreachable model fails the turn.
 """
 
 import json

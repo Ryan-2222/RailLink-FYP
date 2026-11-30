@@ -1,12 +1,7 @@
-"""Stops a retried request from booking or paying twice.
+"""One Idempotency-Key returns the stored answer and does not book or pay again.
 
-A phone on a weak connection often sends a request, loses the reply, and sends
-it again. The client puts the same Idempotency-Key on both. The first request
-stores its answer under that key; the second gets the stored answer back and
-changes nothing.
-
-The key only covers the user who sent it, and only for one request body. The
-same key with a different body is a client bug and gets 422.
+The key is scoped to one user and one request body. The same key with a
+different body raises 422.
 """
 
 import hashlib

@@ -77,8 +77,7 @@ def _redis(monkeypatch, client, key="booking:worker:heartbeat"):
 
 
 def test_health_says_this_process_is_up():
-    # /health names the process so a load balancer can be checked. The old
-    # exact {"ok": True} comparison was left behind when that field was added.
+    # /health includes the process name so a load balancer can tell replicas apart.
     body = health()
     assert body["ok"] is True
     assert set(body) == {"ok", "instance"}

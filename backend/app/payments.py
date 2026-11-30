@@ -1,10 +1,8 @@
 """Stripe Checkout in test mode.
 
-The passenger is sent to Stripe's hosted page. Card numbers never reach this
-server. A live secret key is refused: the supervisor asked for the sandbox
-only. The booking becomes paid only after Stripe says the session is paid,
-and only while its seats are still reserved. If those seats were already
-released, the test charge is refunded instead of being kept with no ticket.
+Card numbers stay on Stripe's page. An sk_live_ key is refused. The booking
+is marked paid only after Stripe reports the session paid and the seats are
+still reserved. A charge that lands after those seats were released is refunded.
 """
 
 import re
@@ -131,8 +129,7 @@ def create_checkout(
             idempotency_key=idempotency_key or None,
         )
     except stripe.error.InvalidRequestError as error:
-        # A bad return URL used to surface as an unhandled 500. The message
-        # stays generic: Stripe's own text can include a request id.
+        # Stripe's own text can include a request id, so the passenger sees a fixed sentence.
         if "url" in str(error).lower():
             raise HTTPException(
                 status.HTTP_400_BAD_REQUEST,

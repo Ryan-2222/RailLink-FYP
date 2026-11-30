@@ -205,9 +205,9 @@ def _second_class_letters(remaining: int) -> str:
 def seat_plan(capacity: int, business_rows: int = 0) -> list[tuple[str, str]]:
     """(seat label, class) for a train, front rows first.
 
-    Business rows use the 2+1 layout (A window, C aisle, F window). The
-    remaining seats are second class: 2+3 where that fills them exactly, and
-    2+2 otherwise, which is what every train used before seat classes existed.
+    Business rows are 2+1 (A, C, F). Remaining seats are 2+3 when that uses
+    every seat, and 2+2 otherwise, so the plan never advertises a seat that
+    cannot be booked.
     """
     seats: list[tuple[str, str]] = []
     row = 1

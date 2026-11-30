@@ -1,13 +1,11 @@
 """Stripe Checkout return URLs.
 
-The web app uses PUBLIC_APP_URL. The phone may pass return_base (`raillink://`
-or the Expo client). Any other base is rejected: the value is written into
-Stripe's success URL. `{CHECKOUT_SESSION_ID}` is sent literally.
+The website uses PUBLIC_APP_URL. The phone may pass return_base. Any other
+base is rejected because it is written into Stripe's success URL.
+`{CHECKOUT_SESSION_ID}` is sent literally.
 
-Stripe requires a host. https, http, and `exp://{host}/--` keep a slash before
-`checkout/{ref}`. `raillink://` and `raillink:///` have an empty host; both are
-sent as `raillink://checkout/{ref}`, because `raillink:///checkout/{ref}` is
-rejected as "Not a valid URL". Success adds `?session_id={CHECKOUT_SESSION_ID}`.
+Stripe requires a host. `raillink://` and `raillink:///` are sent as
+`raillink://checkout/{ref}`. `raillink:///checkout/{ref}` is rejected.
 """
 
 import ipaddress

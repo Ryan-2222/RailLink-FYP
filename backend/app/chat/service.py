@@ -1,14 +1,10 @@
 """One booking-chat turn.
 
-The model may search and read this passenger's bookings. A hold, a cancel, or
-checkout runs only after the passenger confirms a card that is already waiting.
-The whole message must be a short yes. A longer message that contains "yes"
-does not confirm, so a pasted instruction cannot book or cancel.
-
-The turn stops inside CHAT_TURN_BUDGET_SECONDS, before the page and nginx give
-up. The reservation email is the same one POST /bookings sends, and only after
-the hold commits. Checkout is prepared here. The model is not given a function
-call it did not produce.
+A hold, a cancel, or checkout runs only after a short whole-message yes on a
+card that is already waiting. A longer message that contains "yes" does not
+confirm. The turn stops inside CHAT_TURN_BUDGET_SECONDS. The reservation email
+is sent only after the hold commits. Checkout is prepared here, not by a tool
+call the model did not return.
 """
 
 import json

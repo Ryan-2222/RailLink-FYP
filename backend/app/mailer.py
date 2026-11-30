@@ -1,11 +1,8 @@
-"""SMTP delivery. An empty SMTP_HOST raises MailNotConfigured so the caller
-can skip sending. Nothing goes out until a host is set.
+"""SMTP delivery.
 
-Tests replace `send_email`. A failure is raised to the caller; booking code
-catches it and leaves the tickets as they are.
-
-A message is plain text, plus an HTML alternative when one is given. Inline
-images are CID attachments on that HTML part, not links to another server.
+Empty SMTP_HOST raises MailNotConfigured and nothing is sent. A send failure
+is raised to the caller; booking code leaves the tickets as they are.
+Messages are plain text, plus HTML when given. Inline images are CID attachments.
 """
 
 import smtplib

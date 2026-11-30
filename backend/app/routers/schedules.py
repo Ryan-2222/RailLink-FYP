@@ -79,9 +79,8 @@ def _listed_segments(
     for schedule, board, alight in rows:
         sold = seats_sold_on_segment(db, schedule.id, board.seq, alight.seq)
         remaining = max(schedule.train.capacity - sold, 0)
-        # Hide a run that still has seats, but not enough for the party.
-        # A sold-out run stays in the list. Omit the parameter and every run
-        # stays, as before.
+        # A party hides a run that still has some seats but not enough.
+        # A sold-out run stays. Omit passengers and every run stays.
         if passengers is not None and not visible_for_party([remaining], passengers):
             continue
         out.append(

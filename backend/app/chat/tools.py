@@ -1,9 +1,9 @@
-"""Tools the assistant may call. Each one checks its arguments, then either
-reads through the existing schedule and account code or stores a confirmation
-card. prepare_hold does not insert a ticket. prepare_cancel does not cancel
-one. Those run later, through the same booking paths as the website, and only
-after the passenger confirms. Nothing here talks to Stripe, writes the account
-email, or uses an admin route.
+"""Tools the assistant may call.
+
+Each tool checks its arguments, then reads booking data or stores a card.
+prepare_hold does not insert a ticket. prepare_cancel does not cancel one.
+Both run later through the website booking paths, and only after confirmation.
+Nothing here calls Stripe, writes the account email, or uses an admin route.
 """
 
 import json

@@ -14,7 +14,7 @@ uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 `docker compose up` uses that command. Day-to-day development is unchanged.
 
-The load test does not attach to that stack. It uses `docker-compose.loadtest.yml`, project name `raillink-loadtest`, and the image in `loadtest/Dockerfile`. That image copies `loadtest/serve.sh` and starts:
+The load test does not attach to that stack. It uses `docker-compose.loadtest.yml`, project name `raillink-loadtest`, and the image in `loadtest/Dockerfile`. That file is not the everyday Compose file. The script refuses the development ports 8000, 3306, 5173, and 6379. There is no Mailpit service. That image copies `loadtest/serve.sh` and starts:
 
 ```text
 gunicorn app.main:app --worker-class uvicorn.workers.UvicornWorker --workers $WEB_CONCURRENCY --bind 0.0.0.0:8000

@@ -1,18 +1,16 @@
 # RailLink mobile
 
-Expo + React Native + TypeScript app for the same booking API as `frontend/`. Admin editing stays on the web. An admin can check tickets at the gate from the phone.
+Expo SDK 58, React Native, and TypeScript, for the same booking API as `frontend/`. Admin editing stays on the web. An admin can check tickets at the gate from the phone.
 
 ## Run it against your API
 
-Start MySQL and the API so a phone on the same Wi-Fi can reach it:
+Compose starts MySQL, Redis, and the API. It does not start this app, and it does not start Mailpit. Leave the API container on port 8000. A second `uvicorn` on that port will not bind.
 
 ```bash
 docker compose up -d
-cd backend
-uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
 
-Then:
+To run the API on the host instead, stop the API container first and follow [../README.md](../README.md). Then:
 
 ```bash
 cd mobile

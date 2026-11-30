@@ -4,9 +4,18 @@ HKBU final-year project: a railway ticket booking system. A passenger searches a
 
 | Part | Technology |
 |------|------------|
-| API | FastAPI (Python 3.12) |
+| API | FastAPI (Python 3.12), Uvicorn |
 | Database | MySQL 8.4 |
-| Web | React, TypeScript, Vite |
+| Cache and queue | Redis 7 |
+| Web | React, TypeScript, Vite. Node 22.12 or newer for a host dev server |
+| Phone | Expo SDK 58, React Native. Compose does not start it |
+
+The November 2026 developer report describes Git commit `b5ebc029` (Remove unused code Integration (#55)). This tree is later.
+
+- Search and booking take 1 to 9 passengers. The website and the phone use a +/− stepper. Zero can appear in the stepper and is not sent. The report's 1–5 menu is the older control.
+- `LLM_PROVIDER` defaults to `hkbu`. `openai` is the other choice. `fake` and any other name are rejected, and chat does not fall back to a keyword script. The report's default `fake` provider is the older path.
+- Mailpit is not in this stack. There is no inbox on port 8025. Hold and paid mail use `SMTP_*`. An empty `SMTP_HOST` skips sending and leaves the booking as it is.
+- The waiting room and the async booking queue stay off unless `WAITING_ROOM_ENABLED` or `ASYNC_BOOKING_ENABLED` is set. There is no admin switch. When the room is off, `POST /waiting-room/join` returns 400.
 
 Seat inventory is protected by a database row lock and a transaction. Checkout uses Stripe's sandbox (`sk_test_` keys only). `POST /bookings/{ref}/pay-mock` remains for the automated seat tests. The website does not call it.
 
@@ -21,15 +30,17 @@ On Windows PowerShell, copy the file with `Copy-Item .env.example .env`.
 
 | | |
 |---|---|
-| Web | http://localhost:5173 |
+| Web | http://localhost:5173 (nginx port 80 inside the frontend container) |
 | API | http://localhost:8000 |
 | Swagger | http://localhost:8000/docs |
+| MySQL | localhost:3306, database `railway` |
+| Redis | localhost:6379 |
 | Health | `curl http://localhost:8000/health` — the process is up |
 | Ready | `curl -i http://localhost:8000/health/ready` — this replica can take a booking |
 
 The UI calls `/api` on port 5173. The frontend container forwards that to the API. `CORS_ORIGINS` and `PUBLIC_APP_URL` both stay `http://localhost:5173`, so a direct call to port 8000 and Stripe's return URL use the same origin as the page.
 
-Stop the stack with `docker compose down`. Add `-v` to delete the database volume as well.
+Stop the stack with `docker compose down`. Add `-v` to delete the `mysql_data` and `redis_data` volumes as well. `docker-compose.replicas.yml` is a second file for two API processes behind nginx. `docker-compose.loadtest.yml` is a separate stack and is not started by `docker compose up`.
 
 
 `/health/ready` is what a load balancer should use. It runs `SELECT 1` against MySQL. With `REDIS_URL` set, it pings Redis. With `WORKER_HEARTBEAT_KEY` set as well, it reads that key and treats the booking worker as up when the value is a unix time within `WORKER_HEARTBEAT_MAX_AGE_SECONDS` (default 30). The JSON names `mysql`, `redis`, and `worker`, each with `ok` and `error`. The HTTP status is 503 when any of them failed. The booking worker writes the heartbeat when that key is set.
@@ -258,7 +269,7 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 
 | File | Role |
 |------|------|
-| `docker-compose.yml` | MySQL, Redis, API, and the web UI. The API waits for a healthy database |
+| `docker-compose.yml` | MySQL, Redis, API, and the web UI. The API waits until the database and Redis are healthy |
 | `database/*.sql` | Schema, demo seed, booking-flow columns, and per-user tables. Run once on an empty volume |
 | `backend/app/main.py` | App, CORS, `/health`, `/health/ready`, create tables on boot |
 | `backend/app/health.py` | MySQL, Redis, and booking-worker checks for `/health/ready` |
@@ -283,4 +294,4 @@ Overlapping journeys are refused with 409 and this body:
 
 ## Mobile app
 
-`mobile/` is the Expo client: search, seats, holds, Stripe, tickets, and the gate. See `mobile/README.md` for how to point it at this API from a phone or emulator. The phone may pass `return_base` on checkout so Stripe opens the app again; the website leaves that out and still returns to `PUBLIC_APP_URL`.
+`mobile/` is the Expo SDK 58 client: search with a party of 1 to 9, seats, holds, Stripe, tickets, and the gate. Compose does not start it. See `mobile/README.md` for how to point it at this API from a phone or emulator. The phone may pass `return_base` on checkout so Stripe opens the app again; the website leaves that out and still returns to `PUBLIC_APP_URL`.

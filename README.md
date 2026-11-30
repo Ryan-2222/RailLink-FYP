@@ -66,6 +66,8 @@ Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `
 | `OPENAI_API_KEY` | OpenAI key. Required when `LLM_PROVIDER=openai`. |
 | `OPENAI_MODEL` | Exact model id for OpenAI. Default `gpt-5-mini`. |
 
+Every key in `.env.example` is explained in [docs/system-setup-guide.md](docs/system-setup-guide.md). The three you usually type yourself are `HKBU_API_KEY`, `STRIPE_SECRET_KEY` (`sk_test_` only), and `SMTP_PASSWORD` if you want email.
+
 After editing `.env`, recreate the API container: `docker compose up -d --force-recreate api`. `HOLD_MINUTES` is also baked into the web build, so a change there needs `docker compose up -d --build`.
 
 ## Booking chat
@@ -172,7 +174,7 @@ In Swagger: login → Authorize → `Bearer <access_token>`.
 4. `GET /schedules/{id}/seats`
 5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`. A booking holds 1 to 9 passengers. Optional `contact_email` and `contact_phone` are stored on the booking. A hold email goes out once when `SMTP_HOST` is set.
 6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. `pay-mock` remains for tests only. The paid email is sent from confirm and from the webhook, once.
-7. `POST /bookings/{booking_ref}/cancel` releases an unpaid hold straight away. Calling it again after the hold has expired still succeeds. A paid, unused booking before departure is refunded in full through Stripe test mode. The orders page shows that amount before confirm.
+7. `POST /bookings/{booking_ref}/cancel` releases an unpaid hold straight away. Calling it again after the hold has expired still succeeds. A paid, unused booking before departure is refunded in full through Stripe test mode. There is no partial refund. The orders page shows that amount before confirm.
 
 An admin uses `/admin/stations`, `/admin/trains`, `/admin/schedules`, `/admin/tickets`, and `/admin/audit`. A normal user receives 403. Check-in is `POST /admin/tickets/{ticket_id}/check-in`. `GET /admin/booking-events` lists the append-only log, filtered by `booking_ref` and `date`. A row is written in the same transaction when a booking is held, paid, cancelled, released by the hold sweeper, or checked in. The row is not updated afterwards. Repeating a request with the same Idempotency-Key does not write a second row.
 

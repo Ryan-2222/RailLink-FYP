@@ -27,7 +27,7 @@ npm run dev            # http://localhost:5173
 
 Demo login: `user@example.com` / `user12345`, admin `admin@example.com` / `admin123`.
 
-Search and booking take 1 to 9 passengers. The party control is a +/− stepper. Zero can appear in the stepper and is not sent with the search. The booking assistant replies in English only, and it asks before it holds seats, opens checkout, or cancels a hold.
+Search and booking take 1 to 9 passengers. The party control is a +/− stepper. Zero can appear in the stepper and is not sent with the search. The booking assistant replies in English only, and it asks before it holds seats, opens checkout, or cancels a hold. A paid booking cancelled before departure is refunded in full. How to use the site is in [../docs/users-manual.md](../docs/users-manual.md).
 
 The waiting room is shown only when the API has `WAITING_ROOM_ENABLED` set. There is no admin button for that flag. When it is off, joining the room returns 400.
 

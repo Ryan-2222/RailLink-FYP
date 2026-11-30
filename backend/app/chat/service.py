@@ -1,17 +1,14 @@
-"""One turn of the booking chat.
+"""One booking-chat turn.
 
-The model can search, look at this passenger's bookings, and prepare a card.
-A hold, a cancellation, or the in-app checkout page starts only when the
-passenger confirms a card that is already waiting. A long message that merely
-contains the word "yes" does not count: the whole message has to be a short,
-clear answer. That stops a pasted instruction from booking or cancelling on
-its own.
+The model may search and read this passenger's bookings. A hold, a cancel, or
+checkout runs only after the passenger confirms a card that is already waiting.
+The whole message must be a short yes. A longer message that contains "yes"
+does not confirm, so a pasted instruction cannot book or cancel.
 
-A turn stops inside CHAT_TURN_BUDGET_SECONDS so it returns before the page
-and the nginx proxy give up. The reservation email is the same one POST
-/bookings sends, and only after the hold has committed. Confirming that
-hold prepares checkout in this process. It does not send the model a
-function call the model did not produce.
+The turn stops inside CHAT_TURN_BUDGET_SECONDS, before the page and nginx give
+up. The reservation email is the same one POST /bookings sends, and only after
+the hold commits. Checkout is prepared here. The model is not given a function
+call it did not produce.
 """
 
 import json
@@ -47,9 +44,9 @@ from app.schemas import ChatHoldOut, ChatMessageIn, ChatOut
 MAX_TOOL_ROUNDS = 6
 # The web client and nginx wait this long for one POST /chat or /chat/confirm.
 CHAT_PAGE_LIMIT_SECONDS = 120
-# Leave the rest of that window for the proxy and the response itself.
+# Time left after the model call for the proxy and the response.
 CHAT_TURN_BUDGET_SECONDS = 100
-# Don't start a model call that cannot finish before the budget ends.
+# A model call shorter than this cannot finish inside the budget.
 MIN_MODEL_SECONDS = 8
 
 SYSTEM = """You are the RailLink booking assistant for the signed-in passenger. You only help with RailLink trains and bookings. You have no admin permission.

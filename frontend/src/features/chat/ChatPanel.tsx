@@ -10,16 +10,12 @@ import { ChatIcon, XIcon } from '@/components/icons'
 import { Button, cx } from '@/components/ui'
 
 /**
- * The assistant can search, hold, and cancel an unpaid hold, but only as the
- * person who is signed in, and only after they confirm. Confirming payment
- * leaves this panel for the in-app checkout page. Card numbers and the
- * account email are never collected here.
+ * Search, hold, and unpaid cancel run only as the signed-in passenger, and
+ * only after they confirm. Payment leaves this panel for the in-app checkout
+ * page. Card numbers and the account email are not collected here.
  *
- * The shell owns `open` so the top bar can toggle the panel and make room for
- * it. From 1280px the panel docks beside the page. Below that it covers the
- * right edge, and on a phone it is a sheet that starts under the top bar.
- * The header's close control stays clickable. The launcher stays in the top
- * bar, including on a phone, so it does not cover the hold button.
+ * The shell owns `open`. The close control stays above the phone sheet, and
+ * the launcher stays in the top bar so it does not cover the hold button.
  */
 export function ChatPanel({
   id,

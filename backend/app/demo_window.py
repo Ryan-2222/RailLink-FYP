@@ -1,15 +1,10 @@
 """Keep demo trains on today and the next six days.
 
-MySQL runs database/02_seed.sql only when the data volume is first created.
-CURDATE() in that file is then stuck on the day the volume was made, and a
-search after that week finds no trains. This inserts the missing demo runs
-for the current window. It does not delete users, bookings, or older runs,
-and it does not rewrite a run that is already stored, so a held seat keeps
-its times.
-
-The patterns live in backup/seed.py and match database/02_seed.sql. Re-applying
-that SQL file does the same insert. `python -m app.demo_window` runs this
-against the database in DATABASE_URL.
+MySQL runs database/02_seed.sql only on an empty volume. CURDATE() in that
+file is then stuck on the day the volume was made, and a later search finds
+no trains. This inserts the missing runs. It does not delete users, bookings,
+or older runs, and it does not rewrite a stored run, so a held seat keeps its
+times. Patterns match database/02_seed.sql.
 """
 
 from __future__ import annotations

@@ -118,6 +118,9 @@ jobs:
       - name: Start the app
         run: |
           cp .env.example .env
+          # The example names the Gmail preview server. This job has no
+          # password, so an empty host skips sending.
+          sed -i 's/^SMTP_HOST=.*/SMTP_HOST=/' .env
           docker compose up --build -d
           for _ in $(seq 1 60); do
             curl -sf http://localhost:5173/api/health && exit 0

@@ -9,8 +9,8 @@ import pytest
 import zxingcpp
 from PIL import Image
 
-from app.config import settings
-from app.mailer import build_message, send_email
+from app.config import Settings, settings
+from app.mailer import MailNotConfigured, build_message, send_email
 from app.ticketmail import TicketCopy, content_id, render_email
 from app.ticketsign import open_ticket_code
 from test_booking_flow import _book, _find, _fulfill
@@ -62,8 +62,8 @@ def smtp_message(monkeypatch, to, subject, body, *, html=None, images=None):
         def quit(self):
             captured["quit"] = True
 
-    monkeypatch.setattr(settings, "smtp_host", "127.0.0.1")
-    monkeypatch.setattr(settings, "smtp_port", 1025)
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "smtp_port", 587)
     monkeypatch.setattr(settings, "smtp_username", "")
     monkeypatch.setattr(settings, "smtp_password", "")
     monkeypatch.setattr(settings, "smtp_starttls", False)
@@ -72,8 +72,68 @@ def smtp_message(monkeypatch, to, subject, body, *, html=None, images=None):
     monkeypatch.setattr("app.mailer.smtplib.SMTP_SSL", FakeSMTP)
     send_email(to, subject, body, html=html, inline_images=images)
     assert captured["quit"] is True
-    assert captured["target"] == ("127.0.0.1", 1025)
+    assert captured["target"] == ("smtp.example.com", 587)
     return captured["message"]
+
+
+@pytest.mark.unit
+def test_unset_smtp_does_not_open_a_connection(monkeypatch):
+    assert Settings.model_fields["smtp_host"].default == ""
+    assert Settings.model_fields["smtp_port"].default == 587
+    assert Settings.model_fields["smtp_starttls"].default is False
+    monkeypatch.setattr(settings, "smtp_host", "  ")
+
+    def opened(*args, **kwargs):
+        raise AssertionError("SMTP connection was opened")
+
+    monkeypatch.setattr("app.mailer.smtplib.SMTP", opened)
+    monkeypatch.setattr("app.mailer.smtplib.SMTP_SSL", opened)
+    with pytest.raises(MailNotConfigured, match="SMTP_HOST is empty"):
+        send_email("ada@example.com", "Held", "body")
+
+
+@pytest.mark.unit
+def test_smtp_starttls_and_login_follow_the_environment(monkeypatch):
+    captured = {}
+
+    class FakeSMTP:
+        def __init__(self, host, port, timeout=None):
+            captured["target"] = (host, port)
+            captured["order"] = []
+
+        def starttls(self):
+            captured["order"].append("starttls")
+
+        def login(self, username, password):
+            captured["order"].append(("login", username, password))
+
+        def send_message(self, message):
+            captured["order"].append("send")
+            captured["message"] = message
+
+        def quit(self):
+            captured["order"].append("quit")
+
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "smtp_port", 587)
+    monkeypatch.setattr(settings, "smtp_username", "raillink.cs@gmail.com")
+    monkeypatch.setattr(settings, "smtp_password", "placeholder-not-a-password")
+    monkeypatch.setattr(settings, "smtp_from", "RailLink <raillink.cs@gmail.com>")
+    monkeypatch.setattr(settings, "smtp_starttls", True)
+    monkeypatch.setattr(settings, "smtp_use_ssl", False)
+    monkeypatch.setattr("app.mailer.smtplib.SMTP", FakeSMTP)
+    monkeypatch.setattr("app.mailer.smtplib.SMTP_SSL", FakeSMTP)
+
+    send_email("ada@example.com", "subject", "body")
+
+    assert captured["target"] == ("smtp.example.com", 587)
+    assert captured["order"] == [
+        "starttls",
+        ("login", "raillink.cs@gmail.com", "placeholder-not-a-password"),
+        "send",
+        "quit",
+    ]
+    assert captured["message"]["From"] == "RailLink <raillink.cs@gmail.com>"
 
 
 def _ticket(**overrides) -> TicketCopy:

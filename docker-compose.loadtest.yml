@@ -64,9 +64,8 @@ services:
       CORS_ORIGINS: http://localhost:5173
       PUBLIC_APP_URL: http://localhost:5173
       HOLD_MINUTES: "10"
-      # Empty host: the hold mail path runs, then skips SMTP. No Mailpit.
+      # Empty host: the hold mail path runs, then skips SMTP.
       SMTP_HOST: ""
-      SMTP_PORT: "1025"
       LLM_PROVIDER: fake
       WAITING_ROOM_ENABLED: "false"
       ASYNC_BOOKING_ENABLED: "false"

@@ -26,7 +26,6 @@ On Windows PowerShell, copy the file with `Copy-Item .env.example .env`.
 | Swagger | http://localhost:8000/docs |
 | Health | `curl http://localhost:8000/health` — the process is up |
 | Ready | `curl -i http://localhost:8000/health/ready` — this replica can take a booking |
-| Mailpit | http://localhost:8025 |
 
 The UI calls `/api` on port 5173. The frontend container forwards that to the API. `CORS_ORIGINS` and `PUBLIC_APP_URL` both stay `http://localhost:5173`, so a direct call to port 8000 and Stripe's return URL use the same origin as the page.
 
@@ -46,7 +45,7 @@ Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `
 | `STRIPE_WEBHOOK_SECRET` | The `whsec_...` signing secret printed by `stripe listen --forward-to localhost:8000/stripe/webhook`. The API refuses `POST /stripe/webhook` when this is empty. |
 | `PUBLIC_APP_URL` | Where the passenger's browser loads the site. With Compose that is `http://localhost:5173`. Stripe's success and cancel URLs are built from it. Keep it the same as `CORS_ORIGINS`. |
 | `TICKET_SIGNING_KEY` | Optional. A 32-byte Ed25519 seed, base64. Empty derives the boarding-pass key from `JWT_SECRET`, which is enough to develop and to run the tests. Set it when you want the key to stay put even if `JWT_SECRET` changes. Changing the key invalidates codes already saved on phones. |
-| `SMTP_HOST` / `SMTP_PORT` | Where hold and paid emails are sent. Host tools use `127.0.0.1:1025`. Compose sets `SMTP_HOST=mailpit`. The inbox is http://localhost:8025. Nothing is delivered for real. |
+| `SMTP_HOST` / `SMTP_PORT` | Where hold and paid emails are sent. Leave `SMTP_HOST` empty and the booking still completes without a message. This project's preview uses Gmail (`smtp.gmail.com`, port 587, `SMTP_STARTTLS=true`). `SMTP_USERNAME`, `SMTP_PASSWORD`, and `SMTP_FROM` stay in the gitignored `.env`. The example From address is `RailLink <raillink.cs@gmail.com>`. Compose does not replace those SMTP settings. |
 | `REDIS_URL` | Search cache, waiting room, and the flash-sale queue. Host tools use `127.0.0.1`. Compose sets `redis://redis:6379/0`. |
 | `REFUND_TIERS` | Hours before departure, then the percent refunded. The first threshold still met wins. `48:100,24:80,2:50,0:20` is a full refund at 48 hours, then 80%, 50%, and 20% up to departure. |
 | `LLM_PROVIDER` | `fake` (default), `hkbu`, or `openai`. `fake` books with no API key. The other two call the model from the API process only. |
@@ -162,7 +161,7 @@ In Swagger: login → Authorize → `Bearer <access_token>`.
 3. `GET /schedules/search?origin=Futian&destination=Humen&date=YYYY-MM-DD&passengers=2`
    — `passengers` is optional. When it is set, a run that still has seats but fewer than the party is left out. A sold-out run stays in the list.
 4. `GET /schedules/{id}/seats`
-5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`. Optional `contact_email` and `contact_phone` are stored on the booking. A hold email goes out once (Mailpit in development).
+5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`. Optional `contact_email` and `contact_phone` are stored on the booking. A hold email goes out once when `SMTP_HOST` is set.
 6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. `pay-mock` remains for tests only. The paid email is sent from confirm and from the webhook, once.
 7. `POST /bookings/{booking_ref}/cancel` releases an unpaid hold straight away. Calling it again after the hold has expired still succeeds. A paid, unused booking before departure is refunded through Stripe test mode. The percent comes from `REFUND_TIERS`. The orders page shows that amount before confirm.
 
@@ -198,7 +197,7 @@ npm run build
 
 Node 22.12 or newer is required for Vite 8. `npm run dev` serves http://localhost:5173 and proxies `/api` to http://localhost:8000. Stop the Compose frontend first if port 5173 is already taken, or run only the database and API (`docker compose up -d db api`).
 
-With Compose already serving http://localhost:5173, one browser test searches Futian to Humen and signs in as the demo passenger. The seed has to include today. `frontend/e2e/booking-flow.spec.ts` clicks through search, contact details, and the refund confirmation. Mailpit's inbox is http://localhost:8025 when Compose is running.
+With Compose already serving http://localhost:5173, one browser test searches Futian to Humen and signs in as the demo passenger. The seed has to include today. `frontend/e2e/booking-flow.spec.ts` clicks through search, contact details, and the refund confirmation.
 
 ```bash
 cd frontend
@@ -212,7 +211,7 @@ npm run e2e
 
 - **Backend.** Python 3.12 and pytest against a `mysql:8.4` service, including `tests/test_booking_race.py`, `tests/test_chat.py`, and `tests/test_llm_provider.py`. The job fails if that MySQL is missing, rather than skipping the race tests. `STRIPE_SECRET_KEY` is passed from the repository secret of the same name when it exists. Live Stripe tests are skipped when that secret is missing or is not an `sk_test_` key. `STRIPE_WEBHOOK_SECRET` is optional and only needed by a live webhook test. The chat tests do not call HKBU or OpenAI, and no model key is required.
 - **Frontend.** `npm ci`, `npm run typecheck`, and `npm run build`.
-- **Browser.** Compose starts the three containers, then Playwright searches Futian to Humen and signs in.
+- **Browser.** Compose starts the stack, then Playwright searches Futian to Humen and signs in. That job clears `SMTP_HOST`, so a booking does not send mail and no mail password is required.
 
 No secret is required for the current suite to pass. Add `STRIPE_SECRET_KEY` only when you introduce a test that calls Stripe.
 
@@ -260,7 +259,7 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 
 | File | Role |
 |------|------|
-| `docker-compose.yml` | MySQL, Redis, API, web UI, and Mailpit. The API waits for a healthy database |
+| `docker-compose.yml` | MySQL, Redis, API, and the web UI. The API waits for a healthy database |
 | `database/*.sql` | Schema, demo seed, booking-flow columns, and per-user tables. Run once on an empty volume |
 | `backend/app/main.py` | App, CORS, `/health`, `/health/ready`, create tables on boot |
 | `backend/app/health.py` | MySQL, Redis, and booking-worker checks for `/health/ready` |
@@ -268,7 +267,7 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 | `backend/app/inventory.py` | Which seats are free on a segment, and hold expiry |
 | `backend/app/routers/bookings.py` | Lock the schedule row, recheck the overlap, insert in one transaction. Checkout calls Stripe. Cancel refunds a paid unused booking |
 | `backend/app/payments.py` | Stripe Checkout in test mode, refund if the hold has already lapsed |
-| `backend/app/mailer.py` | Hold and paid emails through SMTP (Mailpit in development). The paid email embeds each ticket's gate QR |
+| `backend/app/mailer.py` | Hold and paid emails through SMTP. The paid email embeds each ticket's gate QR |
 | `backend/app/refunds.py` | Refund percent from `REFUND_TIERS` |
 | `backend/app/routers/admin.py` | Stations, trains, schedules, ticket list, and check-in |
 | `frontend/` | React client. Production image proxies `/api` to the API |

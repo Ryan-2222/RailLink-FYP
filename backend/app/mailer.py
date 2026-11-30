@@ -1,4 +1,5 @@
-"""SMTP delivery. Development points this at Mailpit so nothing real goes out.
+"""SMTP delivery. An empty SMTP_HOST raises MailNotConfigured so the caller
+can skip sending. Nothing goes out until a host is set.
 
 Tests replace `send_email`. A failure is raised to the caller; booking code
 catches it and leaves the tickets as they are.

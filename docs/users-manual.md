@@ -30,7 +30,7 @@ My orders shows the hold and the paid booking.
 - Cancel an unpaid hold to free the seats.
 - Cancel a paid booking before the train leaves to get the full fare back. The refund is done in Stripe test mode. There is no partial refund.
 - A used ticket cannot be refunded.
-- A paid ticket has a QR code. It can still be opened from the phone or the website when the network is down, after it was saved once.
+- Sign in and stay online to show a paid ticket’s QR code on the phone or website. If your session expires, sign in again and reopen Tickets.
 
 ## Booking chat
 

@@ -1,7 +1,7 @@
 # RailLink web client
 
 React 19 + TypeScript + Vite + Tailwind CSS v4. Desktop-first and responsive
-down to a phone browser, installable (PWA), and usable offline for paid tickets. The client calls `/api` on its own origin.
+down to a phone browser and installable (PWA). Tickets require sign-in and a live connection. The client calls `/api` on its own origin.
 The Vite dev server proxies that to the API. The Docker image does the same
 with nginx.
 
@@ -31,7 +31,7 @@ Search and booking take 1 to 9 passengers. The party control is a +/− stepper.
 
 The waiting room is shown only when the API has `WAITING_ROOM_ENABLED` set. There is no admin button for that flag. When it is off, joining the room returns 400.
 
-With Compose on port 5173, `npx playwright install chromium` once, then `npm run e2e`. That test clicks through search and sign-in.
+With Docker running and the [backend virtual environment](../README.md#tests) installed, run `npx playwright install chromium` once and then `npm run e2e`. The runner creates dedicated MySQL and Redis containers. Playwright starts its own API, Vite server and local Stripe and model stubs.
 
 Demo runs stay on today and the next 6 days. The API adds any missing ones
 when it starts, and does not delete bookings. If a search for today is empty
@@ -76,7 +76,7 @@ blocks on a phone.
 | SVG seat map (viewBox, 2+2 / 2+3 / 2+1, business gold) | `src/features/booking/SeatMap.tsx`, `seatLayout.ts` |
 | TanStack Query cache persisted to IndexedDB | `src/lib/queryClient.ts`, `src/lib/queries.ts` |
 | Optimistic favourites / station swap with rollback | `useOptimistic` in `src/lib/queries.ts` |
-| Offline QR tickets in IndexedDB | `src/lib/wallet.ts`, `src/features/tickets/` |
+| Online QR tickets | `src/features/tickets/`, `../shared/src/tickets.ts` |
 | Offline app shell | `VitePWA` in `vite.config.ts` |
 | WCAG 2.1 AA | semantic HTML, native `<dialog>`, focus management in `AppShell.tsx`, tokens in `src/styles.css` |
 

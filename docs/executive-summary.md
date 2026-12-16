@@ -2,7 +2,7 @@
 
 RailLink is a railway ticket booking system for an HKBU final-year project.
 
-A passenger searches a train, holds one or more seats on part of the trip, pays with Stripe in test mode, and shows a signed QR ticket at the gate. Staff scan that code and mark the ticket used. The same code cannot be used twice.
+A passenger searches a train, holds one or more seats on part of the trip, pays with Stripe in test mode, and opens a signed QR ticket online at the gate while signed in. Staff scan that code and mark the ticket used. The same code cannot be used twice.
 
 The seat is not locked for the whole train. It is locked only between the station where the passenger boards and the station where they get off. The booking API locks the train row and checks the seat again before it saves the ticket, so two people do not get the same overlapping seat.
 

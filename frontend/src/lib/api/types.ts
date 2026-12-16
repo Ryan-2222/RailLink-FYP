@@ -254,7 +254,7 @@ export interface ChatReply {
 export interface BookingEvent {
   id: number
   booking_ref: string
-  event: 'held' | 'paid' | 'cancelled' | 'hold_expired' | 'checked_in'
+  event: 'held' | 'paid' | 'cancelled' | 'hold_expired' | 'checked_in' | 'duplicate_refunded'
   detail: string
   actor_user_id: number | null
   actor_email: string | null

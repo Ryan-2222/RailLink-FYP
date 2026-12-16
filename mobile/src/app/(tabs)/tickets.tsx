@@ -1,38 +1,25 @@
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useRouter } from 'expo-router'
-import { Alert, Button } from '@/components/ui'
-import { useOwner } from '@/lib/auth'
+import { Alert } from '@/components/ui'
+import { OnlineTickets } from '@/components/OnlineTickets'
 import { tripFromTickets } from '@/lib/journeys'
-import { formatDate, hhmm, todayIso } from '@/lib/rail'
+import { formatDate, hhmm, todayIso, type BoardingPass } from '@/lib/rail'
 import { stationLabel } from '@/lib/stations'
 import { colors, space } from '@/lib/theme'
-import { useWallet } from '@/lib/wallet'
 
 export default function TicketsScreen() {
-  const owner = useOwner()
-  const tickets = useWallet()
-  const router = useRouter()
+  return <OnlineTickets next="/tickets">{(tickets) => <TicketList tickets={tickets} />}</OnlineTickets>
+}
+
+function TicketList({ tickets }: { tickets: BoardingPass[] }) {
   const today = todayIso()
-
-  if (!owner) {
-    return (
-      <View style={styles.page}>
-        <Alert tone="warning" title="Sign in to see your tickets">
-          Paid tickets are saved on this device so they open at the gate without a connection.
-        </Alert>
-        <Button label="Sign in" onPress={() => router.push({ pathname: '/login', params: { next: '/tickets' } })} />
-      </View>
-    )
-  }
-
   const upcoming = tickets.filter((ticket) => ticket.serviceDate >= today)
   const past = tickets.filter((ticket) => ticket.serviceDate < today).reverse()
 
   return (
     <ScrollView contentContainerStyle={styles.page}>
-      <Text style={styles.note}>Saved on this device. The QR code is the one the server signed.</Text>
       {tickets.length === 0 ? (
-        <Alert tone="warning" title="No tickets on this device yet">
+        <Alert tone="warning" title="No paid tickets yet">
           Tickets appear here as soon as a booking is paid.
         </Alert>
       ) : (
@@ -50,7 +37,7 @@ function Group({
   tickets,
 }: {
   title: string
-  tickets: ReturnType<typeof useWallet>
+  tickets: BoardingPass[]
 }) {
   const router = useRouter()
   return (
@@ -145,7 +132,6 @@ function groupTickets<T extends { bookingRef: string }>(tickets: T[]): T[][] {
 
 const styles = StyleSheet.create({
   page: { padding: 16, gap: 12 },
-  note: { color: colors.muted },
   group: { gap: 8 },
   heading: { fontSize: 18, fontWeight: '700', color: colors.text },
   card: { backgroundColor: colors.white, borderRadius: 16, padding: 16, gap: 4, borderWidth: 1, borderColor: colors.line, minHeight: space.tap },

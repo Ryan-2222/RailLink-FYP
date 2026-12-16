@@ -26,29 +26,17 @@ HKW_ALIASES = (
 
 
 def test_the_chat_example_names_hong_kong_west_kowloon_and_still_reads_xijiulong():
-    from app.chat.provider import _parse_journey
+    from app.chat.tools import resolve_station
 
-    official = _parse_journey(
-        "book the first train from Hong Kong West Kowloon to Futian tomorrow "
-        "for my saved passenger"
-    )
-    assert official is not None
-    assert official.origin == "Hong Kong West Kowloon"
-    assert official.destination == "Futian"
-    assert official.on is not None
-    assert station_code_for(official.origin) == "HKW"
+    hkw = SimpleNamespace(id=1, code="HKW", name=HKW_NAME)
+    futian = SimpleNamespace(id=2, code="FTN", name="Futian")
+    db = _Stations([hkw, futian])
 
-    old = _parse_journey("book the first train from XiJiuLong to Futian tomorrow")
-    assert old is not None
-    assert old.origin == "XiJiuLong"
-    assert old.destination == "Futian"
-
-    previous = _parse_journey(
-        "book the first train from Hong Kong West Kowloon Station to Futian tomorrow"
-    )
-    assert previous is not None
-    assert previous.origin == "Hong Kong West Kowloon Station"
-    assert station_code_for(previous.origin) == "HKW"
+    for text in ("Hong Kong West Kowloon", "XiJiuLong", "Hong Kong West Kowloon Station"):
+        assert station_code_for(text) == "HKW", text
+        assert resolve_station(db, text) is hkw, text
+    assert station_code_for("Futian") == "FTN"
+    assert resolve_station(db, "Futian") is futian
 
 
 def test_hkw_aliases_select_hkw_and_other_codes_stay():

@@ -16,7 +16,7 @@ export default defineConfig({
       manifest: {
         name: 'RailLink',
         short_name: 'RailLink',
-        description: 'Book high-speed rail tickets and show them offline at the gate.',
+        description: 'Book high-speed rail tickets and view them online at the gate.',
         theme_color: '#0f766e',
         background_color: '#f8fafc',
         display: 'standalone',

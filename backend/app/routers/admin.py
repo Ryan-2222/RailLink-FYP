@@ -21,6 +21,7 @@ from app.schemas import (
     TrainIn,
     TrainOut,
 )
+from app.search_cache import invalidate_schedules
 from app.serializers import schedule_out, ticket_out
 from app.ticketsign import open_ticket_code
 
@@ -198,6 +199,14 @@ def update_train(
     clash = db.query(Train).filter(Train.code == code, Train.id != train_id).first()
     if clash:
         raise HTTPException(status.HTTP_409_CONFLICT, "Train code already exists")
+    # Serialize layout and code changes with holds on every affected run.
+    schedule_ids = [
+        sid for sid, in db.query(Schedule.id)
+        .filter(Schedule.train_id == train_id)
+        .order_by(Schedule.id)
+        .with_for_update()
+        .all()
+    ]
     layout_changed = train.capacity != body.capacity or train.business_rows != body.business_rows
     has_tickets = (
         db.query(Ticket.id)
@@ -206,6 +215,8 @@ def update_train(
         .first()
         is not None
     )
+    if has_tickets and train.code != code:
+        raise HTTPException(status.HTTP_409_CONFLICT, "Train code cannot change after tickets have been issued")
     if layout_changed and has_tickets:
         raise HTTPException(
             status.HTTP_409_CONFLICT,
@@ -215,6 +226,7 @@ def update_train(
     train.capacity = body.capacity
     train.business_rows = body.business_rows
     db.commit()
+    invalidate_schedules(schedule_ids)
     db.refresh(train)
     return train
 
@@ -284,7 +296,9 @@ def update_schedule(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ) -> ScheduleOut:
-    schedule = _load_schedule(db, schedule_id)
+    schedule = db.get(Schedule, schedule_id, with_for_update=True)
+    if schedule is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
     if db.get(Train, body.train_id) is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Train not found")
     if db.query(Ticket).filter(Ticket.schedule_id == schedule_id).first():
@@ -305,10 +319,15 @@ def update_schedule(
         raise HTTPException(status.HTTP_409_CONFLICT, "That train already runs on that date")
     _validate_stops(db, body.stops)
 
+    # Release the old (schedule, sequence) and (schedule, station) keys
+    # before inserting replacements, still inside the same transaction.
+    schedule.stops.clear()
+    db.flush()
     schedule.train_id = body.train_id
     schedule.service_date = body.service_date
     _apply_stops(schedule, body.stops)
     db.commit()
+    invalidate_schedules([schedule_id])
     return schedule_out(_load_schedule(db, schedule_id))
 
 
@@ -318,13 +337,14 @@ def delete_schedule(
     db: Session = Depends(get_db),
     _: User = Depends(require_admin),
 ) -> None:
-    schedule = db.get(Schedule, schedule_id)
+    schedule = db.get(Schedule, schedule_id, with_for_update=True)
     if schedule is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
     if db.query(Ticket).filter(Ticket.schedule_id == schedule_id).first():
         raise HTTPException(status.HTTP_409_CONFLICT, "Schedule still has tickets")
     db.delete(schedule)
     db.commit()
+    invalidate_schedules([schedule_id])
 
 
 @router.get("/tickets", response_model=list[AdminTicketOut])

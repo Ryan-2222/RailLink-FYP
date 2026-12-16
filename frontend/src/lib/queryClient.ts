@@ -25,6 +25,9 @@ export const queryClient = new QueryClient({
   },
 })
 
+// Remove the old offline ticket database, even on a signed-out upgrade.
+indexedDB.deleteDatabase('raillink-wallet')
+
 const idb = createStore('raillink-cache', 'queries')
 
 export const persister = createAsyncStoragePersister({
@@ -40,8 +43,8 @@ export const persister = createAsyncStoragePersister({
 export const persistOptions = {
   persister,
   maxAge: 7 * DAY,
-  // Bumped when the cached response shapes changed, so old entries are dropped.
-  buster: 'v2',
+  // Older snapshots included bookings with signed ticket codes.
+  buster: 'v3',
   dehydrateOptions: {
     // Seat maps go stale in seconds; never restore one from disk.
     shouldDehydrateQuery: (query: Query) => query.state.status === 'success' && query.meta?.persist === true,

@@ -1,9 +1,8 @@
 /** Search, contact details, and the refund shown on My orders before confirm. */
-import { execSync } from 'node:child_process'
+import { addDays, todayIso } from '../../shared/src/format'
+import { API } from './testServer'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { admissionHeaders, choosePassengers, chooseStation, passWaitingRoom, resetAdmission } from './support'
-
-const API = 'http://127.0.0.1:8000'
 
 test('a party of two hides a train that has only one seat left', async ({ page, request }) => {
   const day = daysFromToday(3)
@@ -69,7 +68,9 @@ test('contact details are kept and the refund is shown before confirm', async ({
   const ref = (await page.getByText(/Booking reference/).textContent())?.match(/RL-[0-9A-F]+/)?.[0]
   expect(ref).toBeTruthy()
 
-  markPaid(ref!)
+  await page.getByRole('button', { name: /^Pay HK/ }).click()
+  await page.getByRole('link', { name: 'Pay with test card' }).click()
+  await expect(page.getByText(`Payment complete · ${ref}`)).toBeVisible()
   await page.getByRole('link', { name: 'Orders' }).click()
   // The orders list was fetched while the booking was still a hold, and the
   // client keeps that answer for a short time. Refresh asks the server again.
@@ -78,23 +79,15 @@ test('contact details are kept and the refund is shown before confirm', async ({
   await expect(card.getByText('ada.trip@example.com')).toBeVisible()
   const offer = card.getByText(/Cancelling now refunds the full fare/)
   await expect(offer).toBeVisible()
-  const amount = ((await offer.textContent()) ?? '').match(/HK\$[\d,.]+/)?.[0]
+  const amount = ((await offer.textContent()) ?? '').match(/HK\$[\d,]+(?:\.\d{2})?/)?.[0]
   expect(amount).toBeTruthy()
 
   await card.getByRole('button', { name: 'Cancel and refund' }).click()
   const dialog = page.getByRole('alertdialog')
   await expect(dialog).toContainText(amount!)
   await dialog.getByRole('button', { name: 'Confirm refund' }).click()
-  // A configured test key refunds and cancels the order. With no key, the
-  // dialog says Stripe is not set up and the ticket stays paid.
-  const refunded = card.getByText(/Refunded/)
-  const stripeNote = dialog.getByText(/sandbox|Stripe/i)
-  await expect(refunded.or(stripeNote)).toBeVisible()
-  if (await stripeNote.count()) {
-    await expect(card.getByText('Paid', { exact: true })).toBeVisible()
-  } else {
-    await expect(card.getByText('Cancelled', { exact: true })).toBeVisible()
-  }
+  await expect(card.getByText(/Refunded/)).toBeVisible()
+  await expect(card.getByText('Cancelled', { exact: true })).toBeVisible()
 })
 
 async function signIn(page: Page) {
@@ -184,13 +177,6 @@ async function token(request: APIRequestContext, email: string, password: string
   return ((await response.json()) as { access_token: string }).access_token
 }
 
-function markPaid(ref: string) {
-  const sql = `UPDATE tickets SET status='paid' WHERE booking_ref='${ref}'; UPDATE bookings SET payment_intent_id='pi_e2e_${ref}' WHERE booking_ref='${ref}';`
-  execSync(`mysql -h 127.0.0.1 -urailway -prailway railway -e ${JSON.stringify(sql)}`)
-}
-
 function daysFromToday(days: number) {
-  const date = new Date()
-  date.setUTCDate(date.getUTCDate() + days)
-  return date.toISOString().slice(0, 10)
+  return addDays(todayIso(), days)
 }

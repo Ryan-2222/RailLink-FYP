@@ -29,6 +29,19 @@ Open the project in Expo Go, or press `a` for an Android emulator. The API addre
 | Android emulator | `http://10.0.2.2:8000` |
 | A real phone | `http://<your computer's LAN IP>:8000` |
 
+### Android debug build with a local Metro server
+
+When Metro is bound to localhost and port 8081 is already in use, run these commands from `mobile/` with the emulator connected.
+
+```bash
+adb reverse tcp:8082 tcp:8082
+EXPO_PUBLIC_API_BASE=http://10.0.2.2:8000 npx expo start --localhost --port 8082
+```
+
+In the React Native developer menu, choose **Change Bundle Location**, enter `127.0.0.1:8082`, and apply the change. Reopen RailLink. Repeat the `adb reverse` command after restarting the emulator. The API still uses `http://10.0.2.2:8000`.
+
+### Connecting to the API
+
 The phone build allows plain `http://` so a student project can talk to a laptop. Android gets that from the `expo-build-properties` plugin when you make a new native build; Expo Go already allows it. Put the computer's LAN address in `EXPO_PUBLIC_API_BASE` before you start Expo. Do not add `/api`. Use HTTPS once the API is deployed.
 
 Demo accounts (same as the API seed): `user@example.com` / `user12345`, admin `admin@example.com` / `admin123`.
@@ -57,4 +70,4 @@ npm run test:e2e
 
 ## What is on the phone
 
-Search, results, a passenger stepper for a party of 1 to 9, the seat map (business 2+1, second class 2+2 or 2+3), a hold countdown synced with `GET /time`, Stripe, orders, offline tickets, and cancel. Zero on the stepper is not sent. A paid cancel before departure returns the full fare. A signed-in passenger can open the booking assistant. It replies in English only and asks before it holds seats, opens checkout, or cancels a hold. Paid tickets store the server's `ticket_code` and show it as a QR code. The Gate tab is only on an admin account: the camera reads that code and `POST /admin/tickets/scan` checks it in. Phone steps for a passenger are also in [../docs/users-manual.md](../docs/users-manual.md).
+Search, results, a passenger stepper for a party of 1 to 9, the seat map (business 2+1, second class 2+2 or 2+3), a hold countdown synced with `GET /time`, Stripe, orders, online tickets, and cancel. Zero on the stepper is not sent. A paid cancel before departure returns the full fare. A signed-in passenger can open the booking assistant. It replies in English only and asks before it holds seats, opens checkout, or cancels a hold. Opening a paid ticket requires a live session and a fresh response from the server. The app displays the signed `ticket_code` as a QR code and removes the old offline wallet on startup. The Gate tab is only on an admin account: the camera reads that code and `POST /admin/tickets/scan` checks it in. Phone steps for a passenger are also in [../docs/users-manual.md](../docs/users-manual.md).

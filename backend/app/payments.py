@@ -193,23 +193,21 @@ def retrieve_payment(session_id: str) -> CheckoutPayment:
     )
 
 
-def search_checkout_session_ids(booking_ref: str) -> list[str]:
-    """Checkout session ids whose metadata names this booking."""
+def search_checkout_session_ids(booking_ref: str, created: int) -> list[str]:
+    """Checkout supports listing by creation time. Match metadata locally."""
     if _BOOKING_REF.fullmatch(booking_ref) is None:
         return []
     stripe = _configure_stripe()
+    # Sessions can only be started during the hold. Allow clock skew on each end.
+    window = {"gte": created - 300, "lte": created + settings.hold_minutes * 60 + 300}
+    ids: list[str] = []
     try:
-        found = stripe.checkout.Session.search(
-            query=f"metadata['booking_ref']:'{booking_ref}'",
-            limit=20,
-        )
+        page = stripe.checkout.Session.list(created=window, limit=100)
+        for session in page.auto_paging_iter():
+            if (session.metadata or {}).get("booking_ref") == booking_ref and session.id not in ids:
+                ids.append(session.id)
     except Exception as error:
         raise StripeSearchFailed(type(error).__name__) from error
-    ids: list[str] = []
-    for row in getattr(found, "data", None) or []:
-        session_id = getattr(row, "id", None)
-        if isinstance(session_id, str) and session_id and session_id not in ids:
-            ids.append(session_id)
     return ids
 
 

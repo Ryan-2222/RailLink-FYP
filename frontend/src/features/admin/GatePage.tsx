@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { api } from '@/lib/api/endpoints'
 import { errorMessage } from '@/lib/api/client'
 import type { AdminTicket } from '@/lib/api/types'
@@ -21,25 +22,33 @@ function detector(): Detector | null {
 
 export function GatePage() {
   usePageTitle('Admin · Check tickets')
+  const qc = useQueryClient()
   const videoRef = useRef<HTMLVideoElement>(null)
   const streamRef = useRef<MediaStream | null>(null)
-  const seen = useRef<string | null>(null)
+  const mountedRef = useRef(true)
+  const scanning = useRef(false)
+  const rejected = useRef<string | null>(null)
   const [cameraOn, setCameraOn] = useState(false)
   const [cameraError, setCameraError] = useState<string | null>(null)
   const [manual, setManual] = useState('')
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const [outcome, setOutcome] = useState<ScanResult | null>(null)
-  const canScan = detector() !== null
+  const canScan = useMemo(
+    () => typeof (window as unknown as { BarcodeDetector?: unknown }).BarcodeDetector === 'function',
+    [],
+  )
 
   useEffect(() => {
+    mountedRef.current = true
     return () => {
+      mountedRef.current = false
       streamRef.current?.getTracks().forEach((track) => track.stop())
     }
   }, [])
 
   useEffect(() => {
-    if (!cameraOn) return
+    if (!cameraOn || pending || outcome) return
     const reader = detector()
     const video = videoRef.current
     if (!reader || !video) return
@@ -47,11 +56,11 @@ export function GatePage() {
 
     const tick = async () => {
       if (stopped) return
-      if (video.readyState >= 2 && seen.current === null && !pending) {
+      if (video.readyState >= 2 && !scanning.current) {
         try {
           const codes = await reader.detect(video)
-          const value = codes.find((code) => code.rawValue.startsWith('RAILLINK:'))?.rawValue
-          if (value) void submit(value)
+          const value = codes.find((code) => code.rawValue.startsWith('RAILLINK:') && code.rawValue.trim() !== rejected.current)?.rawValue
+          if (!stopped && value) void submit(value, true)
         } catch {
           // A single missed frame is not a failure.
         }
@@ -62,21 +71,27 @@ export function GatePage() {
     return () => {
       stopped = true
     }
-  }, [cameraOn, pending])
+  }, [cameraOn, pending, outcome])
 
-  async function submit(code: string) {
+  async function submit(code: string, camera = false) {
     const text = code.trim()
-    if (!text || pending || seen.current === text) return
-    seen.current = text
+    if (!text || scanning.current || (camera && rejected.current === text)) return
+    scanning.current = true
+    rejected.current = null
     setPending(true)
     setFailure(null)
     setOutcome(null)
     try {
-      setOutcome(await api.admin.scan(text))
+      const scanned = await api.admin.scan(text)
+      setOutcome(scanned)
+      void qc.invalidateQueries({ queryKey: ['admin', 'tickets'] })
+      void qc.invalidateQueries({ queryKey: ['admin', 'booking-events'] })
+      void qc.invalidateQueries({ queryKey: ['admin', 'analytics'] })
     } catch (error) {
-      seen.current = null
+      rejected.current = text
       setFailure(errorMessage(error))
     } finally {
+      scanning.current = false
       setPending(false)
     }
   }
@@ -85,6 +100,10 @@ export function GatePage() {
     setCameraError(null)
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false })
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((track) => track.stop())
+        return
+      }
       streamRef.current = stream
       if (videoRef.current) videoRef.current.srcObject = stream
       setCameraOn(true)
@@ -94,7 +113,7 @@ export function GatePage() {
   }
 
   const scanNext = () => {
-    seen.current = null
+    rejected.current = null
     setOutcome(null)
     setFailure(null)
     setManual('')
@@ -145,7 +164,7 @@ export function GatePage() {
                 id="gate-code"
                 value={manual}
                 onChange={(event) => setManual(event.target.value)}
-                autoCapitalize="characters"
+                autoCapitalize="off"
                 autoCorrect="off"
                 spellCheck={false}
                 placeholder="RAILLINK:2:…"
@@ -159,7 +178,12 @@ export function GatePage() {
         </div>
 
         <div className="space-y-4">
-          {failure && <Alert kind="error">{failure}</Alert>}
+          {failure && (
+            <>
+              <Alert kind="error">{failure}</Alert>
+              <Button variant="secondary" onClick={scanNext}>Scan next ticket</Button>
+            </>
+          )}
 
           {outcome && ticket ? (
             <section

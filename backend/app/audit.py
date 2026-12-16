@@ -6,6 +6,7 @@ from app.models import BookingEvent
 
 HELD = "held"
 PAID = "paid"
+DUPLICATE_REFUNDED = "duplicate_refunded"
 CANCELLED = "cancelled"
 HOLD_EXPIRED = "hold_expired"
 CHECKED_IN = "checked_in"

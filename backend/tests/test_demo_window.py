@@ -3,11 +3,12 @@
 The volume is seeded once. These tests start from a past week and ask for the day after it.
 """
 
-import subprocess
 from datetime import date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import pymysql
+from pymysql.constants import CLIENT
 from sqlalchemy.engine.url import make_url
 
 from app.config import settings
@@ -258,18 +259,21 @@ def _delete_booking(db, ref: str) -> None:
 
 def _apply_seed_sql() -> None:
     url = make_url(settings.database_url)
-    command = [
-        "mysql",
-        f"-h{url.host or '127.0.0.1'}",
-        f"-P{url.port or 3306}",
-        f"-u{url.username}",
-        f"-p{url.password}",
-        url.database,
-    ]
-    result = subprocess.run(
-        command,
-        input=(ROOT / "database" / "02_seed.sql").read_bytes(),
-        capture_output=True,
-        check=False,
+    sql = (ROOT / "database" / "02_seed.sql").read_text(encoding="utf-8")
+    conn = pymysql.connect(
+        host=url.host or "127.0.0.1",
+        port=int(url.port or 3306),
+        user=url.username,
+        password=url.password or "",
+        database=url.database,
+        charset="utf8mb4",
+        client_flag=CLIENT.MULTI_STATEMENTS,
+        autocommit=True,
     )
-    assert result.returncode == 0, result.stderr.decode()
+    try:
+        with conn.cursor() as cursor:
+            cursor.execute(sql)
+            while cursor.nextset():
+                pass
+    finally:
+        conn.close()

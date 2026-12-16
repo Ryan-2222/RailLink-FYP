@@ -177,7 +177,7 @@ def taken_seats(
 
 def seats_sold_on_segment(db: Session, schedule_id: int, board_seq: int, alight_seq: int) -> int:
     return (
-        db.query(func.count(Ticket.id))
+        db.query(func.count(func.distinct(Ticket.seat_no)))
         .filter(
             Ticket.schedule_id == schedule_id,
             Ticket.status.in_(ACTIVE_TICKET_STATUSES),

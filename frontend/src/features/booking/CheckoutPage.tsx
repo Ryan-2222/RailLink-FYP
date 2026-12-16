@@ -12,10 +12,8 @@ import { useOnline, usePageTitle, useServerNow } from '@/lib/hooks'
 import { serverClock } from '@/lib/serverClock'
 import { stationLabel } from '@/lib/stations'
 import { keys, useBookings } from '@/lib/queries'
-import { toast } from '@/lib/toast'
 import { CheckIcon, ShieldIcon } from '@/components/icons'
 import { Alert, Button, Card, LoadingList, PageHeader, SectionTitle } from '@/components/ui'
-import { saveToWallet } from '@/features/tickets/walletSync'
 import { CancelHoldButton } from './CancelHoldButton'
 import { HoldTimer } from './HoldTimer'
 import { JourneySummary, Steps } from './JourneySummary'
@@ -26,18 +24,15 @@ export function CheckoutPage() {
   const restoring = useIsRestoring()
   const bookings = useBookings()
   const booking = bookings.data?.find((b) => b.booking_ref === ref)
-  const refetchList = useRef(bookings.refetch)
-  refetchList.current = bookings.refetch
+  const refetchList = bookings.refetch
   usePageTitle('Pay for your booking')
 
   // Stripe (and the test stub) send the browser back with a full page load.
-  // The order list on disk is whatever was saved before the tab left, and a
-  // fresh cache does not refetch. Wait until that restore finishes, then ask
-  // the server again before telling the passenger the booking is missing.
+  // Wait for cache restoration, then fetch the booking from the server.
   useEffect(() => {
     if (restoring || booking) return
-    void refetchList.current().catch(() => undefined)
-  }, [booking, ref, restoring])
+    void refetchList().catch(() => undefined)
+  }, [booking, ref, restoring, refetchList])
 
   const waiting =
     restoring ||
@@ -71,7 +66,7 @@ export function CheckoutPage() {
       </>
     )
   }
-  return <Checkout booking={booking} />
+  return <Checkout key={booking.booking_ref} booking={booking} />
 }
 
 function Checkout({ booking }: { booking: Booking }) {
@@ -84,7 +79,15 @@ function Checkout({ booking }: { booking: Booking }) {
   const sessionId = params.get('session_id')
   const [mockReady, setMockReady] = useState(false)
   const [cancelling, setCancelling] = useState(false)
+  const [payMode, setPayMode] = useState<'stripe' | 'mock'>('stripe')
   const payKind = useRef<'stripe' | 'mock'>('stripe')
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+    }
+  }, [])
   const returnStarted = useRef(false)
   const alreadyPaid = booking.status === 'paid'
   const expiresAt = bookingHoldExpiresAt(booking) ?? (hold?.state === 'active' ? hold.expiresAt : undefined)
@@ -95,31 +98,29 @@ function Checkout({ booking }: { booking: Booking }) {
   const refreshAfter = () => {
     void qc.invalidateQueries({ queryKey: ['bookings'] })
     void qc.invalidateQueries({ queryKey: ['journeys'] })
-    void qc.invalidateQueries({ queryKey: ['seats', booking.tickets[0]?.schedule_id] })
+    for (const scheduleId of new Set(booking.tickets.map((t) => t.schedule_id))) {
+      void qc.invalidateQueries({ queryKey: ['seats', scheduleId] })
+    }
   }
 
   const [state, send] = useMachine(
     checkoutMachine,
     () => {
-      const initial = initialCheckout(booking.booking_ref, gone)
+      const initial = initialCheckout(booking.booking_ref, gone, Boolean(sessionId))
       return alreadyPaid ? { ...initial, value: 'paid' as const } : initial
     },
     {
       paying: (ctx, send) => {
         const finish = async (paid: Booking) => {
+          if (paid.booking_ref !== ctx.ref) throw new Error('Payment returned a different booking')
           if (paid.status !== 'paid') throw new Error('The payment was not accepted')
           qc.setQueryData<Booking[]>(keys.bookings(session.userId), (list) =>
             list?.map((b) => (b.booking_ref === paid.booking_ref ? paid : b)),
           )
-          try {
-            await saveToWallet(qc, paid, session.userId)
-          } catch {
-            toast.info('Paid. Your tickets will be saved to this device once the connection recovers.')
-          }
           send({ type: 'PAY_OK' })
         }
         const fail = (error: unknown) => {
-          if (error instanceof ApiError && error.status === 503) {
+          if (!sessionId && error instanceof ApiError && error.status === 503 && error.code === 'mock_checkout_available') {
             setMockReady(true)
             send({
               type: 'PAY_FAILED',
@@ -127,6 +128,7 @@ function Checkout({ booking }: { booking: Booking }) {
             })
             return
           }
+          setMockReady(false)
           const holdGone = error instanceof ApiError && (error.status === 409 || /hold ended|cancel/i.test(error.message))
           send({
             type: 'PAY_FAILED',
@@ -149,7 +151,7 @@ function Checkout({ booking }: { booking: Booking }) {
         api
           .startCheckout(ctx.ref, ctx.payKey)
           .then(({ url }) => {
-            window.location.assign(url)
+            if (mounted.current) window.location.assign(url)
           })
           .catch(fail)
       },
@@ -174,10 +176,23 @@ function Checkout({ booking }: { booking: Booking }) {
     if (hold?.state === 'expired' || booking.status === 'cancelled' || timedOut) send({ type: 'EXPIRE' })
   }, [hold?.state, booking.status, timedOut, send])
 
+  useEffect(() => {
+    const onPageShow = (event: PageTransitionEvent) => {
+      if (event.persisted) {
+        send({ type: 'PAY_FAILED', message: '' })
+      }
+    }
+    window.addEventListener('pageshow', onPageShow)
+    return () => window.removeEventListener('pageshow', onPageShow)
+  }, [send])
+
   const { value, context } = state
   const paying = value === 'paying'
 
-  if (value === 'paid') return <Paid booking={booking} />
+  if (value === 'paid') {
+    if (!online) return <Alert kind="warning" title="Payment complete">Reconnect to view your tickets.</Alert>
+    return <Paid booking={booking} />
+  }
 
   return (
     <>
@@ -231,7 +246,7 @@ function Checkout({ booking }: { booking: Booking }) {
         </div>
 
         <aside className="space-y-4 lg:sticky lg:top-24">
-          {context.error && value !== 'expired' && <Alert kind="error">{context.error}</Alert>}
+          {context.error && <Alert kind="error">{context.error}</Alert>}
 
           {value !== 'expired' && (
             <Card>
@@ -249,14 +264,15 @@ function Checkout({ booking }: { booking: Booking }) {
               <Button
                 className="mt-4"
                 block
-                busy={value === 'paying' && !mockReady}
-                disabled={!online || cancelling}
+                busy={paying && payMode === 'stripe'}
+                disabled={!online || cancelling || paying}
                 onClick={() => {
                   payKind.current = 'stripe'
+                  setPayMode('stripe')
                   send({ type: 'PAY' })
                 }}
               >
-                {paying
+                {paying && payMode === 'stripe'
                   ? sessionId
                     ? 'Confirming payment…'
                     : 'Opening Stripe…'
@@ -267,14 +283,15 @@ function Checkout({ booking }: { booking: Booking }) {
                   className="mt-2"
                   block
                   variant="secondary"
-                  busy={value === 'paying'}
-                  disabled={!online || cancelling}
+                  busy={paying && payMode === 'mock'}
+                  disabled={!online || cancelling || paying}
                   onClick={() => {
                     payKind.current = 'mock'
+                    setPayMode('mock')
                     send({ type: 'PAY' })
                   }}
                 >
-                  {value === 'paying' ? 'Finishing test checkout…' : `Pay ${formatMoney(booking.total_fare)} with test checkout`}
+                  {paying && payMode === 'mock' ? 'Finishing test checkout…' : `Pay ${formatMoney(booking.total_fare)} with test checkout`}
                 </Button>
               )}
               {!online && <p className="mt-2 text-sm text-slate-700">Connect to the internet to pay.</p>}
@@ -308,7 +325,7 @@ function Paid({ booking }: { booking: Booking }) {
           <div>
             <p className="font-semibold text-green-900">Payment complete · {booking.booking_ref}</p>
             <p className="text-sm text-green-900">
-              Your tickets are saved on this device and open without a connection at the gate.
+              Stay signed in and online to show your tickets at the gate.
               {trip.interchange ? ` Change at ${trip.interchange}. Each train has its own QR code.` : ''}
             </p>
           </div>

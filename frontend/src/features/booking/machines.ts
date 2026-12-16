@@ -227,8 +227,8 @@ export type CheckoutEvent =
 type CS = Snapshot<CheckoutState, CheckoutContext>
 const go = (value: CheckoutState, context: CheckoutContext): CS => ({ value, context })
 
-export function initialCheckout(ref: string, expired: boolean): CS {
-  return go(expired ? 'expired' : 'held', {
+export function initialCheckout(ref: string, expired: boolean, returning = false): CS {
+  return go(expired && !returning ? 'expired' : 'held', {
     ref,
     error: null,
     payKey: newIdempotencyKey(),

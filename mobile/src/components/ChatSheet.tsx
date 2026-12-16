@@ -3,7 +3,7 @@ import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 
 import { SafeAreaView } from 'react-native-safe-area-context'
 import { useRouter } from 'expo-router'
 import { Button } from '@/components/ui'
-import { api, errorMessage } from '@/lib/api'
+import { ApiError, api, errorMessage } from '@/lib/api'
 import { useSession } from '@/lib/auth'
 import { chatCheckoutPath, type ChatCard, type ChatHold, type ChatReply, type ChatTurn } from '@/lib/chat'
 import { holdStore } from '@/lib/holds'
@@ -32,11 +32,11 @@ export function ChatSheet({ visible, onClose }: { visible: boolean; onClose: () 
     if (released) holdStore.remove(released)
     const next = chatCheckoutPath(reply)
     if (reply.booking_ref || next) {
-      await queryClient.invalidateQueries({ queryKey: ['bookings'] }).catch(() => undefined)
+      void queryClient.invalidateQueries({ queryKey: ['bookings'] }).catch(() => undefined)
     }
-    if (released) {
-      await queryClient.invalidateQueries({ queryKey: ['search'] }).catch(() => undefined)
-      await queryClient.invalidateQueries({ queryKey: ['seats'] }).catch(() => undefined)
+    if (reply.hold || released) {
+      void queryClient.invalidateQueries({ queryKey: keys.searchRoot }).catch(() => undefined)
+      void queryClient.invalidateQueries({ queryKey: ['seats'] }).catch(() => undefined)
     }
     if (next) {
       onClose()
@@ -47,7 +47,8 @@ export function ChatSheet({ visible, onClose }: { visible: boolean; onClose: () 
   const send = async (text: string) => {
     const trimmed = text.trim()
     if (!trimmed || busy) return
-    const next = [...messages, { role: 'user' as const, content: trimmed }]
+    const prior = messages
+    const next = [...prior, { role: 'user' as const, content: trimmed }]
     setMessages(next)
     setDraft('')
     setBusy(true)
@@ -55,6 +56,8 @@ export function ChatSheet({ visible, onClose }: { visible: boolean; onClose: () 
     try {
       await apply(await api.chat(next))
     } catch (caught) {
+      setMessages(prior)
+      setDraft(trimmed)
       setError(errorMessage(caught))
     } finally {
       setBusy(false)
@@ -68,6 +71,9 @@ export function ChatSheet({ visible, onClose }: { visible: boolean; onClose: () 
     try {
       await apply(await api.confirmChat(card.action_id))
     } catch (caught) {
+      if (caught instanceof ApiError && (caught.status === 404 || caught.status === 409)) {
+        setCard(null)
+      }
       setError(errorMessage(caught))
     } finally {
       setBusy(false)
@@ -81,6 +87,9 @@ export function ChatSheet({ visible, onClose }: { visible: boolean; onClose: () 
     try {
       await apply(await api.declineChat(card.action_id))
     } catch (caught) {
+      if (caught instanceof ApiError && (caught.status === 404 || caught.status === 409)) {
+        setCard(null)
+      }
       setError(errorMessage(caught))
     } finally {
       setBusy(false)

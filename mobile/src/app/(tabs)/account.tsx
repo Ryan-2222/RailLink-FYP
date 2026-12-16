@@ -10,7 +10,6 @@ import { holdStore } from '@/lib/holds'
 import { useSavedPassengers } from '@/lib/queries'
 import { keys, queryClient } from '@/lib/queryClient'
 import { colors } from '@/lib/theme'
-import { walletStore } from '@/lib/wallet'
 
 export default function AccountScreen() {
   const session = useSession()
@@ -35,12 +34,12 @@ export default function AccountScreen() {
 
   const signOut = async () => {
     const userId = session?.userId
+    const signingOut = authStore.signOut()
     if (userId) {
       holdStore.removeUser(userId)
-      walletStore.removeUser(userId)
       await checkoutSessions.forgetUser(userId)
     }
-    await authStore.signOut()
+    await signingOut
     queryClient.clear()
     setConfirmOut(false)
     router.replace('/')
@@ -59,7 +58,7 @@ export default function AccountScreen() {
         </>
       ) : (
         <Card>
-          <Text style={styles.meta}>Sign in to book seats and open tickets saved on this phone.</Text>
+          <Text style={styles.meta}>Sign in to book seats and view your tickets online.</Text>
           <Button label="Sign in" onPress={() => router.push('/login')} />
         </Card>
       )}
@@ -90,7 +89,7 @@ export default function AccountScreen() {
       {confirmOut && (
         <ConfirmDialog
           title="Sign out of RailLink?"
-          body="Your paid tickets will no longer open offline on this device until you sign in again with a connection."
+          body="You will need to sign in again to view your tickets."
           confirmLabel="Sign out"
           cancelLabel="Stay signed in"
           danger

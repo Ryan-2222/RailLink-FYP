@@ -17,7 +17,7 @@ HKBU final-year project: a railway ticket booking system. A passenger searches a
 - Hold and paid mail use `SMTP_*`. An empty `SMTP_HOST` skips sending and leaves the booking as it is.
 - The waiting room and the async booking queue stay off unless `WAITING_ROOM_ENABLED` or `ASYNC_BOOKING_ENABLED` is set. There is no admin switch. When the room is off, `POST /waiting-room/join` returns 400.
 
-Seat inventory is protected by a database row lock and a transaction. Checkout uses Stripe's sandbox (`sk_test_` keys only). `POST /bookings/{ref}/pay-mock` remains for the automated seat tests. The website does not call it.
+Seat inventory is protected by a database row lock and a transaction. Checkout uses Stripe's sandbox (`sk_test_` keys only). Card-free test checkout is opt-in.
 
 A fresh clone needs Docker and a copy of the environment file. It does not need a machine-specific path. The setup steps for the source submission are in [docs/system-setup-guide.md](docs/system-setup-guide.md). The user's manual, systems manual, technical manual, short summary, and test cases are in the same `docs/` folder.
 
@@ -48,11 +48,12 @@ Stop the stack with `docker compose down`. Add `-v` to delete the `mysql_data` a
 
 ## Configuration
 
-Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `mysql+pymysql://railway:railway@db:3306/railway`, because `db` is the database service and `127.0.0.1` is only for tools on the host. Holds stay at 10 minutes (`HOLD_MINUTES`). MySQL is the clock: the container runs in UTC, and the API reads `NOW()` from it.
+Compose reads `.env`. Inside the API container it replaces `DATABASE_URL` with `mysql+pymysql://railway:railway@db:3306/railway`, because `db` is the database service and `127.0.0.1` is only for tools on the host. Holds stay at 10 minutes (`HOLD_MINUTES`). MySQL runs in UTC. The timetable uses Hong Kong time (UTC+8). Holds, new checkouts and refunds close at the chosen boarding stop’s departure. If a payment first reaches the server after boarding closes, the server refunds the charge.
 
 | Variable | Value |
 |----------|--------|
 | `STRIPE_SECRET_KEY` | Secret key from the Stripe Dashboard (Developers → API keys). It must start with `sk_test_`. An `sk_live_` key is rejected. Leave it empty and checkout returns 503 instead of pretending to take payment. |
+| `MOCK_PAYMENT_ENABLED` | Defaults to `false`. For a local card-free demo, set to `true` and leave `STRIPE_SECRET_KEY` empty. The website offers test checkout only for a hold without a previous Stripe session. |
 | `STRIPE_WEBHOOK_SECRET` | The `whsec_...` signing secret printed by `stripe listen --forward-to localhost:8000/stripe/webhook`. The API refuses `POST /stripe/webhook` when this is empty. |
 | `PUBLIC_APP_URL` | Where the passenger's browser loads the site. With Compose that is `http://localhost:5173`. Stripe's success and cancel URLs are built from it. Keep it the same as `CORS_ORIGINS`. |
 | `TICKET_SIGNING_KEY` | Optional. A 32-byte Ed25519 seed, base64. Empty derives the boarding-pass key from `JWT_SECRET`, which is enough to develop and to run the tests. Set it when you want the key to stay put even if `JWT_SECRET` changes. Changing the key invalidates codes already saved on phones. |
@@ -173,30 +174,30 @@ In Swagger: login → Authorize → `Bearer <access_token>`.
    — `passengers` is optional and, when set, is 1 to 9. The website and the phone use a +/− stepper. The stepper can show 0, and that value is not sent. A run that still has seats but fewer than the party is left out. A sold-out run stays in the list.
 4. `GET /schedules/{id}/seats`
 5. `POST /bookings` with `schedule_id`, `board_station_id`, `alight_station_id`, `seat_nos`, and `passenger_names`. A booking holds 1 to 9 passengers. Optional `contact_email` and `contact_phone` are stored on the booking. A hold email goes out once when `SMTP_HOST` is set.
-6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. `pay-mock` remains for tests only. The paid email is sent from confirm and from the webhook, once.
+6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. The paid email is sent from confirm and from the webhook, once.
 7. `POST /bookings/{booking_ref}/cancel` releases an unpaid hold straight away. Calling it again after the hold has expired still succeeds. A paid, unused booking before departure is refunded in full through Stripe test mode. There is no partial refund. The orders page shows that amount before confirm.
 
 An admin uses `/admin/stations`, `/admin/trains`, `/admin/schedules`, `/admin/tickets`, and `/admin/audit`. A normal user receives 403. Check-in is `POST /admin/tickets/{ticket_id}/check-in`. `GET /admin/booking-events` lists the append-only log, filtered by `booking_ref` and `date`. A row is written in the same transaction when a booking is held, paid, cancelled, released by the hold sweeper, or checked in. The row is not updated afterwards. Repeating a request with the same Idempotency-Key does not write a second row.
 
 ## Tests
 
-Backend tests need MySQL. With Compose running, port 3306 is published and `.env` points at it.
+Start Docker and use the test runner below. It creates fresh MySQL 8.4 and Redis 7 containers on random loopback ports and removes them on exit. The preview can keep running.
 
 ```bash
 cd backend
 python3.12 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
-python -m pytest
+python ../scripts/test-stack.py python -m pytest
 ```
 
 On Windows, activate with `.venv\Scripts\activate`.
 
-The tests create their own stations, train, run, and users, then delete them. The booking race tests need MySQL. SQLite ignores `SELECT ... FOR UPDATE`, so a run against SQLite skips those tests instead of pretending the lock works. Set `PYTEST_REQUIRE_MYSQL=1` when a missing MySQL should fail the run instead of skipping. `backend/tests/test_health.py` mocks MySQL and Redis, so that file runs without Docker.
+Direct `python -m pytest` runs only the tests that can run without MySQL unless dedicated `TEST_DATABASE_URL` and `TEST_REDIS_URL` values are supplied. The runner sets both and requires MySQL, including for the seat races.
 
 `backend/tests/test_booking_race.py` runs those races inside one process. `backend/tests/test_replica_race.py` starts two uvicorn processes. Neither starts Gunicorn. The HTTP load test in [loadtest/README.md](loadtest/README.md) books against a separate Compose project (`docker-compose.loadtest.yml`) with several Gunicorn workers, MySQL, and Redis, and checks that a seat is not sold twice. It listens on port 18080. It does not use the dev API on port 8000.
 
-The Stripe tests in the suite do not call Stripe. A test marked `stripe_live` is skipped unless `STRIPE_SECRET_KEY` starts with `sk_test_`. Chat tests stub the HTTP client. They do not call HKBU or OpenAI, and they do not need a key.
+The Stripe tests in the suite do not call Stripe. The suite disables configured credentials. Chat tests stub the HTTP client. They do not call HKBU or OpenAI, and they do not need a key.
 
 Frontend, from `frontend/`:
 
@@ -208,12 +209,13 @@ npm run build
 
 Node 22.12 or newer is required for Vite 8. `npm run dev` serves http://localhost:5173 and proxies `/api` to http://localhost:8000. Stop the Compose frontend first if port 5173 is already taken, or run only the database and API (`docker compose up -d db api`).
 
-With Compose already serving http://localhost:5173, one browser test searches Futian to Humen and signs in as the demo passenger. The seed has to include today. `frontend/e2e/booking-flow.spec.ts` clicks through search, contact details, and the refund confirmation.
+The browser suite uses the backend virtual environment above. It starts its own Vite server, API, and local Stripe and model stubs on ports 18995–18997. SMTP is disabled. Run the last command separately to exercise the optional waiting room and queue worker.
 
 ```bash
 cd frontend
 npx playwright install --with-deps chromium
 npm run e2e
+WAITING_ROOM_ENABLED=true ASYNC_BOOKING_ENABLED=true npm run e2e -- flash-sale.spec.ts
 ```
 
 ## Develop on the host

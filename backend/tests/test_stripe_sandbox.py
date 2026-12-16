@@ -26,10 +26,17 @@ def test_checkout_refuses_a_missing_or_live_key(run, monkeypatch):
     assert booked.status_code == 201, booked.text
     ref = booked.json()["booking_ref"]
 
+    monkeypatch.setattr(settings, "mock_payment_enabled", False)
+    assert run.client.post(f"/bookings/{ref}/pay-mock", headers=run.headers).status_code == 403
     monkeypatch.setattr(settings, "stripe_secret_key", "")
     missing = run.client.post(f"/bookings/{ref}/checkout", headers=run.headers)
     assert missing.status_code == 503, missing.text
 
+    monkeypatch.setattr(settings, "mock_payment_enabled", True)
+    offered = run.client.post(f"/bookings/{ref}/checkout", headers=run.headers)
+    assert offered.json()["detail"]["code"] == "mock_checkout_available"
+    monkeypatch.setattr(settings, "stripe_secret_key", "sk_test_configured")
+    assert run.client.post(f"/bookings/{ref}/pay-mock", headers=run.headers).status_code == 403
     monkeypatch.setattr(settings, "stripe_secret_key", "sk_live_not_allowed")
     live = run.client.post(f"/bookings/{ref}/checkout", headers=run.headers)
     assert live.status_code == 503, live.text

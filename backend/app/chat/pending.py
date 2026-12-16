@@ -43,7 +43,7 @@ class PendingStore:
             previous_id = self._open.get(user_id)
             if previous_id is not None:
                 previous = self._by_id.get(previous_id)
-                if previous is not None and not previous.done:
+                if previous is not None and not previous.done and not previous.running:
                     previous.cancelled = True
             action = PendingAction(
                 action_id=secrets.token_urlsafe(8),
@@ -72,6 +72,7 @@ class PendingStore:
     def get(self, user_id: int, action_id: str) -> PendingAction | None:
         """The passenger's own action, including one that already ran."""
         with self._lock:
+            self._drop_expired()
             action = self._by_id.get(action_id)
             if action is None or action.user_id != user_id:
                 return None
@@ -80,7 +81,7 @@ class PendingStore:
     def cancel(self, user_id: int, action_id: str) -> bool:
         with self._lock:
             action = self._by_id.get(action_id)
-            if action is None or action.user_id != user_id or action.done:
+            if action is None or action.user_id != user_id or action.done or action.running or action.cancelled:
                 return False
             action.cancelled = True
             if self._open.get(user_id) == action_id:
@@ -118,11 +119,14 @@ class PendingStore:
             self._open.clear()
 
     def _drop_expired(self) -> None:
-        cutoff = time.time() - TTL_SECONDS
+        now = time.time()
+        open_cutoff = now - TTL_SECONDS
+        done_cutoff = now - (TTL_SECONDS * 2)
         stale = [
             key
             for key, action in self._by_id.items()
-            if action.created_at < cutoff and not action.done
+            if (not action.done and not action.running and action.created_at < open_cutoff)
+            or (action.done and action.created_at < done_cutoff)
         ]
         for key in stale:
             action = self._by_id.pop(key)

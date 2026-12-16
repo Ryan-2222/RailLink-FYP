@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import func, select
 
+from app.clock import TIMETABLE_ZONE
 from app.config import settings
 from app.db import SessionLocal
 from app.models import Booking, ScheduleStop
@@ -20,6 +21,16 @@ from app.routers.bookings import fulfill_checkout
 def test_a_refund_amount_is_sent_to_stripe_in_cents():
     assert to_cents(Decimal("100.00")) == 10000
     assert to_cents(Decimal("10.01")) == 1001
+
+
+def test_bookings_require_authentication_and_cannot_be_cached(run):
+    assert run.client.get("/bookings").status_code == 401
+    rejected = run.client.get("/bookings", headers={"Authorization": "Bearer expired"})
+    assert rejected.status_code == 401
+    assert rejected.headers["cache-control"] == "no-store"
+    response = run.client.get("/bookings", headers=run.headers)
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
 
 
 def test_reservation_email_is_sent_once_and_names_the_hold(run, mailbox, monkeypatch):
@@ -423,7 +434,7 @@ def _shift_departure(stop_id: int, minutes: int = 0, at: datetime | None = None)
         previous = stop.depart_at
         if at is None:
             now = db.scalar(select(func.now()))
-            stop.depart_at = now + timedelta(minutes=minutes)
+            stop.depart_at = now + TIMETABLE_ZONE.utcoffset(None) + timedelta(minutes=minutes)
         else:
             stop.depart_at = at
         db.commit()

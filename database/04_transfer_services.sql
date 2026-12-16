@@ -18,7 +18,7 @@ INSERT IGNORE INTO trains (code, capacity) VALUES
     ('G8204', 16);
 
 INSERT INTO schedules (train_id, service_date)
-SELECT t.id, DATE_ADD(CURDATE(), INTERVAL d.n DAY)
+SELECT t.id, DATE_ADD(DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR), INTERVAL d.n DAY)
 FROM (
     SELECT 0 AS n UNION ALL SELECT 1 UNION ALL SELECT 2 UNION ALL SELECT 3
     UNION ALL SELECT 4 UNION ALL SELECT 5 UNION ALL SELECT 6
@@ -28,7 +28,7 @@ WHERE NOT EXISTS (
     SELECT 1
     FROM schedules s
     WHERE s.train_id = t.id
-      AND s.service_date = DATE_ADD(CURDATE(), INTERVAL d.n DAY)
+      AND s.service_date = DATE_ADD(DATE(UTC_TIMESTAMP() + INTERVAL 8 HOUR), INTERVAL d.n DAY)
 );
 
 INSERT INTO schedule_stops (schedule_id, station_id, seq, arrive_at, depart_at, fare_from_origin)

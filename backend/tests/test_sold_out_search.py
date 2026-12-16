@@ -128,6 +128,30 @@ def test_passenger_search_drops_a_journey_with_too_few_seats_left(run):
     assert direct["legs"][0]["remaining_seats"] == 1
 
 
+def test_split_non_overlapping_seat_counts_once_across_whole_segment(run):
+    schedule = run.client.get(f"/schedules/{run.schedule_id}", headers=run.headers).json()
+    day = schedule["service_date"]
+    # Book 01A on A->B and 01A on B->C; only 1 physical seat is blocked on A->C.
+    for board, alight, name in (("A", "B", "First"), ("B", "C", "Second")):
+        booked = run.client.post(
+            "/bookings",
+            json={
+                "schedule_id": run.schedule_id,
+                "board_station_id": run.station[board],
+                "alight_station_id": run.station[alight],
+                "seat_nos": ["01A"],
+                "passenger_names": [name],
+            },
+            headers=run.headers,
+        )
+        assert booked.status_code == 201, booked.text
+
+    found = _journeys(run, day, 3)
+    direct = _direct(found, run.schedule_id)
+    assert direct is not None
+    assert direct["legs"][0]["remaining_seats"] == 3
+
+
 def _journeys(run, day: str, passengers: int) -> list[dict]:
     response = run.client.get(
         "/journeys/search",

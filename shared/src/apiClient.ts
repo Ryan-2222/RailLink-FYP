@@ -136,7 +136,7 @@ export function createRequest(deps: ClientDeps) {
     const receivedAt = Date.now()
     deps.onResponse(response.headers.get('Date'), sentAt, receivedAt)
 
-    if (response.status === 401 && token) deps.onUnauthorized()
+    if (response.status === 401 && token && token === deps.token()) deps.onUnauthorized()
 
     if (!response.ok) {
       let payload: unknown = null

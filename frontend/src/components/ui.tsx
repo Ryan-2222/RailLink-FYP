@@ -244,6 +244,7 @@ const chipStyles: Record<string, string> = {
   hold_expired: 'bg-slate-200 text-slate-700',
   used: 'bg-sky-100 text-sky-900',
   checked_in: 'bg-sky-100 text-sky-900',
+  duplicate_refunded: 'bg-sky-100 text-sky-900',
   mixed: 'bg-sky-100 text-sky-900',
 }
 
@@ -255,6 +256,7 @@ const chipLabels: Record<string, string> = {
   hold_expired: 'Hold expired',
   used: 'Checked in',
   checked_in: 'Checked in',
+  duplicate_refunded: 'Extra charge refunded',
   mixed: 'Mixed',
 }
 

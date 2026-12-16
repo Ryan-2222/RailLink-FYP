@@ -39,20 +39,17 @@ export function OrdersPage() {
     <>
       <PageHeader
         title="My orders"
-        subtitle={
-          bookings.isSuccess && !online
-            ? `Offline · last updated ${new Date(bookings.dataUpdatedAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`
-            : undefined
-        }
         action={
           <Button variant="ghost" busy={bookings.isFetching && online} disabled={!online} onClick={() => bookings.refetch()}>
             Refresh
           </Button>
         }
       />
-      {bookings.isPending ? (
+      {!online ? (
+        <Alert kind="warning" title="Connect to view orders">Check your internet connection and try again.</Alert>
+      ) : bookings.isPending ? (
         <LoadingList label="Loading orders" />
-      ) : bookings.isError && !bookings.data ? (
+      ) : bookings.isError ? (
         <Alert kind="error" title="Orders could not be loaded">
           {errorMessage(bookings.error)}
         </Alert>
@@ -142,7 +139,7 @@ function OrderCard({ booking }: { booking: Booking }) {
         qc.setQueryData<Booking[]>(keys.bookings(session.userId), (list) =>
           list?.map((item) => (item.booking_ref === updated.booking_ref ? updated : item)),
         )
-        void qc.invalidateQueries({ queryKey: ['search'] })
+        void qc.invalidateQueries({ queryKey: ['journeys'] })
         void qc.invalidateQueries({ queryKey: ['seats'] })
         setConfirmRefund(false)
         toast.success(
@@ -199,7 +196,7 @@ function OrderCard({ booking }: { booking: Booking }) {
                 </Link>
               </>
             )}
-            {booking.status === 'paid' && (
+            {(booking.status === 'paid' || booking.status === 'mixed') && (
               <Link
                 to={booking.tickets.length > 1 ? '/tickets' : `/tickets/${first.id}`}
                 aria-describedby={headingId}

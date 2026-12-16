@@ -1,10 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { authStore, useSession } from './auth'
+import { useSession } from './auth'
 import { api } from './api/endpoints'
 import { type FavouriteTrain, type RecentSearch, type SavedPassenger, type StationPrefs, userData } from './api/userData'
 import { toast } from './toast'
 import { errorMessage, isOfflineError } from './api/client'
-import { wallet } from './wallet'
 
 const persist = { persist: true } as const
 
@@ -15,7 +14,6 @@ export const keys = {
   schedule: (id: number) => ['schedule', id] as const,
   seats: (id: number, board: number, alight: number) => ['seats', id, board, alight] as const,
   bookings: (user: number) => ['bookings', user] as const,
-  wallet: (user: number) => ['wallet', user] as const,
   history: (user: number) => ['me', user, 'history'] as const,
   passengers: (user: number) => ['me', user, 'passengers'] as const,
   favourites: (user: number) => ['me', user, 'favourites'] as const,
@@ -76,21 +74,6 @@ export function useBookings() {
     queryKey: keys.bookings(session?.userId ?? 0),
     queryFn: ({ signal }) => api.bookings(signal),
     enabled: Boolean(session),
-    meta: persist,
-  })
-}
-
-export function useWallet() {
-  const session = useSession()
-  const owner = session ? session.userId : authStore.walletOwner()?.userId
-  const userId = owner ?? 0
-  return useQuery({
-    queryKey: keys.wallet(userId),
-    queryFn: () => wallet.list(userId),
-    enabled: owner !== undefined,
-    // IndexedDB, not the network: always run, even offline.
-    networkMode: 'always',
-    staleTime: Infinity,
   })
 }
 

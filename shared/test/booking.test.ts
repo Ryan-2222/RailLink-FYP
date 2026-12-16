@@ -9,7 +9,8 @@ import { checkoutMachine, conflictSeats, initialCheckout, initialSelect, passeng
 import { newIdempotencyKey } from '../src/fsm'
 import { normalizeApiBase, parseCheckoutReturn, returnBaseFrom } from '../src/returnLink'
 import { syncServerClock } from '../src/clockSync'
-import { toWalletTickets } from '../src/wallet'
+import { decodeSession, watchExpiry } from '../src/session'
+import { boardingPasses } from '../src/tickets'
 import type { Booking, Seat } from '../src/types'
 
 const businessAndStandard: Seat[] = [
@@ -220,7 +221,47 @@ describe('checkout return and the API address', () => {
   })
 })
 
+describe('session expiry', () => {
+  it('rejects tokens with no numeric expiry', () => {
+    expect(decodeSession(`test.${btoa(JSON.stringify({ sub: '1' }))}.sig`)).toBeNull()
+  })
+
+  it('closes a session at expiry and cancels timers from earlier logins', () => {
+    vi.useFakeTimers()
+    try {
+      const session = { token: 'test', userId: 1, email: 'user@example.com', isAdmin: false, expiresAt: Date.now() + 2000 }
+      const expire = vi.fn()
+      const cancel = watchExpiry(session, expire)
+      cancel()
+      watchExpiry({ ...session, expiresAt: session.expiresAt + 1000 }, expire)
+      vi.advanceTimersByTime(2999)
+      expect(expire).not.toHaveBeenCalled()
+      vi.advanceTimersByTime(1)
+      expect(expire).toHaveBeenCalledOnce()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('API client', () => {
+  it('does not expire a new account when an older request returns 401', async () => {
+    const onUnauthorized = vi.fn()
+    let token = 'first'
+    const client = createRequest({
+      baseUrl: () => 'http://api.test',
+      token: () => token,
+      onUnauthorized,
+      onResponse: () => {},
+      fetch: async () => {
+        token = 'second'
+        return new Response('{}', { status: 401 })
+      },
+    })
+    await expect(client.request('/bookings')).rejects.toBeInstanceOf(ApiError)
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
+
   it('sends the token, the idempotency key, and reports 401', async () => {
     const onUnauthorized = vi.fn()
     const fetchImpl = vi.fn(async (_url: string, init?: RequestInit) => {
@@ -271,7 +312,7 @@ describe('API client', () => {
   })
 })
 
-describe('wallet', () => {
+describe('boarding passes', () => {
   it('keeps only paid tickets and uses the server ticket code as the QR', () => {
     const booking = {
       booking_ref: 'RL-1',
@@ -282,12 +323,14 @@ describe('wallet', () => {
         ticket('reserved', null),
         ticket('paid', 'RAILLINK:2:RL-1:4:G6531:2026-10-21:02A:sig'),
         ticket('paid', null),
+        ticket('cancelled', 'cancelled-code'),
+        ticket('used', 'used-code'),
       ],
     } satisfies Booking
-    const saved = toWalletTickets(booking, 3, 100)
+    const saved = boardingPasses([booking])
     expect(saved).toHaveLength(1)
     expect(saved[0]?.qrPayload).toBe('RAILLINK:2:RL-1:4:G6531:2026-10-21:02A:sig')
-    expect(saved[0]?.userId).toBe(3)
+    expect(saved[0]).not.toHaveProperty('savedAt')
   })
 })
 

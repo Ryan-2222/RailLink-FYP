@@ -31,7 +31,7 @@ Open `.env`. The table below is every key. Leave a line as it is when the setup 
 
 | Key | How to set it |
 |---|---|
-| `DATABASE_URL` | Keep `127.0.0.1`. That address is for pytest and uvicorn on the host. Docker Compose replaces it inside the API container. |
+| `DATABASE_URL` | Keep `127.0.0.1`. That address is for uvicorn on the host. Tests use disposable services. Docker Compose replaces it inside the API container. |
 | `DB_POOL_SIZE` | Keep `5`. How many database connections one API process keeps open. |
 | `DB_MAX_OVERFLOW` | Keep `10`. Extra database connections allowed when the pool is busy. |
 | `JWT_SECRET` | Change this before you share the machine. It signs the login token. |
@@ -41,6 +41,7 @@ Open `.env`. The table below is every key. Leave a line as it is when the setup 
 | `CORS_ORIGINS` | Keep `http://localhost:5173`. The browser origin that may call the API. |
 | `PUBLIC_APP_URL` | Keep `http://localhost:5173`, the same value as `CORS_ORIGINS`. Stripe sends the passenger back here. |
 | `HOLD_MINUTES` | Keep `10`. How long an unpaid hold lasts. A change also needs a website rebuild. |
+| `MOCK_PAYMENT_ENABLED` | Defaults to `false`. Enable only for local demonstrations with an empty Stripe key. |
 | `STRIPE_SECRET_KEY` | Put a Stripe test secret key. It must start with `sk_test_`. Empty means checkout returns 503. `sk_live_` is rejected. |
 | `STRIPE_WEBHOOK_SECRET` | Optional. The `whsec_...` value from `stripe listen --forward-to localhost:8000/stripe/webhook`. Empty means the webhook route is off. Checkout can still be confirmed from the return page. |
 | `STRIPE_API_BASE` | Leave empty to call Stripe. Tests can point this at a local stub. |

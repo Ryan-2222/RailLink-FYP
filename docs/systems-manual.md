@@ -12,7 +12,7 @@ The main problem is that the same seat can be sold on different parts of one tra
 - Book one train, or one change of train.
 - Hold seats for about 10 minutes, then pay or let the hold end.
 - Get the full fare back if a paid, unused booking is cancelled before departure.
-- Open the ticket QR code, including offline after it was saved.
+- View paid ticket QR codes while signed in and online. Each opening checks the current account’s bookings with the server.
 - Ask the English booking assistant to prepare a hold, checkout, or cancel. The passenger still has to confirm.
 - An admin can manage the timetable and scan tickets at the gate.
 

@@ -4,7 +4,7 @@
 #   docker compose up --build
 #
 # The API container always talks to the database service `db`. The
-# DATABASE_URL in .env is for tools on the host (pytest, a local uvicorn)
+# DATABASE_URL in .env is for tools on the host (a local uvicorn)
 # and is overridden below. CORS_ORIGINS and PUBLIC_APP_URL stay on
 # http://localhost:5173, which is where this file publishes the UI.
 

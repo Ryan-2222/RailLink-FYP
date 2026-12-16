@@ -9,7 +9,7 @@ The seed SQL inserts **one run per demo train for today and the next 6 days**
 when the MySQL volume is first created. Those dates used to stay frozen, so a
 search after that week found nothing. The API now inserts any missing demo
 runs for the same window when it starts, and again about once an hour. It uses
-the database clock (`CURDATE()`). Existing runs are not rewritten, and users,
+the database clock converted to Hong Kong time (UTC+8). Existing runs are not rewritten, and users,
 bookings, and older dates stay. Re-applying `database/02_seed.sql` does the
 same insert. Further dates are still added with `POST /admin/schedules`.
 
@@ -44,7 +44,8 @@ schedules          train_id + service_date, unique together
 schedule_stops     seq, arrive_at, depart_at, fare_from_origin
 tickets            board_stop_id, alight_stop_id, seat_no, fare, status
 bookings           contact email and phone, Stripe payment, refund, email claims
-booking_events     append-only notes: held, paid, cancelled, hold_expired, checked_in
+duplicate_refunds  one extra refund per Stripe payment intent, linked to bookings.id
+booking_events     held, paid, cancelled, hold_expired, checked_in, duplicate_refunded
 idempotency_records
 saved_passengers
 favourites
@@ -118,11 +119,19 @@ is marked paid while the seats are still reserved, or refunded if they were
 already released. The API runs this pass every 30 seconds and before
 inventory-related requests. Paid and used tickets are not touched. The same
 pass inserts one `hold_expired` row per booking into `booking_events` when it
-actually releases a hold. That table is append-only: held, paid, cancelled,
-hold_expired, and checked_in. `actor_user_id` is empty when the sweeper did it.
+actually releases a hold. That table is append-only. `actor_user_id` is empty when the sweeper did it.
 `bookings.checkout_session_ids` lists the Checkout Sessions started for the
 booking. Apply `database/03_user_data.sql` to an existing database to add the
 per-user tables and `business_rows` column, `database/04_booking_events.sql`
 to add the audit log, and `database/05_checkout_sessions.sql` to add
 `checkout_session_ids` on a database created before that column. The API also
 adds the column on startup.
+
+Timetable times are Hong Kong wall times. Hold deadlines are UTC. The server
+compares the first boarding time with its UTC clock for sales and refunds.
+A late charge is refunded when the seats are gone or boarding has closed.
+
+The API creates `duplicate_refunds` on startup. The equivalent SQL is
+`database/06_duplicate_refunds.sql`. Each extra charge records its own
+payment intent, refund ID and `duplicate_refunded` event. The refund fields
+on `bookings` belong to the original charge.

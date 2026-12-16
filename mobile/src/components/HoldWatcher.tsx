@@ -6,12 +6,13 @@ import { useSession } from '@/lib/auth'
 import { checkoutSessions } from '@/lib/checkoutSessions'
 import { holdStore, useHolds } from '@/lib/holds'
 import { adoptPaidBooking, settleBooking } from '@/lib/paymentClient'
-import { queryClient } from '@/lib/queryClient'
+import { keys, queryClient } from '@/lib/queryClient'
 import { useBookings } from '@/lib/queries'
 import { stationLabel } from '@/lib/stations'
 import { colors } from '@/lib/theme'
 import { useServerNow } from './HoldTimer'
 import { countdown } from '../../../shared/src/format'
+import { serverClock } from '../../../shared/src/serverClock'
 import { holdReleasePlan, type Hold } from '../../../shared/src/holds'
 import { ConfirmDialog } from './ui'
 
@@ -33,7 +34,7 @@ export function HoldWatcher() {
     const ready = bookings.isFetchedAfterMount
     for (const hold of active) {
       if (done.current.has(hold.ref) || working.current.has(hold.ref)) continue
-      if ((pauseUntil.current.get(hold.ref) ?? 0) > Date.now()) continue
+      if ((pauseUntil.current.get(hold.ref) ?? 0) > now) continue
       const booking = ready ? bookings.data?.find((item) => item.booking_ref === hold.ref) : undefined
       const plan = holdReleasePlan(booking, hold.expiresAt, now, ready)
       if (plan.action === 'wait') continue
@@ -46,7 +47,6 @@ export function HoldWatcher() {
       if (plan.action === 'drop') {
         holdStore.remove(hold.ref)
         void checkoutSessions.forget(hold.ref)
-        setExpired((current) => (current?.hold.ref === hold.ref ? null : current))
         continue
       }
       working.current.add(hold.ref)
@@ -54,7 +54,7 @@ export function HoldWatcher() {
         .catch(() => ({ type: 'retry' as const }))
         .then((result) => {
           if (result.type === 'retry') {
-            pauseUntil.current.set(hold.ref, Date.now() + 20_000)
+            pauseUntil.current.set(hold.ref, serverClock.now() + 20_000)
             return
           }
           done.current.add(hold.ref)
@@ -65,14 +65,14 @@ export function HoldWatcher() {
           working.current.delete(hold.ref)
           void queryClient.invalidateQueries({ queryKey: ['bookings'] })
           void queryClient.invalidateQueries({ queryKey: ['seats'] })
-          void queryClient.invalidateQueries({ queryKey: ['search'] })
+          void queryClient.invalidateQueries({ queryKey: keys.searchRoot })
         })
     }
   }, [active, now, bookings.data, bookings.isFetchedAfterMount, userId])
 
   return (
     <>
-      {expired && (
+      {expired && holds.some((hold) => hold.ref === expired.hold.ref && hold.state === 'expired') && (
         <ConfirmDialog
           title="Your hold has ended"
           body={expired.body}

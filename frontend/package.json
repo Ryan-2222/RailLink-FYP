@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "e2e": "playwright test"
+    "e2e": "python3 ../scripts/test-stack.py playwright test"
   },
   "dependencies": {
     "@tanstack/query-async-storage-persister": "^5.104.5",

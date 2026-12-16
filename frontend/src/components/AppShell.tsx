@@ -6,7 +6,6 @@ import { dismiss, useToasts } from '@/lib/toast'
 import { syncServerClock } from '@/lib/api/endpoints'
 import { HoldWatcher } from '@/features/booking/HoldWatcher'
 import { ChatPanel } from '@/features/chat/ChatPanel'
-import { useWalletSync } from '@/features/tickets/walletSync'
 import { ChatIcon, HomeIcon, ListIcon, OfflineIcon, ShieldIcon, TicketIcon, UserIcon, XIcon } from './icons'
 import { cx, SHELL_WIDTH } from './ui'
 
@@ -29,7 +28,6 @@ export function AppShell() {
   const mobileAssistantRef = useRef<HTMLButtonElement>(null)
   const desktopAssistantRef = useRef<HTMLButtonElement>(null)
   const assistantWasOpen = useRef(false)
-  useWalletSync()
 
   // Opening moves focus into the panel. Closing returns it to the launcher
   // that is actually on screen, including the phone header control.
@@ -146,7 +144,7 @@ export function AppShell() {
           <div role="status" className="bg-slate-900 text-white">
             <p className={cx(SHELL_WIDTH, 'flex items-center gap-2 py-1.5 text-sm')}>
               <OfflineIcon className="size-4 shrink-0" />
-              You are offline. Showing saved data; your paid tickets still open.
+              You are offline. Reconnect to view your tickets and orders.
             </p>
           </div>
         )}

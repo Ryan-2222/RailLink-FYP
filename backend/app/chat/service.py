@@ -239,20 +239,38 @@ def _send_reserved_email(booking: dict | None) -> None:
         deliver_booking_email(ref, "reserved")
 
 
-def _finish_hold(db: Session, user: User, action: PendingAction) -> dict:
-    if action.done and action.result is not None:
-        booking = action.result
+def _finish_hold(db: Session, user: User, action: PendingAction, admission_token: str | None) -> dict:
+    state = pending_store.try_start(action)
+    if state == "done":
+        booking = action.result or {}
+    elif state == "cancelled":
+        raise HTTPException(status.HTTP_409_CONFLICT, "That confirmation is out of date. Ask the assistant again.")
+    elif state != "started":
+        raise HTTPException(status.HTTP_409_CONFLICT, "That booking is already being confirmed.")
     else:
-        booking = perform_hold(db, user, action)
+        try:
+            booking = perform_hold(db, user, action, admission_token)
+        except Exception:
+            pending_store.abort_start(action)
+            raise
         pending_store.mark_done(action, booking)
     _send_reserved_email(booking)
     return booking
 
 
 def _finish_checkout(db: Session, user: User, action: PendingAction) -> str:
-    if action.done and action.result is not None:
-        return str(action.result["url"])
-    url = perform_checkout(db, user, action)
+    state = pending_store.try_start(action)
+    if state == "done":
+        return str((action.result or {})["url"])
+    if state == "cancelled":
+        raise HTTPException(status.HTTP_409_CONFLICT, "That confirmation is out of date. Ask the assistant again.")
+    if state != "started":
+        raise HTTPException(status.HTTP_409_CONFLICT, "Checkout is already opening.")
+    try:
+        url = perform_checkout(db, user, action)
+    except Exception:
+        pending_store.abort_start(action)
+        raise
     pending_store.mark_done(action, {"url": url, "booking_ref": action.payload["booking_ref"]})
     return url
 
@@ -292,13 +310,13 @@ def _finish_cancel(db: Session, user: User, action: PendingAction) -> dict:
     return result
 
 
-def _confirmed(db: Session, user: User, action: PendingAction, locale: str) -> ChatOut:
+def _confirmed(db: Session, user: User, action: PendingAction, locale: str, admission_token: str | None) -> ChatOut:
     if action.kind == "checkout":
         url = _finish_checkout(db, user, action)
         return _checkout_result(locale, action, url)
     if action.kind == "cancel":
         return _cancel_result(locale, _finish_cancel(db, user, action))
-    held = _finish_hold(db, user, action)
+    held = _finish_hold(db, user, action, admission_token)
     return _offer_checkout(db, user, held, action.payload, locale)
 
 
@@ -419,7 +437,7 @@ def _called(transcript: list[dict], name: str) -> bool:
     return False
 
 
-def handle_chat(db: Session, user: User, messages: list[ChatMessageIn]) -> ChatOut:
+def handle_chat(db: Session, user: User, messages: list[ChatMessageIn], admission_token: str | None = None) -> ChatOut:
     if not messages or messages[-1].role != "user" or not messages[-1].content.strip():
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Send a message to the assistant")
     locale = language_of(messages)
@@ -431,10 +449,10 @@ def handle_chat(db: Session, user: User, messages: list[ChatMessageIn]) -> ChatO
     text = messages[-1].content
     if action is not None and _is_no(text):
         kind = action.kind
-        pending_store.cancel(user.id, action.action_id)
+        _decline_open(user, action.action_id)
         return ChatOut(reply=_declined(locale, kind))
     if action is not None and _is_yes(text, action.kind):
-        return _confirmed(db, user, action, locale)
+        return _confirmed(db, user, action, locale, admission_token)
 
     try:
         return complete_with_tools(db, user, transcript, locale, None, None)
@@ -444,7 +462,7 @@ def handle_chat(db: Session, user: User, messages: list[ChatMessageIn]) -> ChatO
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
 
 
-def handle_confirm(db: Session, user: User, action_id: str) -> ChatOut:
+def handle_confirm(db: Session, user: User, action_id: str, admission_token: str | None = None) -> ChatOut:
     action = pending_store.get(user.id, action_id)
     if action is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "That confirmation is not open")
@@ -452,14 +470,19 @@ def handle_confirm(db: Session, user: User, action_id: str) -> ChatOut:
         raise HTTPException(status.HTTP_409_CONFLICT, "That confirmation is out of date. Ask the assistant again.")
     if action.done:
         return _replay(user, action, action.locale)
-    return _confirmed(db, user, action, action.locale)
+    return _confirmed(db, user, action, action.locale, admission_token)
+
+
+def _decline_open(user: User, action_id: str) -> None:
+    if not pending_store.cancel(user.id, action_id):
+        raise HTTPException(409, "This action is already being confirmed or has closed. Check your orders.")
 
 
 def handle_decline(user: User, action_id: str) -> ChatOut:
     action = pending_store.get(user.id, action_id)
-    if action is None or action.done:
+    if action is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "That confirmation is not open")
     kind = action.kind
     locale = action.locale
-    pending_store.cancel(user.id, action_id)
+    _decline_open(user, action_id)
     return ChatOut(reply=_declined(locale, kind))

@@ -1,6 +1,6 @@
 .env
-.env*.local
-.env.example.notes
+.env.*
+!.env.example
 __pycache__/
 *.py[cod]
 .DS_Store
@@ -24,3 +24,10 @@ SamplePastFYP/
 
 # Tooling notes for coding agents. Not part of the project.
 AGENTS.md
+
+# Local project notes, submission archives and test output
+/RailLink-FYP-Chat-Transcript.md
+/RailLink-FYP-Handoff.md
+/raillink-*.tar.gz
+/raillink-*.tgz
+/test-results/

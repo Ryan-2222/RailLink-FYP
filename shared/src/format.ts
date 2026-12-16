@@ -44,18 +44,15 @@ export function formatLongDate(isoDate: string): string {
   return longDateFmt.format(new Date(`${isoDate.slice(0, 10)}T00:00:00Z`))
 }
 
+// Railway wall times are UTC+8 year round, independent of the device zone.
+const timetableOffsetMs = 8 * 60 * 60 * 1000
+
 export function todayIso(): string {
-  const now = new Date()
-  const y = now.getFullYear()
-  const m = String(now.getMonth() + 1).padStart(2, '0')
-  const d = String(now.getDate()).padStart(2, '0')
-  return `${y}-${m}-${d}`
+  return nowLocalStamp().slice(0, 10)
 }
 
-/** Device wall-clock time in the backend's naive format, e.g. "2026-10-20T13:05". */
 export function nowLocalStamp(): string {
-  const now = new Date()
-  return `${todayIso()}T${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`
+  return new Date(Date.now() + timetableOffsetMs).toISOString().slice(0, 16)
 }
 
 export function addDays(isoDate: string, days: number): string {

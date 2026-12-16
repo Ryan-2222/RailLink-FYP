@@ -149,6 +149,15 @@ class Booking(Base):
     user: Mapped[User] = relationship()
 
 
+class DuplicateRefund(Base):
+    """Refund of an extra charge, independent of the original ticket payment."""
+
+    __tablename__ = "duplicate_refunds"
+    payment_intent_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    booking_id: Mapped[int] = mapped_column(ForeignKey("bookings.id", ondelete="CASCADE"))
+    refund_id: Mapped[str] = mapped_column(String(255))
+
+
 class BookingEvent(Base):
     """One append-only booking event. The actor is null when the hold sweeper releases the seats."""
 

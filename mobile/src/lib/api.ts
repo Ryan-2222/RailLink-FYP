@@ -1,5 +1,5 @@
 import { ApiError, createRequest } from '../../../shared/src/apiClient'
-import { createApi } from '../../../shared/src/endpoints'
+import { chatBody, createApi } from '../../../shared/src/endpoints'
 import { syncServerClock as syncClock } from '../../../shared/src/clockSync'
 import { serverClock } from '../../../shared/src/serverClock'
 import type { Booking } from '../../../shared/src/types'
@@ -40,8 +40,8 @@ function reconcile(ref: string, sessionId?: string | null) {
  * The shared client still types checkout as `{ url }` and has no reconcile call.
  * This phone reads `session_id` and can settle a booking by ref without the webhook secret.
  */
-function bookingHeaders(idempotencyKey: string): Record<string, string> {
-  const headers: Record<string, string> = { 'Idempotency-Key': idempotencyKey }
+function bookingHeaders(idempotencyKey?: string): Record<string, string> {
+  const headers: Record<string, string> = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}
   const token = admission.get()
   if (token) headers['X-Admission-Token'] = token
   return headers
@@ -121,9 +121,9 @@ export const api = {
   },
   /** Passenger assistant. The server holds the model key and refuses admin tools. */
   chat: (messages: ChatTurn[]) =>
-    transport.request<ChatReply>('/chat', { method: 'POST', body: { messages }, timeoutMs: 120_000 }),
+    transport.request<ChatReply>('/chat', { method: 'POST', headers: bookingHeaders(), body: chatBody(messages), timeoutMs: 120_000 }),
   confirmChat: (actionId: string) =>
-    transport.request<ChatReply>('/chat/confirm', { method: 'POST', body: { action_id: actionId }, timeoutMs: 120_000 }),
+    transport.request<ChatReply>('/chat/confirm', { method: 'POST', headers: bookingHeaders(), body: { action_id: actionId }, timeoutMs: 120_000 }),
   declineChat: (actionId: string) =>
     transport.request<ChatReply>('/chat/decline', { method: 'POST', body: { action_id: actionId } }),
 }

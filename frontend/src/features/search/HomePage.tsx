@@ -1,6 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import { Link, useNavigate } from 'react-router'
 import type { JourneyOffer, Station } from '@/lib/api/types'
+import { boardingPasses } from '../../../../shared/src/tickets.ts'
 import { useSession } from '@/lib/auth'
 import { addDays, durationMinutes, formatDate, formatDuration, formatMoney, hhmm, nowLocalStamp, todayIso } from '@/lib/format'
 import { stationLabel } from '@/lib/stations'
@@ -14,7 +15,7 @@ import {
   useSearch,
   useStationPrefs,
   useStations,
-  useWallet,
+  useBookings,
 } from '@/lib/queries'
 import { ArrowRightIcon, StarIcon, TicketIcon } from '@/components/icons'
 import { Alert, Button, Card, cx, Panel, Skeleton } from '@/components/ui'
@@ -352,9 +353,12 @@ function Departures({
 }
 
 function NextTrip() {
-  const tickets = useWallet()
+  const bookings = useBookings()
+  const online = useOnline()
+  const session = useSession()
+  if (!online || !session || !bookings.isSuccess) return null
   const today = todayIso()
-  const next = tickets.data?.find((t) => t.serviceDate >= today)
+  const next = boardingPasses(bookings.data).find((t) => t.serviceDate >= today)
   if (!next) return null
   return (
     <Panel title="Your next trip" bodyClassName="">
@@ -367,7 +371,7 @@ function NextTrip() {
             {next.trainCode} · {hhmm(next.departAt)} {stationLabel(next.origin)} → {stationLabel(next.destination)}
           </span>
           <span className="block text-sm text-slate-600">
-            {formatDate(next.serviceDate)} · Seat {next.seatNo} · Opens offline
+            {formatDate(next.serviceDate)} · Seat {next.seatNo}
           </span>
         </span>
         <ArrowRightIcon className="text-slate-500" />

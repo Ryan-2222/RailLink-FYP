@@ -91,6 +91,8 @@ async def add_instance_header(request, call_next):
     """Name the process that answered, so a load balancer is visible in curl."""
     response = await call_next(request)
     response.headers["X-RailLink-Instance"] = _instance_name()
+    if "authorization" in request.headers or request.url.path.startswith("/auth/"):
+        response.headers["Cache-Control"] = "no-store"
     return response
 
 

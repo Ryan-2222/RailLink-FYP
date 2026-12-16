@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { chooseStation } from './support'
 
-// Needs the Compose stack on http://localhost:5173, with today's seed.
+// Uses the isolated test stack with today's seed.
 test('search Futian to Humen, then sign in', async ({ page }) => {
   await page.goto('/')
 

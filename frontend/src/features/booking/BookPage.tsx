@@ -247,6 +247,8 @@ function Booking({
         .catch((error: unknown) => {
           if (error instanceof ApiError && error.status === 403 && /waiting room/i.test(error.message)) {
             onAdmissionLost()
+            void qc.invalidateQueries({ queryKey: ['traffic'] })
+            send({ type: 'HOLD_FAILED', leg: twoLegs ? 2 : 1, message: errorMessage(error) })
             return
           }
           const leg = error instanceof ApiError && error.status === 409 ? failedLeg(error.message) : twoLegs ? 2 : 1

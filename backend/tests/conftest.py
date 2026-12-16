@@ -9,6 +9,24 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 from sqlalchemy.exc import OperationalError
 
+from service_urls import is_test_service
+
+# Override local .env before any app module creates its connection pool.
+for service, key, fallback in (
+    ("mysql", "DATABASE_URL", "sqlite://"),
+    ("redis", "REDIS_URL", "redis://127.0.0.1:1/0"),
+):
+    value = os.environ.get("TEST_" + key)
+    if value and not is_test_service(value, service):
+        raise pytest.UsageError(f"Unsafe TEST_{key}. Use scripts/test-stack.py.")
+    os.environ[key] = value or fallback
+os.environ.update(
+    SMTP_HOST="", STRIPE_SECRET_KEY="", STRIPE_WEBHOOK_SECRET="", STRIPE_API_BASE="http://127.0.0.1:18997",
+    OPENAI_API_KEY="", HKBU_API_KEY="", JWT_SECRET="only-for-disposable-test-instances",
+    TICKET_SIGNING_KEY="", MOCK_PAYMENT_ENABLED="true", HOLD_MINUTES="10",
+    WAITING_ROOM_ENABLED="false", ASYNC_BOOKING_ENABLED="false",
+)
+
 from app.config import settings
 from app.db import SessionLocal, engine, ensure_runtime_schema
 from app.main import app
@@ -28,7 +46,7 @@ def pytest_collection_modifyitems(config, items):
         with engine.connect() as conn:
             conn.execute(text("SELECT 1"))
     except OperationalError:
-        _skip_or_stop(items, "MySQL is not reachable. Start it with: docker compose up -d")
+        _skip_or_stop(items, "Test MySQL is unavailable. Use scripts/test-stack.py.")
         return
     _skip_live_stripe_tests(items)
 

@@ -48,9 +48,10 @@ export default function ResultsScreen() {
   const [filtersOpen, setFiltersOpen] = useState(false)
   const name = (code: string) => stationLabel(stations.data?.find((station) => station.code === code)?.name ?? code)
 
+  const title = `${name(from)} to ${name(to)}`
   useLayoutEffect(() => {
-    navigation.setOptions({ title: `${name(from)} to ${name(to)}` })
-  }, [navigation, from, to, stations.data])
+    navigation.setOptions({ title })
+  }, [navigation, title])
 
   const setDate = (next: string) => {
     router.setParams({ date: next })

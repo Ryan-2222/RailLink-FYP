@@ -20,6 +20,18 @@ def _hash(body: dict) -> str:
     return hashlib.sha256(encoded.encode()).hexdigest()
 
 
+def has_record(db: Session, user: User, key: str | None) -> bool:
+    """True when this Idempotency-Key already has a finished record for this user."""
+    if key is None or not key.strip() or len(key) > MAX_KEY_LENGTH:
+        return False
+    return (
+        db.query(IdempotencyRecord.id)
+        .filter(IdempotencyRecord.user_id == user.id, IdempotencyRecord.key == key)
+        .first()
+        is not None
+    )
+
+
 def run_once(
     db: Session,
     user: User,

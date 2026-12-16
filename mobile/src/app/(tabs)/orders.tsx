@@ -1,14 +1,17 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useFocusEffect, useRouter } from 'expo-router'
+import { useServerNow } from '@/components/HoldTimer'
 import { HoldBanner } from '@/components/HoldWatcher'
-import { Alert, Button, Loading } from '@/components/ui'
-import { errorMessage } from '@/lib/api'
+import { Alert, Button, ConfirmDialog, Loading } from '@/components/ui'
+import { api, errorMessage } from '@/lib/api'
 import { useSession } from '@/lib/auth'
+import { useOnline } from '@/lib/online'
 import { useHolds } from '@/lib/holds'
 import { reconcileStartedHolds } from '@/lib/paymentClient'
 import { visiblePaymentNote, type PaymentNote } from '@/lib/paymentRecovery'
 import { useBookings } from '@/lib/queries'
+import { keys, queryClient } from '@/lib/queryClient'
 import { tripFromTickets } from '@/lib/journeys'
 import { formatDate, formatMoney, hhmm, parseServerInstant, type Booking } from '@/lib/rail'
 import { stationLabel } from '@/lib/stations'
@@ -23,6 +26,7 @@ const groups = [
 
 export default function OrdersScreen() {
   const session = useSession()
+  const online = useOnline(true)
   const bookings = useBookings()
   const router = useRouter()
   const list = bookings.data ?? []
@@ -32,38 +36,23 @@ export default function OrdersScreen() {
   const userId = session?.userId
   const refetchBookings = bookings.refetch
   const refresh = useCallback(async () => {
-    if (!userId) return
+    if (!userId || !online) return
     setChecking(true)
     try {
-      await refetchBookings()
+      await refetchBookings({ throwOnError: true })
       setNotes(await reconcileStartedHolds(userId))
     } catch {
       // A failed bookings load is already shown on this screen.
     } finally {
       setChecking(false)
     }
-  }, [refetchBookings, userId])
+  }, [refetchBookings, userId, online])
 
   useFocusEffect(
     useCallback(() => {
       void refresh()
     }, [refresh]),
   )
-
-  useEffect(() => {
-    setNotes((current) => {
-      const next: Record<string, PaymentNote> = {}
-      for (const [ref, note] of Object.entries(current)) {
-        const booking = list.find((item) => item.booking_ref === ref)
-        const visible = visiblePaymentNote(booking?.status ?? '', note)
-        if (visible) next[ref] = visible
-      }
-      const same =
-        Object.keys(current).length === Object.keys(next).length &&
-        Object.keys(next).every((ref) => next[ref] === current[ref])
-      return same ? current : next
-    })
-  }, [list])
 
   if (!session) {
     return (
@@ -74,6 +63,10 @@ export default function OrdersScreen() {
         <Button label="Sign in" onPress={() => router.push({ pathname: '/login', params: { next: '/orders' } })} />
       </View>
     )
+  }
+
+  if (!online) {
+    return <Alert tone="warning" title="Connect to view orders">Check your internet connection and try again.</Alert>
   }
 
   return (
@@ -117,13 +110,40 @@ export default function OrdersScreen() {
 }
 
 function OrderCard({ booking, note }: { booking: Booking; note?: PaymentNote }) {
+  const session = useSession()
   const first = booking.tickets[0]
   const holds = useHolds()
   const hold = holds.find((item) => item.ref === booking.booking_ref)
   const router = useRouter()
+  const [confirmRefund, setConfirmRefund] = useState(false)
+  const [refundBusy, setRefundBusy] = useState(false)
+  const [refundError, setRefundError] = useState<string | null>(null)
+  const now = useServerNow(booking.status === 'reserved')
   if (!first) return null
   const trip = tripFromTickets(booking.tickets)
   const expires = hold?.expiresAt ?? (booking.hold_expires_at ? parseServerInstant(booking.hold_expires_at) : null)
+  const refundable = booking.status === 'paid' && booking.refund_available != null
+
+  const requestRefund = async () => {
+    if (refundBusy || !session) return
+    setRefundBusy(true)
+    setRefundError(null)
+    try {
+      const updated = await api.cancel(booking.booking_ref)
+      queryClient.setQueryData<Booking[]>(keys.bookings(session.userId), (current) =>
+        current?.map((item) => (item.booking_ref === updated.booking_ref ? updated : item)),
+      )
+      void queryClient.invalidateQueries({ queryKey: keys.searchRoot })
+      void queryClient.invalidateQueries({ queryKey: ['seats'] })
+      setConfirmRefund(false)
+    } catch (caught) {
+      setConfirmRefund(false)
+      setRefundError(errorMessage(caught))
+    } finally {
+      setRefundBusy(false)
+    }
+  }
+
   return (
     <View style={styles.card}>
       <Text style={styles.title}>
@@ -166,11 +186,13 @@ function OrderCard({ booking, note }: { booking: Booking; note?: PaymentNote }) 
       ) : null}
       {booking.status === 'reserved' && (
         <View style={styles.actions}>
-          {expires && hold?.state !== 'expired' ? <Text style={styles.meta}>Hold still open</Text> : null}
+          {expires && expires > now && hold?.state !== 'expired' ? (
+            <Text style={styles.meta}>Hold still open</Text>
+          ) : null}
           <Button label="Pay or cancel" onPress={() => router.push(`/checkout/${booking.booking_ref}`)} />
         </View>
       )}
-      {booking.status === 'paid' && (
+      {(booking.status === 'paid' || booking.status === 'mixed') && (
         <Pressable
           accessibilityRole="button"
           onPress={() => router.push(booking.tickets.length > 1 ? '/tickets' : `/ticket/${first.id}`)}
@@ -178,6 +200,43 @@ function OrderCard({ booking, note }: { booking: Booking; note?: PaymentNote }) 
         >
           <Text style={styles.link}>{booking.tickets.length > 1 ? 'Show tickets' : 'Show ticket'}</Text>
         </Pressable>
+      )}
+      {booking.refund_amount != null ? (
+        <Text style={styles.meta}>
+          Refunded {formatMoney(booking.refund_amount)}
+          {booking.refund_id ? ` · ${booking.refund_id}` : ''}
+        </Text>
+      ) : null}
+      {refundable ? (
+        <View style={styles.actions}>
+          <Text style={styles.meta}>
+            Cancelling now refunds the full fare, {formatMoney(booking.refund_available ?? 0)}.
+          </Text>
+          <Button
+            label={refundBusy ? 'Refunding…' : 'Cancel and refund'}
+            tone="danger"
+            busy={refundBusy}
+            onPress={() => {
+              setRefundError(null)
+              setConfirmRefund(true)
+            }}
+          />
+        </View>
+      ) : null}
+      {booking.status === 'paid' && booking.refund_unavailable_reason ? (
+        <Text style={styles.meta}>{booking.refund_unavailable_reason}</Text>
+      ) : null}
+      {refundError ? <Alert>{refundError}</Alert> : null}
+      {confirmRefund && (
+        <ConfirmDialog
+          title="Cancel and refund this booking?"
+          body={`You will receive ${formatMoney(booking.refund_available ?? 0)} back. The seats on this part of the journey will be released.`}
+          confirmLabel="Confirm refund"
+          cancelLabel="Keep my booking"
+          danger
+          onCancel={() => setConfirmRefund(false)}
+          onConfirm={() => void requestRefund()}
+        />
       )}
     </View>
   )

@@ -478,3 +478,36 @@ def test_concurrent_transfers_on_a_shared_leg_have_one_winner(run, link):
     assert _active(link["feeder"], "01A", ("cancelled",)) == 0
     assert _active(link["onward"], "01A", ("cancelled",)) == 0
     assert _active(link["later"], "01A", ("cancelled",)) == 0
+
+
+def test_assistant_lists_transfer_in_travel_order(run, link):
+    from app.chat.tools import list_my_bookings
+    from app.db import SessionLocal
+    from app.models import User
+
+    result = run.client.post("/bookings", json=_transfer(run, link["feeder"], link["onward"]), headers=run.headers)
+    assert result.status_code == 201, result.text
+    with SessionLocal() as db:
+        summary, = list_my_bookings(db, db.get(User, run.user_id))["bookings"]
+    assert (summary["origin"], summary["destination"]) == (run.station_name["A"], run.station_name["C"])
+    suffix = run.station_code["A"][1:]
+    assert summary["train_code"] == f"F{suffix} · O{suffix}"
+    assert summary["passengers"] == ["Transfer Tester"]
+
+
+def test_expired_feeder_blocks_the_whole_transfer(run, link):
+    from app.db import SessionLocal
+    from app.models import ScheduleStop
+    from test_booking_flow import _shift_departure
+
+    with SessionLocal() as db:
+        stop = db.query(ScheduleStop).filter_by(schedule_id=link["feeder"], seq=0).one().id
+    original = _shift_departure(stop, minutes=-1)
+    try:
+        body = _transfer(run, link["feeder"], link["onward"])
+        result = run.client.post("/bookings", json=body, headers=run.headers)
+        assert result.status_code == 400 and "Boarding" in result.text
+        assert _active(link["feeder"], "01A") == 0
+        assert _active(link["onward"], "01A") == 0
+    finally:
+        _shift_departure(stop, at=original)

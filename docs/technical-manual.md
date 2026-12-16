@@ -32,7 +32,7 @@ Checkout uses Stripe test mode. A live key (`sk_live_`) is rejected. Card number
 
 A paid, unused booking can be cancelled before departure. The refund is the whole fare. There is no 50%, 75%, or other partial rate. A used ticket is not refunded.
 
-`pay-mock` only marks a test booking paid. The website does not call it.
+For a card-free local demo set `MOCK_PAYMENT_ENABLED=true` with an empty `STRIPE_SECRET_KEY`. Only an eligible hold without an existing payment or Checkout Session receives `mock_checkout_available`. The website can then offer `pay-mock`. The demo path sends no paid email.
 
 ## Chat
 

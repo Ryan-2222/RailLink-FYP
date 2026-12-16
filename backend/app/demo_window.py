@@ -7,10 +7,10 @@ import logging
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
-from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.clock import database_today
 from app.db import SessionLocal
 from app.models import Schedule, ScheduleStop, Station, Train
 
@@ -20,16 +20,6 @@ logger = logging.getLogger(__name__)
 DEMO_WINDOW_DAYS = 7
 # A process that stays up past midnight picks up the new day on this cadence.
 REFRESH_INTERVAL_SECONDS = 60 * 60
-
-
-def database_today(db: Session) -> date:
-    """The calendar day MySQL uses for CURDATE(), which the seed uses too."""
-    value = db.execute(text("SELECT CURDATE()")).scalar()
-    if isinstance(value, datetime):
-        return value.date()
-    if isinstance(value, date):
-        return value
-    return date.fromisoformat(str(value))
 
 
 def ensure_demo_schedules(db: Session, today: date | None = None) -> int:

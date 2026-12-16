@@ -26,7 +26,12 @@ const seedUsers = [
 let users = structuredClone(seedUsers)
 let nextUser = 3
 let nextTicket = 1
+let nextPassenger = 1
+// The fixture has one schedule. Carry its selected service date through checkout.
+let serviceDate
 let bookings = []
+let passengers = []
+let favourites = []
 let idempotency = new Map()
 let sessions = new Map()
 let log = []
@@ -35,7 +40,11 @@ function reset() {
   users = structuredClone(seedUsers)
   nextUser = 3
   nextTicket = 1
+  nextPassenger = 1
+  serviceDate = new Date(Date.now() + 32 * 3600_000).toISOString().slice(0, 10) // Tomorrow in Hong Kong
   bookings = []
+  passengers = []
+  favourites = []
   idempotency = new Map()
   sessions = new Map()
   log = []
@@ -98,6 +107,7 @@ function userFrom(req) {
   if (!token) return null
   try {
     const json = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+    if (json.exp * 1000 <= Date.now()) return null
     return users.find((user) => user.id === Number(json.sub)) ?? null
   } catch {
     return null
@@ -185,12 +195,18 @@ function markPaid(booking) {
 
 function publicBooking(booking) {
   const statuses = new Set(booking.tickets.map((ticket) => ticket.status))
+  const total = booking.tickets.reduce((sum, ticket) => sum + Number(ticket.fare), 0).toFixed(2)
+  const paid = statuses.size === 1 && booking.tickets[0].status === 'paid'
   return {
     booking_ref: booking.ref,
     status: statuses.size === 1 ? booking.tickets[0].status : 'mixed',
-    total_fare: booking.tickets.reduce((sum, ticket) => sum + Number(ticket.fare), 0).toFixed(2),
+    total_fare: total,
     tickets: booking.tickets,
     hold_expires_at: booking.status === 'reserved' ? booking.hold_expires_at : null,
+    refund_available: paid ? total : null,
+    refund_amount: booking.refund_amount ?? null,
+    refund_id: booking.refund_id ?? null,
+    refund_unavailable_reason: null,
   }
 }
 
@@ -275,16 +291,27 @@ async function route(req, res, url, path) {
     return send(res, 201, { id: user.id, email: user.email, is_admin: false })
   }
   if (req.method === 'GET' && path === '/stations') return send(res, 200, stations)
+  if (req.method === 'GET' && path === '/traffic') {
+    return send(res, 200, {
+      search_cache: false,
+      async_booking: false,
+      waiting_room: false,
+      waiting_room_max_active: 50,
+      waiting_room_fail_open: true,
+      redis_ok: true,
+    })
+  }
 
   const user = userFrom(req)
   if (req.method === 'GET' && (path === '/schedules/search' || path === '/journeys/search')) {
     const origin = stationBy(url.searchParams.get('origin'))
     const destination = stationBy(url.searchParams.get('destination'))
-    const date = url.searchParams.get('date') || '2026-10-21'
+    const date = url.searchParams.get('date') || serviceDate
     if (!origin || !destination || origin.id === destination.id) return send(res, 200, [])
     const board = stops.find((stop) => stop.station_id === origin.id)
     const alight = stops.find((stop) => stop.station_id === destination.id)
     if (!board || !alight || board.seq >= alight.seq) return send(res, 200, [])
+    serviceDate = date
     const taken = takenSeats(board.seq, alight.seq)
     const fare = (Number(alight.fare_from_origin) - Number(board.fare_from_origin)).toFixed(2)
     const depart_at = `${date}${board.depart_at ?? board.arrive_at}`
@@ -323,7 +350,7 @@ async function route(req, res, url, path) {
     return send(res, 200, [segment])
   }
   if (req.method === 'GET' && path === '/schedules/7') {
-    return send(res, 200, schedule(url.searchParams.get('date') || new Date().toISOString().slice(0, 10)))
+    return send(res, 200, schedule(url.searchParams.get('date') || serviceDate))
   }
   if (req.method === 'GET' && path === '/schedules/7/seats') {
     const board = stops.find((stop) => stop.station_id === Number(url.searchParams.get('board_station_id')))
@@ -342,6 +369,53 @@ async function route(req, res, url, path) {
   if (req.method === 'GET' && path === '/auth/me') {
     return send(res, 200, { id: user.id, email: user.email, is_admin: user.is_admin })
   }
+  if (req.method === 'GET' && path === '/me/passengers') {
+    return send(res, 200, passengers.filter((item) => item.user_id === user.id))
+  }
+  if (req.method === 'POST' && path === '/me/passengers') {
+    const body = await readBody(req)
+    const name = String(body.name ?? '').trim()
+    const existing = passengers.find((item) => item.user_id === user.id && item.name.toLowerCase() === name.toLowerCase())
+    if (existing) return send(res, 200, existing)
+    const created = { id: nextPassenger++, user_id: user.id, name }
+    passengers.push(created)
+    return send(res, 201, created)
+  }
+  const delPassenger = path.match(/^\/me\/passengers\/(\d+)$/)
+  if (req.method === 'DELETE' && delPassenger) {
+    const id = Number(delPassenger[1])
+    passengers = passengers.filter((item) => !(item.user_id === user.id && item.id === id))
+    return send(res, 204)
+  }
+  if (req.method === 'GET' && path === '/me/favourites') {
+    return send(res, 200, favourites.filter((item) => item.user_id === user.id))
+  }
+  if (req.method === 'PUT' && path === '/me/favourites') {
+    const body = await readBody(req)
+    const entry = {
+      user_id: user.id,
+      train_code: String(body.train_code ?? ''),
+      origin: String(body.origin ?? ''),
+      destination: String(body.destination ?? ''),
+    }
+    if (!favourites.some((item) => item.user_id === user.id && item.train_code === entry.train_code && item.origin === entry.origin && item.destination === entry.destination)) {
+      favourites.push(entry)
+    }
+    return send(res, 200, entry)
+  }
+  if (req.method === 'DELETE' && path === '/me/favourites') {
+    const body = await readBody(req)
+    favourites = favourites.filter(
+      (item) =>
+        !(
+          item.user_id === user.id &&
+          item.train_code === String(body.train_code ?? '') &&
+          item.origin === String(body.origin ?? '') &&
+          item.destination === String(body.destination ?? '')
+        ),
+    )
+    return send(res, 204)
+  }
   if (req.method === 'GET' && path === '/bookings') {
     return send(res, 200, bookings.filter((booking) => booking.userId === user.id).map(publicBooking))
   }
@@ -358,7 +432,7 @@ async function route(req, res, url, path) {
     const taken = takenSeats(board.seq, alight.seq)
     const conflicts = seats.filter((seat) => taken.has(seat))
     if (conflicts.length) return send(res, 409, { detail: `Seats already taken on this part of the journey: ${conflicts.map((seat) => `'${seat}'`).join(', ')}` })
-    const date = new Date().toISOString().slice(0, 10)
+    const date = serviceDate
     const fare = (Number(alight.fare_from_origin) - Number(board.fare_from_origin)).toFixed(2)
     const ref = `RL-${Math.random().toString(16).slice(2, 8).toUpperCase()}`
     const tickets = seats.map((seat, index) => {
@@ -400,9 +474,16 @@ async function route(req, res, url, path) {
   if (req.method === 'POST' && cancel) {
     const booking = bookings.find((item) => item.ref === decodeURIComponent(cancel[1]) && item.userId === user.id)
     if (!booking) return send(res, 404, { detail: 'Booking not found' })
-    if (booking.tickets.some((ticket) => ticket.status === 'paid')) return send(res, 400, { detail: 'Paid bookings cannot be cancelled in Phase 1' })
+    const unpaidOnly = url.searchParams.get('unpaid_only') === 'true'
+    if (booking.tickets.some((ticket) => ticket.status === 'paid')) {
+      if (unpaidOnly) return send(res, 400, { detail: 'Paid bookings require a refund request' })
+      booking.refund_amount = booking.tickets.reduce((sum, ticket) => sum + Number(ticket.fare), 0).toFixed(2)
+      booking.refund_id = `re_mock_${booking.ref}`
+    }
     booking.status = 'cancelled'
-    for (const ticket of booking.tickets) if (ticket.status === 'reserved') ticket.status = 'cancelled'
+    for (const ticket of booking.tickets) {
+      if (ticket.status === 'reserved' || ticket.status === 'paid') ticket.status = 'cancelled'
+    }
     return send(res, 200, publicBooking(booking))
   }
 

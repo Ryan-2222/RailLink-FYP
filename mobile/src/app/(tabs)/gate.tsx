@@ -20,23 +20,33 @@ export default function GateScreen() {
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const [outcome, setOutcome] = useState<Outcome | null>(null)
-  const seen = useRef<string | null>(null)
+  const scanning = useRef(false)
+  const rejected = useRef<string | null>(null)
 
-  const submit = async (code: string) => {
+  const submit = async (code: string, camera = false) => {
     const text = code.trim()
-    if (!text || pending || seen.current === text) return
-    seen.current = text
+    if (!text || scanning.current || (camera && rejected.current === text)) return
+    scanning.current = true
+    rejected.current = null
     setPending(true)
     setFailure(null)
     setOutcome(null)
     try {
       setOutcome(await api.admin.scan(text))
     } catch (error) {
-      seen.current = null
+      rejected.current = text
       setFailure(errorMessage(error))
     } finally {
+      scanning.current = false
       setPending(false)
     }
+  }
+
+  const scanNext = () => {
+    rejected.current = null
+    setOutcome(null)
+    setFailure(null)
+    setManual('')
   }
 
   const startCamera = async () => {
@@ -75,8 +85,8 @@ export default function GateScreen() {
             style={styles.camera}
             facing="back"
             barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
-            onBarcodeScanned={pending || seen.current ? undefined : ({ data }) => {
-              if (data.startsWith('RAILLINK:')) void submit(data)
+            onBarcodeScanned={pending || outcome ? undefined : ({ data }) => {
+              if (data.startsWith('RAILLINK:')) void submit(data, true)
             }}
           />
           <Text style={styles.meta}>Camera on. A recognised ticket code is checked automatically.</Text>
@@ -91,14 +101,19 @@ export default function GateScreen() {
         accessibilityLabel="Ticket code"
         value={manual}
         onChangeText={setManual}
-        autoCapitalize="characters"
+        autoCapitalize="none"
         autoCorrect={false}
         multiline
         placeholder="RAILLINK:2:…"
         style={styles.input}
       />
       <Button label={pending ? 'Checking…' : 'Check code'} busy={pending} disabled={!manual.trim()} onPress={() => void submit(manual)} />
-      {failure ? <Alert>{failure}</Alert> : null}
+      {failure ? (
+        <>
+          <Alert>{failure}</Alert>
+          <Button label="Scan next ticket" tone="secondary" onPress={scanNext} />
+        </>
+      ) : null}
       {outcome && ticket && (
         <View accessibilityLiveRegion="polite" style={[styles.result, outcome.result === 'admitted' ? styles.ok : styles.warn]}>
           <Text style={styles.resultTitle}>{outcome.result === 'admitted' ? 'Checked in' : 'Already checked in'}</Text>
@@ -113,16 +128,7 @@ export default function GateScreen() {
           {outcome.result === 'already_used' ? (
             <Text>This code was already accepted. Do not let the passenger through again.</Text>
           ) : null}
-          <Button
-            label="Scan next ticket"
-            tone="secondary"
-            onPress={() => {
-              seen.current = null
-              setOutcome(null)
-              setFailure(null)
-              setManual('')
-            }}
-          />
+          <Button label="Scan next ticket" tone="secondary" onPress={scanNext} />
         </View>
       )}
     </ScrollView>

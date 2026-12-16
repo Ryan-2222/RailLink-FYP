@@ -8,7 +8,7 @@ import { ResultsPage } from './features/search/ResultsPage'
 import { LoginPage, RegisterPage } from './features/auth/AuthPages'
 import { BookPage, TransferBookPage } from './features/booking/BookPage'
 import { CheckoutPage } from './features/booking/CheckoutPage'
-import { TicketsPage, TicketDetailPage } from './features/tickets/TicketsPages'
+import { TicketsPage } from './features/tickets/TicketsPages'
 import { OrdersPage } from './features/orders/OrdersPage'
 import { AccountPage } from './features/account/AccountPage'
 import { NotFoundPage } from './features/NotFoundPage'
@@ -61,9 +61,14 @@ export const router = createBrowserRouter([
           </RequireAuth>
         ),
       },
-      // The wallet is reachable without a live session: it reads the device only.
-      { path: 'tickets', element: <TicketsPage /> },
-      { path: 'tickets/:ticketId', element: <TicketDetailPage /> },
+      {
+        path: 'tickets/:ticketId?',
+        element: (
+          <RequireAuth>
+            <TicketsPage />
+          </RequireAuth>
+        ),
+      },
       {
         path: 'orders',
         element: (

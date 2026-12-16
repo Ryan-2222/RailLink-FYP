@@ -48,4 +48,15 @@ test('book a transfer, pay, and open the ticket', async ({ page }) => {
   await page.getByRole('link', { name: 'Show QR' }).first().click()
   await expect(page.getByRole('img', { name: /Gate QR code/ })).toBeVisible()
   await expect(page.getByText('Seat', { exact: true })).toBeVisible()
+
+  // Signing out in another tab also locks the old ticket and its direct link.
+  const ticketUrl = page.url()
+  const account = await page.context().newPage()
+  await account.goto('/account')
+  await account.getByRole('button', { name: 'Sign out' }).click()
+  await account.getByRole('dialog').getByRole('button', { name: 'Sign out' }).click()
+  await expect(page).toHaveURL(/login[?]next=/)
+  await page.goto(ticketUrl)
+  await expect(page).toHaveURL(/login[?]next=/)
+  await expect(page.getByRole('img', { name: /Gate QR code/ })).toHaveCount(0)
 })

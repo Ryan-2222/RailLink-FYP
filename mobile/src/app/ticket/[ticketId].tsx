@@ -2,29 +2,29 @@ import { useKeepAwake } from 'expo-keep-awake'
 import { Platform, ScrollView, StyleSheet, Text, View } from 'react-native'
 import QRCode from 'react-native-qrcode-svg'
 import { useLocalSearchParams } from 'expo-router'
-import { Alert, Loading } from '@/components/ui'
-import { useOwner } from '@/lib/auth'
-import { deviceStore } from '@/lib/device'
+import { Alert } from '@/components/ui'
+import { OnlineTickets } from '@/components/OnlineTickets'
 import { num } from '@/lib/params'
 import { durationMinutes, formatDuration, formatLongDate, formatMoney, hhmm } from '@/lib/rail'
 import { stationLabel } from '@/lib/stations'
 import { colors } from '@/lib/theme'
-import { useWallet } from '@/lib/wallet'
-import { useSyncExternalStore } from 'react'
+import type { BoardingPass } from '@/lib/rail'
 
 export default function TicketScreen() {
-  const ready = useSyncExternalStore(deviceStore.subscribe, deviceStore.ready)
   const params = useLocalSearchParams<{ ticketId?: string }>()
   const id = num(params.ticketId)
-  const owner = useOwner()
-  const tickets = useWallet()
-  const ticket = tickets.find((item) => item.ticketId === id && item.userId === owner?.userId)
+  return (
+    <OnlineTickets key={id} next={`/ticket/${id}`}>
+      {(tickets) => <TicketDetail ticket={tickets.find((item) => item.ticketId === id)} />}
+    </OnlineTickets>
+  )
+}
 
-  if (!ready) return <Loading label="Opening ticket" />
+function TicketDetail({ ticket }: { ticket?: BoardingPass }) {
   if (!ticket) {
     return (
       <View style={styles.page}>
-        <Alert title="This ticket is not saved on this device">Open Orders while you are online to download it.</Alert>
+        <Alert title="Ticket unavailable">Check your paid tickets in Orders.</Alert>
       </View>
     )
   }

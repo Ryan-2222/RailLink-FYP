@@ -2,7 +2,6 @@ import { apiBaseStore } from './apiBase'
 import { authStore } from './auth'
 import { checkoutSessions } from './checkoutSessions'
 import { holdStore } from './holds'
-import { walletStore } from './wallet'
 
 let ready = false
 type Listener = () => void
@@ -17,7 +16,6 @@ export async function hydrateDevice() {
     authStore.hydrate(),
     apiBaseStore.hydrate(),
     holdStore.hydrate(),
-    walletStore.hydrate(),
     checkoutSessions.hydrate(),
   ])
   ready = true

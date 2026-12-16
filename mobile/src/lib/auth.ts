@@ -1,85 +1,71 @@
 import { useSyncExternalStore } from 'react'
-import { decodeSession, type Session } from '../../../shared/src/session'
+import { activeSession, decodeSession, watchExpiry, type Session } from '../../../shared/src/session'
+import { queryClient } from './queryClient'
 import { deleteSecret, getSecret, plain, setSecret } from './storage'
 
 export type { Session }
 
 const TOKEN_KEY = 'raillink.token'
-const OWNER_KEY = 'raillink.walletOwner'
-
-type Owner = { userId: number; email: string }
 type Listener = () => void
 
 const listeners = new Set<Listener>()
 
 let session: Session | null = null
-let owner: Owner | null = null
 let expiredFlag = false
+let stopExpiry = () => {}
 
-function emit() {
+function setSession(next: Session | null) {
+  stopExpiry()
+  session = next
+  stopExpiry = watchExpiry(next, () => authStore.expire())
+  queryClient.removeQueries({ queryKey: ['bookings'] })
+  queryClient.removeQueries({ queryKey: ['boarding-passes'] })
   for (const listener of listeners) listener()
 }
 
-function parseOwner(raw: string | null): Owner | null {
-  if (!raw) return null
-  try {
-    const parsed = JSON.parse(raw) as Owner
-    if (!parsed || typeof parsed.userId !== 'number' || typeof parsed.email !== 'string') return null
-    return parsed
-  } catch {
-    return null
-  }
-}
-
 export const authStore = {
-  get: () => session,
-  token: () => session?.token ?? null,
-  // Stable object. A fresh object here makes useSyncExternalStore render forever.
-  owner: () => owner,
+  get: () => activeSession(session),
+  token: () => activeSession(session)?.token ?? null,
 
   async hydrate() {
-    const [token, ownerRaw] = await Promise.all([getSecret(TOKEN_KEY), plain.get(OWNER_KEY)])
-    owner = parseOwner(ownerRaw)
-    if (token) {
-      const decoded = decodeSession(token)
-      if (decoded && decoded.expiresAt >= Date.now()) {
-        session = decoded
-        owner = { userId: decoded.userId, email: decoded.email }
-      } else {
-        await deleteSecret(TOKEN_KEY)
-        if (decoded) expiredFlag = true
-        session = null
-      }
+    // Also purge installations where the login had already expired before upgrade.
+    const [token] = await Promise.all([
+      getSecret(TOKEN_KEY),
+      plain.remove('raillink.wallet'),
+      plain.remove('raillink.walletOwner'),
+    ])
+    const decoded = token ? decodeSession(token) : null
+    if (token && (!decoded || decoded.expiresAt <= Date.now())) {
+      expiredFlag = Boolean(decoded)
+      await deleteSecret(TOKEN_KEY)
+      setSession(null)
+      return
     }
-    emit()
+    setSession(decoded)
   },
 
   async signIn(token: string) {
     const decoded = decodeSession(token)
-    if (!decoded) throw new Error('The server sent a token this app cannot read')
-    session = decoded
-    owner = { userId: decoded.userId, email: decoded.email }
-    expiredFlag = false
+    if (!decoded || decoded.expiresAt <= Date.now()) throw new Error('Invalid or expired login. Please sign in again.')
     await setSecret(TOKEN_KEY, token)
-    await plain.set(OWNER_KEY, JSON.stringify(owner))
-    emit()
+    expiredFlag = false
+    setSession(decoded)
     return decoded
   },
 
-  async signOut() {
-    session = null
-    owner = null
-    await deleteSecret(TOKEN_KEY)
-    await plain.remove(OWNER_KEY)
-    emit()
+  signOut() {
+    setSession(null)
+    return deleteSecret(TOKEN_KEY)
+  },
+
+  checkExpiry() {
+    if (session && !activeSession(session)) authStore.expire()
   },
 
   expire() {
     if (!session) return
     expiredFlag = true
-    session = null
-    void deleteSecret(TOKEN_KEY)
-    emit()
+    void authStore.signOut()
   },
 
   consumeExpired() {
@@ -96,8 +82,4 @@ export const authStore = {
 
 export function useSession() {
   return useSyncExternalStore(authStore.subscribe, authStore.get)
-}
-
-export function useOwner() {
-  return useSyncExternalStore(authStore.subscribe, authStore.owner)
 }

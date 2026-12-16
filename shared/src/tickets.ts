@@ -1,9 +1,8 @@
 import type { Booking } from './types'
 
-/** Paid tickets kept on the device so the gate QR opens with no signal. */
-export interface WalletTicket {
+/** Display data derived only from the current authenticated bookings response. */
+export interface BoardingPass {
   ticketId: number
-  userId: number
   bookingRef: string
   scheduleId: number
   trainCode: string
@@ -17,15 +16,14 @@ export interface WalletTicket {
   fare: string
   /** The server's Ed25519 ticket_code. The app never builds this itself. */
   qrPayload: string
-  savedAt: number
 }
 
-export function toWalletTickets(booking: Booking, userId: number, savedAt = Date.now()): WalletTicket[] {
-  return booking.tickets
+export function boardingPasses(bookings: Booking[]): BoardingPass[] {
+  return bookings
+    .flatMap((booking) => booking.tickets)
     .filter((ticket) => ticket.status === 'paid' && ticket.ticket_code)
     .map((ticket) => ({
       ticketId: ticket.id,
-      userId,
       bookingRef: ticket.booking_ref,
       scheduleId: ticket.schedule_id,
       trainCode: ticket.train_code,
@@ -38,6 +36,21 @@ export function toWalletTickets(booking: Booking, userId: number, savedAt = Date
       passengerName: ticket.passenger_name,
       fare: ticket.fare,
       qrPayload: ticket.ticket_code as string,
-      savedAt,
     }))
+    .sort((a, b) => (a.departAt ?? a.serviceDate).localeCompare(b.departAt ?? b.serviceDate))
+}
+
+// Keep passes separate from the orders cache. Opening a pass always checks
+// the current account on the server, including after a network interruption.
+export function ticketQuery(userId: number, bookings: (signal: AbortSignal) => Promise<Booking[]>) {
+  return {
+    queryKey: ['boarding-passes', userId] as const,
+    queryFn: async ({ signal }: { signal: AbortSignal }) => boardingPasses(await bookings(signal)),
+    gcTime: 0,
+    staleTime: 0,
+    refetchOnMount: 'always' as const,
+    refetchInterval: 30_000,
+    networkMode: 'always' as const,
+    retry: false,
+  }
 }

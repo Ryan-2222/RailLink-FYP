@@ -1,25 +1,20 @@
 import { useSyncExternalStore } from 'react'
-import { decodeSession, type Session } from '../../../shared/src/session.ts'
+import { activeSession, decodeSession, watchExpiry, type Session } from '../../../shared/src/session.ts'
+import { admission } from './admission'
 
 export type { Session }
 
 const TOKEN_KEY = 'raillink.token'
-// Survives token expiry so saved tickets still open offline; cleared only by
-// an explicit sign-out.
-const OWNER_KEY = 'raillink.walletOwner'
+localStorage.removeItem('raillink.walletOwner')
 
 type Listener = () => void
 const listeners = new Set<Listener>()
 
-function decode(token: string): Session | null {
-  return decodeSession(token)
-}
-
 function load(): Session | null {
   const token = localStorage.getItem(TOKEN_KEY)
   if (!token) return null
-  const session = decode(token)
-  if (!session || session.expiresAt < Date.now()) {
+  const session = decodeSession(token)
+  if (!session || session.expiresAt <= Date.now()) {
     localStorage.removeItem(TOKEN_KEY)
     if (session) expiredFlag = true
     return null
@@ -29,20 +24,23 @@ function load(): Session | null {
 
 let expiredFlag = false
 let current = load()
+let stopExpiry = watchExpiry(current, checkSession)
 
 function emit() {
+  stopExpiry()
+  stopExpiry = watchExpiry(current, checkSession)
   for (const listener of listeners) listener()
 }
 
 export const authStore = {
-  get: () => current,
-  token: () => current?.token ?? null,
+  get: () => activeSession(current),
+  token: () => activeSession(current)?.token ?? null,
 
   signIn(token: string) {
-    const session = decode(token)
-    if (!session) throw new Error('The server sent a token this app cannot read')
+    const session = decodeSession(token)
+    if (!session || session.expiresAt <= Date.now()) throw new Error('Invalid or expired login. Please sign in again.')
+    admission.clear()
     localStorage.setItem(TOKEN_KEY, token)
-    localStorage.setItem(OWNER_KEY, JSON.stringify({ userId: session.userId, email: session.email }))
     current = session
     expiredFlag = false
     emit()
@@ -50,8 +48,8 @@ export const authStore = {
   },
 
   signOut() {
+    admission.clear()
     localStorage.removeItem(TOKEN_KEY)
-    localStorage.removeItem(OWNER_KEY)
     current = null
     emit()
   },
@@ -60,18 +58,7 @@ export const authStore = {
   expire() {
     if (!current) return
     expiredFlag = true
-    localStorage.removeItem(TOKEN_KEY)
-    current = null
-    emit()
-  },
-
-  walletOwner(): { userId: number; email: string } | null {
-    if (current) return { userId: current.userId, email: current.email }
-    try {
-      return JSON.parse(localStorage.getItem(OWNER_KEY) ?? 'null')
-    } catch {
-      return null
-    }
+    authStore.signOut()
   },
 
   consumeExpired() {
@@ -88,12 +75,22 @@ export const authStore = {
   },
 }
 
-window.addEventListener('storage', (event) => {
-  if (event.key === TOKEN_KEY) {
+function checkSession() {
+  if ((current?.token ?? null) !== localStorage.getItem(TOKEN_KEY)) {
     current = load()
+    admission.clear()
     emit()
+  } else if (current && !activeSession(current)) {
+    authStore.expire()
   }
+}
+
+window.addEventListener('storage', (event) => {
+  if (event.key === TOKEN_KEY || event.key === null) checkSession()
 })
+window.addEventListener('pageshow', checkSession)
+window.addEventListener('focus', checkSession)
+document.addEventListener('visibilitychange', checkSession)
 
 export function useSession() {
   return useSyncExternalStore(authStore.subscribe, authStore.get)

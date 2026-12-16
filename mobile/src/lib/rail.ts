@@ -15,5 +15,5 @@ export { journeyFrom, journeyOf, segmentFare } from '../../../shared/src/journey
 export { SOLD_OUT_SENTENCE, segmentIsSoldOut } from '../../../shared/src/soldOut'
 export { parseServerInstant } from '../../../shared/src/holds'
 export { parseCheckoutReturn, returnBaseFrom } from '../../../shared/src/returnLink'
-export { toWalletTickets } from '../../../shared/src/wallet'
+export type { BoardingPass } from '../../../shared/src/tickets'
 export type { Booking, Schedule, Seat, Segment, Station, Ticket } from '../../../shared/src/types'

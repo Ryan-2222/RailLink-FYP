@@ -1,78 +1,81 @@
 import { useQuery } from '@tanstack/react-query'
 import { QRCodeSVG } from 'qrcode.react'
-import { useEffect } from 'react'
+import { useEffect, useSyncExternalStore } from 'react'
 import { Link, useParams } from 'react-router'
-import { authStore } from '@/lib/auth'
+import { useSession } from '@/lib/auth'
 import { durationMinutes, formatDuration, formatLongDate, formatDate, formatMoney, hhmm, todayIso } from '@/lib/format'
 import { stationLabel } from '@/lib/stations'
 import { DESKTOP, useMediaQuery, useOnline, usePageTitle } from '@/lib/hooks'
-import { useWallet } from '@/lib/queries'
-import { wallet, type WalletTicket } from '@/lib/wallet'
-import { OfflineIcon } from '@/components/icons'
+import { api } from '@/lib/api/endpoints'
+import { ticketQuery, type BoardingPass } from '../../../../shared/src/tickets.ts'
 import { Alert, Button, cx, Empty, LoadingList, PageHeader, Panel } from '@/components/ui'
 
 /** List on the left, the open ticket on the right. Below the desktop width each is its own screen. */
 const WORKSPACE = 'grid items-start gap-6 lg:grid-cols-[24rem_minmax(0,1fr)] print:block'
 
+function subscribeVisibility(listener: () => void) {
+  document.addEventListener('visibilitychange', listener)
+  return () => document.removeEventListener('visibilitychange', listener)
+}
+
 export function TicketsPage() {
-  usePageTitle('My tickets')
-  const tickets = useWallet()
-  const owner = authStore.walletOwner()
-  const desktop = useMediaQuery(DESKTOP)
+  const { ticketId } = useParams()
+  const session = useSession()
+  const online = useOnline()
+  const visible = useSyncExternalStore(subscribeVisibility, () => document.visibilityState === 'visible')
+  const title = ticketId ? 'Boarding ticket' : 'My tickets'
+  usePageTitle(title)
 
-  if (!owner) {
-    return (
-      <div className="mx-auto max-w-3xl">
-        <PageHeader title="My tickets" />
-        <Empty
-          title="Sign in to see your tickets"
-          action={
-            <Link to="/login?next=/tickets" className="font-semibold text-brand-800 underline">
-              Sign in
-            </Link>
-          }
-        >
-          Paid tickets are saved on this device so they open at the gate without a connection.
-        </Empty>
-      </div>
-    )
-  }
-
-  const list = tickets.data ?? []
-  const { upcoming, past } = split(list)
-  const preview = desktop ? (upcoming[0] ?? past[0]) : undefined
-
+  if (!session || !visible) return null
   return (
     <>
       <div className="print:hidden">
-        <PageHeader title="My tickets" subtitle={<OfflineNote />} />
+        <PageHeader title={title} back={ticketId ? '/tickets' : undefined} />
       </div>
-      {tickets.isPending ? (
-        <LoadingList label="Opening saved tickets" />
-      ) : list.length === 0 ? (
-        <div className="mx-auto max-w-3xl">
-          <Empty
-            title="No tickets on this device yet"
-            action={
-              <Link to="/" className="font-semibold text-brand-800 underline">
-                Find a train
-              </Link>
-            }
-          >
-            Tickets appear here as soon as a booking is paid.
-          </Empty>
-        </div>
+      {online ? (
+        <LiveTickets key={`${session.userId}-${ticketId}`} userId={session.userId} ticketId={ticketId} />
       ) : (
-        <div className={WORKSPACE}>
-          <TicketLists upcoming={upcoming} past={past} selectedId={preview?.ticketId} />
-          {preview && <TicketPass t={preview} />}
-        </div>
+        <Alert kind="warning" title="Connect to view tickets">Check your internet connection and try again.</Alert>
       )}
     </>
   )
 }
 
-function split(list: WalletTicket[]) {
+function LiveTickets({ userId, ticketId }: { userId: number; ticketId?: string }) {
+  const desktop = useMediaQuery(DESKTOP)
+  const tickets = useQuery(ticketQuery(userId, api.bookings))
+  if (tickets.isError) {
+    return (
+      <Alert kind="error" title="Tickets could not be loaded">
+        <Button variant="ghost" onClick={() => void tickets.refetch()}>Try again</Button>
+      </Alert>
+    )
+  }
+  if (tickets.isPending || !tickets.isFetchedAfterMount) return <LoadingList label="Loading tickets" />
+
+  const list = tickets.data
+  const { upcoming, past } = split(list)
+  const preview = desktop ? (upcoming[0] ?? past[0]) : undefined
+  const selected = ticketId ? list.find((t) => t.ticketId === Number(ticketId)) : preview
+  if (ticketId && !selected) {
+    return <Alert kind="error" title="Ticket unavailable">Check your paid tickets in My orders.</Alert>
+  }
+  if (!list.length) {
+    return (
+      <Empty title="No paid tickets yet" action={<Link to="/" className="font-semibold text-brand-800 underline">Find a train</Link>}>
+        Tickets appear here as soon as a booking is paid.
+      </Empty>
+    )
+  }
+  return (
+    <div className={WORKSPACE}>
+      {(desktop || !ticketId) && <TicketLists upcoming={upcoming} past={past} selectedId={selected?.ticketId} />}
+      {selected && <TicketPass t={selected} />}
+    </div>
+  )
+}
+
+function split(list: BoardingPass[]) {
   const today = todayIso()
   return {
     upcoming: list.filter((t) => t.serviceDate >= today),
@@ -80,21 +83,13 @@ function split(list: WalletTicket[]) {
   }
 }
 
-function OfflineNote() {
-  return (
-    <span className="inline-flex items-center gap-1">
-      <OfflineIcon className="size-4" /> Saved on this device · works with no signal
-    </span>
-  )
-}
-
 function TicketLists({
   upcoming,
   past,
   selectedId,
 }: {
-  upcoming: WalletTicket[]
-  past: WalletTicket[]
+  upcoming: BoardingPass[]
+  past: BoardingPass[]
   selectedId?: number
 }) {
   return (
@@ -112,7 +107,7 @@ function TicketGroup({
   muted = false,
 }: {
   title: string
-  tickets: WalletTicket[]
+  tickets: BoardingPass[]
   selectedId?: number
   muted?: boolean
 }) {
@@ -157,9 +152,9 @@ function TicketGroup({
 }
 
 /** Keeps the screen on while a QR code is shown at the gate. */
-function useWakeLock(enabled: boolean) {
+function useWakeLock() {
   useEffect(() => {
-    if (!enabled || !('wakeLock' in navigator)) return
+    if (!('wakeLock' in navigator)) return
     let lock: WakeLockSentinel | null = null
     const acquire = () => {
       if (document.visibilityState !== 'visible') return
@@ -174,62 +169,12 @@ function useWakeLock(enabled: boolean) {
       document.removeEventListener('visibilitychange', acquire)
       void lock?.release()
     }
-  }, [enabled])
-}
-
-export function TicketDetailPage() {
-  const { ticketId } = useParams()
-  const id = Number(ticketId)
-  const online = useOnline()
-  const owner = authStore.walletOwner()
-  const desktop = useMediaQuery(DESKTOP)
-  const all = useWallet()
-  const ticket = useQuery({
-    queryKey: ['wallet-ticket', id],
-    queryFn: async () => (await wallet.get(id)) ?? null,
-    networkMode: 'always',
-    staleTime: Infinity,
-  })
-  const t = ticket.data && ticket.data.userId === owner?.userId ? ticket.data : null
-  usePageTitle(t ? `Ticket ${t.trainCode} seat ${t.seatNo}` : 'Ticket')
-  useWakeLock(Boolean(t))
-
-  if (ticket.isPending) {
-    return (
-      <>
-        <PageHeader title="Ticket" back="/tickets" />
-        <LoadingList label="Opening ticket" rows={1} />
-      </>
-    )
-  }
-  if (!t) {
-    return (
-      <div className="mx-auto max-w-3xl">
-        <PageHeader title="Ticket" back="/tickets" />
-        <Alert kind="error" title="This ticket is not saved on this device">
-          {online ? 'Open My orders to sync your paid tickets.' : 'Connect once to download it.'}
-        </Alert>
-      </div>
-    )
-  }
-
-  const { upcoming, past } = split(all.data ?? [])
-
-  return (
-    <>
-      <div className="print:hidden">
-        <PageHeader title="Boarding ticket" back="/tickets" />
-      </div>
-      <div className={WORKSPACE}>
-        {desktop && <TicketLists upcoming={upcoming} past={past} selectedId={t.ticketId} />}
-        <TicketPass t={t} />
-      </div>
-    </>
-  )
+  }, [])
 }
 
 /** The pass itself: a narrow card on a phone, a wide boarding pass on a desktop and on paper. */
-function TicketPass({ t }: { t: WalletTicket }) {
+function TicketPass({ t }: { t: BoardingPass }) {
+  useWakeLock()
   const minutes = durationMinutes(t.departAt, t.arriveAt)
   return (
     <article
@@ -293,11 +238,7 @@ function TicketPass({ t }: { t: WalletTicket }) {
         </dl>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-100 px-5 py-2 lg:px-6">
-        <p className="flex items-center gap-1 text-xs text-slate-700">
-          <OfflineIcon className="size-4" />
-          Saved {new Date(t.savedAt).toLocaleString()} · opens without a connection
-        </p>
+      <div className="hidden justify-end bg-slate-100 px-5 py-2 lg:flex lg:px-6 print:hidden">
         <Button variant="ghost" size="sm" className="hidden lg:inline-flex print:hidden" onClick={() => window.print()}>
           Print
         </Button>

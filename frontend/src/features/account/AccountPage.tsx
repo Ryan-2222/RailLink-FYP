@@ -7,7 +7,6 @@ import { usePageTitle, useServerNow } from '@/lib/hooks'
 import { useAddPassenger, useRemovePassenger, useSavedPassengers } from '@/lib/queries'
 import { clearPersistedCache } from '@/lib/queryClient'
 import { serverClock } from '@/lib/serverClock'
-import { wallet } from '@/lib/wallet'
 import { TrashIcon } from '@/components/icons'
 import { Button, Card, Dialog, Field, PageHeader, SectionTitle } from '@/components/ui'
 
@@ -20,7 +19,6 @@ export function AccountPage() {
 
   const signOut = async () => {
     setConfirmOut(false)
-    await wallet.removeUser(session.userId)
     holdStore.removeUser(session.userId)
     authStore.signOut()
     await clearPersistedCache()
@@ -37,7 +35,7 @@ export function AccountPage() {
         <div className="space-y-4">
           <Card as="section">
             <SectionTitle>Sign out</SectionTitle>
-            <p className="mb-3 text-sm text-slate-700">Signing out removes your saved tickets and search data from this device.</p>
+            <p className="mb-3 text-sm text-slate-700">Signing out closes access to your tickets and clears saved search data on this device.</p>
             <Button variant="danger" onClick={() => setConfirmOut(true)}>
               Sign out
             </Button>
@@ -62,7 +60,7 @@ export function AccountPage() {
           </>
         }
       >
-        <p>Your paid tickets will no longer open offline on this device until you sign in again with a connection.</p>
+        <p>You will need to sign in again to view your tickets.</p>
       </Dialog>
     </>
   )

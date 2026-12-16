@@ -1,0 +1,10 @@
+.env export-ignore
+.env.* export-ignore
+.env.example -export-ignore
+
+# Local project notes, submission archives and test output
+/RailLink-FYP-Chat-Transcript.md export-ignore
+/RailLink-FYP-Handoff.md export-ignore
+/raillink-*.tar.gz export-ignore
+/raillink-*.tgz export-ignore
+/test-results export-ignore

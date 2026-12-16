@@ -8,55 +8,27 @@ import { chooseStation, passWaitingRoom, resetAdmission } from './support'
 
 const python = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../backend/.venv/bin/python')
 
-function sql(statement: string) {
-  execFileSync(python, [
-    '-c',
-    `
-import pymysql
-conn = pymysql.connect(host="127.0.0.1", user="railway", password="railway", database="railway")
-try:
-    with conn.cursor() as cur:
-        cur.execute(${JSON.stringify(statement)})
-    conn.commit()
-finally:
-    conn.close()
-`,
-  ])
-}
-
-function freeDemoHolds() {
-  sql(
-    "UPDATE tickets t JOIN users u ON u.id = t.user_id SET t.status = 'cancelled' WHERE u.email = 'user@example.com' AND t.status = 'reserved'",
-  )
-}
-
 function ageHold(ref: string) {
-  if (!/^RL-[0-9A-F]+$/.test(ref)) throw new Error(`unexpected booking ref ${ref}`)
   execFileSync(python, [
     '-c',
     `
-import pymysql
-ref = ${JSON.stringify(ref)}
-conn = pymysql.connect(host="127.0.0.1", user="railway", password="railway", database="railway")
-try:
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE tickets SET created_at = DATE_SUB(NOW(), INTERVAL 11 MINUTE) WHERE booking_ref = %s",
-            (ref,),
-        )
-    conn.commit()
-finally:
-    conn.close()
+import os, sys
+from sqlalchemy import create_engine, text
+with create_engine(os.environ["TEST_DATABASE_URL"]).begin() as db:
+    result = db.execute(text("UPDATE tickets SET created_at = DATE_SUB(NOW(), INTERVAL 11 MINUTE) "
+                             "WHERE booking_ref = :ref AND status = 'reserved'"), {"ref": sys.argv[1]})
+    assert result.rowcount == 1
 `,
+    ref,
   ])
 }
 
-async function signIn(page: Page) {
-  await page.goto('/')
-  await page.getByRole('link', { name: 'Sign in' }).click()
-  await page.getByLabel('Email').fill('user@example.com')
-  await page.getByLabel('Password').fill('user12345')
-  await page.getByRole('button', { name: 'Sign in' }).click()
+async function register(page: Page) {
+  await page.goto('/register')
+  await page.getByLabel('Email').fill(`timer-${Date.now()}@example.com`)
+  await page.getByLabel('Password', { exact: true }).fill('e2epass1')
+  await page.getByLabel('Confirm password').fill('e2epass1')
+  await page.getByRole('button', { name: 'Create account' }).click()
   await expect(page.getByRole('button', { name: 'Search trains' })).toBeVisible()
 }
 
@@ -85,8 +57,7 @@ async function holdSeat(page: Page, seatNo: string) {
 
 test('a held seat stays on the timer, then goes back on sale after the window', async ({ page }) => {
   await resetAdmission(page)
-  freeDemoHolds()
-  await signIn(page)
+  await register(page)
   await searchTomorrow(page)
 
   // 01A is on every seeded train. The seat map loads after the passenger step.

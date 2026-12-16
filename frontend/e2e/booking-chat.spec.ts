@@ -1,24 +1,9 @@
-import { expect, test, type APIRequestContext, type TestInfo } from '@playwright/test'
+import { addDays, todayIso } from '../../shared/src/format'
+import { API } from './testServer'
+import { expect, test } from '@playwright/test'
+import { admissionHeaders } from './support'
 
-const API = 'http://127.0.0.1:8000'
-
-async function skipWhenChatHasNoModel(request: APIRequestContext, testInfo: TestInfo) {
-  const login = await request.post(`${API}/auth/login`, {
-    data: { email: 'user@example.com', password: 'user12345' },
-  })
-  expect(login.ok()).toBeTruthy()
-  const { access_token: token } = await login.json()
-  const probe = await request.post(`${API}/chat`, {
-    headers: { Authorization: `Bearer ${token}` },
-    data: { messages: [{ role: 'user', content: 'hello' }] },
-  })
-  if (probe.status() === 503) {
-    testInfo.skip(true, 'Chat needs HKBU_API_KEY or OPENAI_API_KEY. This run has no model key.')
-  }
-}
-
-test('a passenger types a booking and opens checkout for that hold', async ({ page, request }, testInfo) => {
-  await skipWhenChatHasNoModel(request, testInfo)
+test('a passenger types a booking and opens checkout for that hold', async ({ page, request }) => {
   const login = await request.post(`${API}/auth/login`, {
     data: { email: 'user@example.com', password: 'user12345' },
   })
@@ -86,12 +71,15 @@ test('a passenger types a booking and opens checkout for that hold', async ({ pa
   await page.waitForURL(new RegExp(`/checkout/${created[0].booking_ref}$`))
   await expect(page.getByRole('heading', { name: 'Review and pay' })).toBeVisible()
   await expect(page.getByRole('heading', { name: 'Seats held for you' })).toBeVisible()
-  await expect(page.getByText(created[0].booking_ref)).toBeVisible()
+  await expect(page.getByText(`Booking reference ${created[0].booking_ref}`)).toBeVisible()
+  const released = await request.post(`${API}/bookings/${created[0].booking_ref}/cancel?unpaid_only=true`, {
+    headers: { Authorization: `Bearer ${token}` },
+  })
+  expect(released.ok()).toBeTruthy()
   await expect(page.getByLabel(/card number/i)).toHaveCount(0)
 })
 
-test('a passenger cancels their own unpaid hold only after confirming', async ({ page, request }, testInfo) => {
-  await skipWhenChatHasNoModel(request, testInfo)
+test('a passenger cancels their own unpaid hold only after confirming', async ({ page, request }) => {
   const login = await request.post(`${API}/auth/login`, {
     data: { email: 'user@example.com', password: 'user12345' },
   })
@@ -99,9 +87,7 @@ test('a passenger cancels their own unpaid hold only after confirming', async ({
   const { access_token: token } = await login.json()
   const auth = { Authorization: `Bearer ${token}` }
 
-  const day = new Date()
-  day.setUTCDate(day.getUTCDate() + 1)
-  const date = day.toISOString().slice(0, 10)
+  const date = addDays(todayIso(), 1)
   const found = await request.get(
     `${API}/schedules/search?origin=${encodeURIComponent('Hong Kong West Kowloon')}&destination=${encodeURIComponent('Futian')}&date=${date}`,
   )
@@ -119,7 +105,7 @@ test('a passenger cancels their own unpaid hold only after confirming', async ({
 
   const hold = async (seat: string, name: string) => {
     const booked = await request.post(`${API}/bookings`, {
-      headers: auth,
+      headers: await admissionHeaders(request, token),
       data: {
         schedule_id: leg.schedule_id,
         board_station_id: leg.board_station_id,
@@ -146,7 +132,7 @@ test('a passenger cancels their own unpaid hold only after confirming', async ({
   await page.getByRole('button', { name: 'Send' }).click()
 
   await expect(panel.getByText('Cancel this hold?')).toBeVisible()
-  await expect(panel.getByText(mine.booking_ref)).toBeVisible()
+  await expect(panel.getByRole('listitem').filter({ hasText: mine.booking_ref })).toBeVisible()
   await expect(panel.getByText(/not cancelled until you confirm/i)).toBeVisible()
   await expect(page).not.toHaveURL(/\/checkout\//)
 
@@ -171,4 +157,5 @@ test('a passenger cancels their own unpaid hold only after confirming', async ({
   const done = await after.json()
   expect(done.find((row: { booking_ref: string }) => row.booking_ref === mine.booking_ref).status).toBe('cancelled')
   expect(done.find((row: { booking_ref: string }) => row.booking_ref === other.booking_ref).status).toBe('reserved')
+  expect((await request.post(`${API}/bookings/${other.booking_ref}/cancel?unpaid_only=true`, { headers: auth })).ok()).toBeTruthy()
 })

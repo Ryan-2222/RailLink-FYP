@@ -1,9 +1,9 @@
+import { todayIso } from '../../shared/src/format'
+import { API } from './testServer'
 import { expect, test, type Locator, type Page } from '@playwright/test'
 
-const API = 'http://127.0.0.1:8000'
-
 test('column headings are visible when the results board is wide', async ({ page, request }) => {
-  const today = new Date().toISOString().slice(0, 10)
+  const today = todayIso()
   const search = await request.get(`${API}/journeys/search`, {
     params: { origin: 'Futian', destination: 'Humen', date: today },
   })

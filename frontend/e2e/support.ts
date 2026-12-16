@@ -1,6 +1,5 @@
+import { API } from './testServer'
 import { expect, type APIRequestContext, type APIResponse, type Page } from '@playwright/test'
-
-const API = 'http://127.0.0.1:8000'
 
 interface WaitingRoomPass {
   admitted: boolean

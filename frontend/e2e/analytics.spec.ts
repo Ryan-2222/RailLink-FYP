@@ -1,10 +1,10 @@
+import { API } from './testServer'
 import { expect, test, type APIRequestContext, type Page } from '@playwright/test'
 import { admissionHeaders } from './support'
 
 // One paid seat on a train that does not exist in the seed, so the page
 // numbers belong to this test. The browser then does what an admin does:
 // sign in, open Analytics, and type a date range.
-const API = 'http://127.0.0.1:8000'
 const DAY = '2099-06-15'
 const EMPTY_DAY = '2099-06-16'
 
@@ -79,9 +79,12 @@ async function sellOneSeat(request: APIRequestContext) {
   if (booked.status() === 409) return
   expect(booked.status(), await booked.text()).toBe(201)
 
-  const paid = await request.post(`${API}/bookings/${(await booked.json()).booking_ref}/pay-mock`, {
-    headers: { Authorization: `Bearer ${passenger}` },
-  })
+  const headers = { Authorization: `Bearer ${passenger}` }
+  const booking = `${API}/bookings/${(await booked.json()).booking_ref}`
+  const checkout = await request.post(`${booking}/checkout`, { headers })
+  expect(checkout.ok(), await checkout.text()).toBeTruthy()
+  const { session_id } = await checkout.json()
+  const paid = await request.post(`${booking}/confirm`, { headers, data: { session_id } })
   expect(paid.ok(), await paid.text()).toBeTruthy()
 }
 

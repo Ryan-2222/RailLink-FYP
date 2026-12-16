@@ -4,7 +4,9 @@ import json
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-PORT = 8099
+from chat_stub import reply
+
+PORT = 18997
 _by_key: dict[str, bytes] = {}
 _sessions: dict[str, dict] = {}
 
@@ -19,8 +21,13 @@ def _first(form: dict[str, list[str]], name: str, default: str = "") -> str:
 class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         length = int(self.headers.get("Content-Length", "0"))
-        form = parse_qs(self.rfile.read(length).decode())
         path = urlparse(self.path).path
+        raw = self.rfile.read(length)
+        if path == "/v1/chat/completions":
+            message = reply(json.loads(raw)["messages"])
+            self._send(200, "application/json", json.dumps({"choices": [{"message": message}]}).encode())
+            return
+        form = parse_qs(raw.decode())
         key = self.headers.get("Idempotency-Key") or ""
         if key and key in _by_key:
             self._send(200, "application/json", _by_key[key])
@@ -35,6 +42,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        if parsed.path == "/v1/checkout/sessions":
+            page = {"object": "list", "data": list(_sessions.values()), "has_more": False, "url": parsed.path}
+            self._send(200, "application/json", json.dumps(page).encode())
+            return
         if parsed.path.startswith("/v1/checkout/sessions/"):
             session_id = parsed.path.rstrip("/").split("/")[-1]
             record = _sessions.get(session_id)

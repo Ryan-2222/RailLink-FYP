@@ -72,6 +72,7 @@ services:
       WAITING_ROOM_ENABLED: "false"
       ASYNC_BOOKING_ENABLED: "false"
       SEARCH_CACHE_ENABLED: "true"
+      MOCK_PAYMENT_ENABLED: "true"
       STRIPE_SECRET_KEY: ""
       STRIPE_WEBHOOK_SECRET: ""
       DB_POOL_SIZE: "5"

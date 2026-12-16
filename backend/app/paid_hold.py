@@ -102,8 +102,8 @@ def lookup_checkout(booking_ref: str, session_ids: list[str]) -> CheckoutLookup:
     return CheckoutLookup(paid=None, open_session=open_session)
 
 
-def search_sessions(booking_ref: str) -> list[str]:
-    return search_checkout_session_ids(booking_ref)
+def search_sessions(booking_ref: str, created: int) -> list[str]:
+    return search_checkout_session_ids(booking_ref, created)
 
 
 def settle_paid_checkout(payment: CheckoutPayment) -> str:

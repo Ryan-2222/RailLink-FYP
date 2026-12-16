@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     # 32-byte Ed25519 seed, base64. Empty means the key is derived from jwt_secret.
     ticket_signing_key: str = ""
     # Stripe sandbox only. A live secret key is rejected.
+    mock_payment_enabled: bool = False
     stripe_secret_key: str = ""
     stripe_webhook_secret: str = ""
     # Empty talks to Stripe's own API. Tests can point this at a local stub.

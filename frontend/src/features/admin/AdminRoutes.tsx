@@ -5,6 +5,7 @@ import { api } from '@/lib/api/endpoints'
 import { errorMessage } from '@/lib/api/client'
 import type { BookingEvent, Schedule, ScheduleIn, Station, StopIn, Train } from '@/lib/api/types'
 import { formatDate, formatMoney, hhmm, todayIso } from '@/lib/format'
+import { parseServerInstant } from '@/lib/holds'
 import { stationLabel } from '@/lib/stations'
 import { usePageTitle } from '@/lib/hooks'
 import { toast } from '@/lib/toast'
@@ -127,7 +128,15 @@ function EditableList<T extends { id: number }>({
       setEditing(null)
       toast.success(`${noun} saved`)
       void qc.invalidateQueries({ queryKey })
-      void qc.invalidateQueries({ queryKey: ['stations'] })
+      if (queryKey === adminKeys.trains) {
+        void qc.invalidateQueries({ queryKey: ['journeys'] })
+        void qc.invalidateQueries({ queryKey: ['schedule'] })
+        void qc.invalidateQueries({ queryKey: ['seats'] })
+        void qc.invalidateQueries({ queryKey: ['admin', 'schedules'] })
+        void qc.invalidateQueries({ queryKey: ['admin', 'schedule'] })
+      } else {
+        void qc.invalidateQueries({ queryKey: ['stations'] })
+      }
     },
   })
   const del = useMutation({
@@ -142,7 +151,12 @@ function EditableList<T extends { id: number }>({
 
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (editing && !save.isPending) save.mutate(editing)
+    if (!editing || save.isPending) return
+    const values = { ...editing.values } as Record<string, unknown>
+    for (const c of columns) {
+      if (c.type === 'number') values[c.key] = Number(values[c.key])
+    }
+    save.mutate({ id: editing.id, values: values as Omit<T, 'id'> })
   }
 
   return (
@@ -250,7 +264,7 @@ function EditableList<T extends { id: number }>({
                 onChange={(e) =>
                   setEditing({
                     ...editing,
-                    values: { ...editing.values, [c.key]: c.type === 'number' ? Number(e.target.value) : e.target.value },
+                    values: { ...editing.values, [c.key]: e.target.value },
                   })
                 }
               />
@@ -427,7 +441,14 @@ function RunForm() {
   if (stations.isError || trains.isError || existing.isError) {
     return <Alert kind="error">{errorMessage(stations.error ?? trains.error ?? existing.error)}</Alert>
   }
-  return <RunEditor stations={stations.data} trains={trains.data} existing={existing.data ?? null} />
+  return (
+    <RunEditor
+      key={existing.data ? `${existing.data.id}-${existing.data.stops.length}` : 'new'}
+      stations={stations.data}
+      trains={trains.data}
+      existing={existing.data ?? null}
+    />
+  )
 }
 
 const STOP_GRID = 'md:grid-cols-[2rem_minmax(0,1fr)_8.5rem_8.5rem_minmax(0,14rem)_2.75rem] md:gap-x-3'
@@ -509,6 +530,10 @@ function RunEditor({ stations, trains, existing }: { stations: Station[]; trains
 
   const done = () => {
     void qc.invalidateQueries({ queryKey: ['admin', 'schedules'] })
+    if (existing) {
+      void qc.invalidateQueries({ queryKey: ['admin', 'schedule', existing.id] })
+      void qc.invalidateQueries({ queryKey: ['schedule', existing.id] })
+    }
     void qc.invalidateQueries({ queryKey: ['journeys'] })
     navigate('/admin/runs')
   }
@@ -773,7 +798,7 @@ function TicketsAdmin() {
                     {t.user_email}
                   </td>
                   <td data-label="Booked" className="text-slate-600 md:whitespace-nowrap">
-                    {new Date(t.created_at.replace(' ', 'T')).toLocaleString()}
+                    {eventWhen(t.created_at)}
                   </td>
                 </tr>
               ))}
@@ -786,8 +811,8 @@ function TicketsAdmin() {
 }
 
 const eventWhen = (value: string) => {
-  const parsed = new Date(value.includes('T') ? value : value.replace(' ', 'T'))
-  return Number.isNaN(parsed.getTime()) ? value : parsed.toLocaleString()
+  const ms = parseServerInstant(value.includes('T') ? value : value.replace(' ', 'T'))
+  return Number.isNaN(ms) ? value : new Date(ms).toLocaleString()
 }
 
 function AuditAdmin() {

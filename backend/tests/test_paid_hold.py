@@ -301,6 +301,9 @@ def test_reconcile_is_503_only_when_stripe_cannot_be_checked(run, monkeypatch):
     def unreadable(*_args, **_kwargs):
         raise RuntimeError("stripe down")
 
+    import stripe
+
+    monkeypatch.setattr(stripe.checkout.Session, "list", unreadable)
     monkeypatch.setattr("app.paid_hold.retrieve_payment", unreadable)
     refused = run.client.post(f"/bookings/{ref}/reconcile", headers=run.headers)
     assert refused.status_code == 503, refused.text
@@ -323,7 +326,7 @@ def test_reconcile_still_accepts_a_paid_session_search_finds(run, monkeypatch):
     found = "cs_test_found"
     _install_retrieve(monkeypatch, run, booked, paid_ids={found})
 
-    def search(booking_ref: str) -> list[str]:
+    def search(booking_ref: str, created: int) -> list[str]:
         assert booking_ref == ref
         return [body["session_id"], found]
 
@@ -342,7 +345,7 @@ def test_reconcile_finds_a_paid_session_on_stripe_by_booking_ref(run, monkeypatc
     _clear_sessions(ref)
     found = "cs_test_found"
 
-    def search(booking_ref: str) -> list[str]:
+    def search(booking_ref: str, created: int) -> list[str]:
         assert booking_ref == ref
         return [found]
 
@@ -520,3 +523,41 @@ def _unchanged_view(booking_ref: str) -> dict:
         "refund_amount": row.refund_amount,
         "ticket": _ticket_status(booking_ref),
     }
+
+
+def test_recover_by_metadata_through_real_sdk_pagination(run, monkeypatch):
+    import json
+    from urllib.parse import parse_qs, urlsplit
+
+    import stripe
+
+    ref, _, booked = _checkout(run, monkeypatch)
+    _clear_sessions(ref)
+    _pay_session(monkeypatch, run, booked, "cs_matching")
+    pages = []
+
+    def request(self, method, url, *args, **kwargs):
+        parts = urlsplit(url)
+        assert method.lower() == "get" and parts.path == "/v1/checkout/sessions"
+        params = parse_qs(parts.query)
+        assert int(params["created[gte]"][0]) < int(params["created[lte]"][0])
+        pages.append(params.get("starting_after"))
+        more = len(pages) == 1
+        row = {"object": "checkout.session", "id": "cs_other" if more else "cs_matching",
+               "metadata": {"booking_ref": "RL-OTHER" if more else ref}}
+        return json.dumps({"object": "list", "data": [row], "has_more": more, "url": parts.path}), 200, {}
+
+    # Stub only HTTP. The pinned SDK must expose and execute the actual list/paging methods.
+    monkeypatch.setattr(stripe.RequestsClient, "request", request)
+    response = run.client.post(f"/bookings/{ref}/reconcile", headers=run.headers)
+    assert response.status_code == 200, response.text
+    assert pages == [None, ["cs_other"]]
+    assert _session_ids(ref) == ["cs_matching"]
+
+
+def test_demo_payment_refuses_existing_stripe_session(run, monkeypatch):
+    ref, _, _ = _checkout(run, monkeypatch)
+    monkeypatch.setattr(settings, "stripe_secret_key", "")
+    response = run.client.post(f"/bookings/{ref}/pay-mock", headers=run.headers)
+    assert response.status_code == 409
+    assert _ticket_status(ref) == "reserved"

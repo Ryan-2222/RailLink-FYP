@@ -5,16 +5,15 @@ import re
 from datetime import date, datetime
 from decimal import Decimal
 
-from fastapi import HTTPException, Response
+from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.chat.pending import PendingAction, pending_store
 from app.config import settings
-from app.idempotency import run_once
 from app.inventory import expire_reserved
 from app.models import Station, User, segment_fare
-from app.routers.bookings import _cancel_unpaid, _create, _owned_group, list_bookings
+from app.routers.bookings import _cancel_unpaid, _owned_group, list_bookings, reserve_booking
 from app.routers.me import list_passengers
 from app.routers.schedules import _load_schedule, seat_map, segments_between
 from app.schemas import MAX_PARTY, BookingIn, ChatCardOut
@@ -173,22 +172,30 @@ def list_my_bookings(db: Session, user: User) -> dict:
     return {"bookings": [_booking_summary(row) for row in rows]}
 
 
+def _ordered_legs(tickets) -> list:
+    ordered = sorted(tickets, key=lambda ticket: (ticket.board_stop.depart_at or datetime.min, ticket.id))
+    legs = []
+    for ticket in ordered:
+        if not legs or legs[-1].schedule_id != ticket.schedule_id or legs[-1].board_stop_id != ticket.board_stop_id:
+            legs.append(ticket)
+    return legs
+
+
 def _booking_summary(row) -> dict:
-    tickets = row.tickets
+    tickets = sorted(row.tickets, key=lambda ticket: (ticket.depart_at or datetime.min, ticket.id))
     first = tickets[0]
-    trains: list[str] = []
+    legs: dict[int, list] = {}
     for ticket in tickets:
-        if ticket.train_code not in trains:
-            trains.append(ticket.train_code)
+        legs.setdefault(ticket.schedule_id, []).append(ticket)
     return {
         "booking_ref": row.booking_ref,
         "status": row.status,
-        "train_code": " · ".join(trains),
+        "train_code": " · ".join(leg[0].train_code for leg in legs.values()),
         "service_date": first.service_date.isoformat(),
-        "origin": first.origin,
-        "destination": first.destination,
+        "origin": tickets[0].origin,
+        "destination": tickets[-1].destination,
         "seats": [ticket.seat_no for ticket in tickets],
-        "passengers": [ticket.passenger_name for ticket in tickets],
+        "passengers": [ticket.passenger_name for ticket in legs[first.schedule_id]],
         "hold_expires_at": row.hold_expires_at.isoformat(timespec="minutes") if row.hold_expires_at else None,
         "total_fare": f"{row.total_fare:.2f}",
     }
@@ -271,10 +278,14 @@ def prepare_hold(db: Session, user: User, args: HoldArgs, locale: str) -> dict:
 
 
 def _checkout_lines(tickets, locale: str) -> tuple[str, list[str]]:
-    first = tickets[0]
+    legs = _ordered_legs(tickets)
+    first = legs[0]
+    last = legs[-1]
     total = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
-    names = ", ".join(ticket.passenger_name for ticket in tickets)
-    route = f"{first.board_stop.station.name} → {first.alight_stop.station.name}"
+    names = ", ".join(dict.fromkeys(ticket.passenger_name for ticket in tickets))
+    route = f"{first.board_stop.station.name} → {last.alight_stop.station.name}"
+    if len(legs) > 1:
+        route = f"{route} (change at {first.alight_stop.station.name})"
     del locale
     lines = [
         f"Booking {first.booking_ref}",
@@ -321,12 +332,15 @@ def _cancel_block_reason(tickets) -> str | None:
 
 
 def _cancel_lines(tickets, locale: str) -> list[str]:
-    first = tickets[0]
+    legs = _ordered_legs(tickets)
+    first = legs[0]
+    last = legs[-1]
     total = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
-    route = f"{first.board_stop.station.name} → {first.alight_stop.station.name}"
+    route = f"{first.board_stop.station.name} → {last.alight_stop.station.name}"
+    trains = " · ".join(leg.schedule.train.code for leg in legs)
     when = (
-        f"{first.schedule.train.code} · {first.schedule.service_date.isoformat()}"
-        f" · {_clock(first.board_stop.depart_at)}–{_clock(first.alight_stop.arrive_at)}"
+        f"{trains} · {first.schedule.service_date.isoformat()}"
+        f" · {_clock(first.board_stop.depart_at)}–{_clock(last.alight_stop.arrive_at)}"
     )
     del locale
     who = [f"{ticket.passenger_name} · seat {ticket.seat_no}" for ticket in tickets]
@@ -361,18 +375,10 @@ def prepare_cancel(db: Session, user: User, args: CancelArgs, locale: str) -> di
     }
 
 
-def perform_hold(db: Session, user: User, action: PendingAction) -> dict:
+def perform_hold(db: Session, user: User, action: PendingAction, admission_token: str | None = None) -> dict:
     """Hold the seats on the confirmed card. The chat service sends the reservation email afterwards."""
     body = BookingIn.model_validate(action.payload)
-    response: Response = run_once(
-        db,
-        user,
-        action.idempotency_key,
-        "POST",
-        "/bookings",
-        body.model_dump(),
-        lambda: (201, _create(body, db, user).model_dump(mode="json")),
-    )
+    response = reserve_booking(body, db, user, action.idempotency_key, admission_token)
     payload = json.loads(bytes(response.body or b"") or b"{}")
     if response.status_code >= 400:
         detail = payload.get("detail") if isinstance(payload, dict) else None
@@ -387,7 +393,7 @@ def perform_cancel(db: Session, user: User, action: PendingAction) -> dict:
         raise HTTPException(400, "That booking cannot be cancelled from the chat.")
     # Same first step as POST /bookings/{ref}/cancel.
     expire_reserved(db)
-    booking = _cancel_unpaid(ref, db, user, allow_refund=False)
+    booking = _cancel_unpaid(ref, db, user, allow_refund=False, refund_captured=False)
     if booking.status != "cancelled":
         raise HTTPException(400, "That booking cannot be cancelled from the chat.")
     return {"booking_ref": booking.booking_ref, "status": booking.status}

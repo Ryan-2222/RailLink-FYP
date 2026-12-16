@@ -1,6 +1,7 @@
-"""Search cache, queued booking, and the waiting room, with Redis on localhost."""
+"""Search cache, queued booking and the waiting room on disposable Redis."""
 
 import json
+import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, timedelta
 
@@ -16,18 +17,28 @@ from app.models import Ticket
 from app.redis_client import RedisDown
 
 
+def _clear_queue_keys(client):
+    for pattern in ("waiting:*", "raillink:*", "search:*"):
+        keys = list(client.scan_iter(match=pattern))
+        if keys:
+            client.delete(*keys)
+
+
 @pytest.fixture
 def redis_up(monkeypatch):
-    monkeypatch.setattr(settings, "redis_url", "redis://127.0.0.1:6379/15")
+    url = os.getenv("TEST_REDIS_URL")
+    if not url:
+        pytest.skip("Use scripts/test-stack.py for Redis tests")
+    monkeypatch.setattr(settings, "redis_url", url.removesuffix("/0") + "/15")
     redis_client.reset()
     try:
         redis_client.call(lambda client: client.ping())
     except RedisDown:
-        pytest.skip("Redis is not running")
-    redis_client.call(lambda client: client.flushdb())
+        pytest.fail("The configured test Redis instance is not running")
+    redis_client.call(_clear_queue_keys)
     yield
     try:
-        redis_client.call(lambda client: client.flushdb())
+        redis_client.call(_clear_queue_keys)
     except RedisDown:
         pass
     redis_client.reset()
@@ -65,6 +76,26 @@ def _search(run):
             "date": day,
         },
     )
+
+
+def test_train_edits_refresh_cached_search(run, redis_up):
+    from test_booking_flow import _admin
+
+    admin = _admin(run)
+    path = f"/admin/trains/{run.train_id}"
+    original = _search(run).json()[0]
+    assert _search(run).headers["x-search-cache"] == "hit"
+    code = "X" + original["train_code"][1:]
+    updated = admin.put(path, json={"code": code, "capacity": 8, "business_rows": 0})
+    assert updated.status_code == 200, updated.text
+    try:
+        fresh = _search(run)
+        assert fresh.headers["x-search-cache"] == "miss"
+        assert fresh.json()[0]["train_code"] == code
+        assert fresh.json()[0]["remaining_seats"] == 8
+    finally:
+        restored = admin.put(path, json={"code": original["train_code"], "capacity": 4, "business_rows": 0})
+        assert restored.status_code == 200, restored.text
 
 
 def test_search_cache_drops_when_a_seat_is_taken(run, redis_up):
@@ -281,3 +312,55 @@ def test_queue_flag_off_does_not_use_redis_for_a_normal_booking(run):
         json=_body(run, "01A"),
     )
     assert response.status_code == 201, response.text
+
+
+@pytest.mark.parametrize("queued", [False, True])
+def test_an_old_replay_does_not_release_a_fresh_admission(run, redis_up, monkeypatch, queued):
+    monkeypatch.setattr(settings, "waiting_room_enabled", True)
+    monkeypatch.setattr(settings, "async_booking_enabled", queued)
+
+    def join():
+        return run.client.post("/waiting-room/join", headers=run.headers).json()["token"]
+
+    original = {**run.headers, "Idempotency-Key": "old", "X-Admission-Token": join()}
+    path = "/bookings/queue" if queued else "/bookings"
+    for attempt in range(2):
+        result = run.client.post(path, headers=original, json=_body(run))
+        if queued:
+            assert result.status_code == 202
+            assert process_batch("replay-test", block_ms=1) == 1
+            assert load_job(result.json()["job_id"])["status"] == "confirmed"
+        else:
+            assert result.status_code == 201
+            assert (result.headers.get("Idempotent-Replayed") == "true") == bool(attempt)
+        if not attempt:
+            fresh = join()
+    assert _count(run.schedule_id) == 1
+    result = run.client.post("/bookings", json=_body(run, "01B"), headers={
+        **run.headers, "Idempotency-Key": "fresh", "X-Admission-Token": fresh,
+    })
+    assert result.status_code == 201, result.text
+
+
+@pytest.mark.parametrize("typed", [False, True])
+def test_chat_hold_requires_admission_and_updates_inventory(run, redis_up, monkeypatch, typed):
+    from app.chat.pending import pending_store
+
+    monkeypatch.setattr(settings, "waiting_room_enabled", True)
+    before = _search(run).json()[0]["remaining_seats"]
+    assert _search(run).headers["x-search-cache"] == "hit"
+    action = pending_store.stage(run.user_id, "hold", _body(run), [], "en")
+    path = "/chat" if typed else "/chat/confirm"
+    data = {"messages": [{"role": "user", "content": "yes"}]} if typed else {"action_id": action.action_id}
+    refused = run.client.post(path, json=data, headers=run.headers)
+    assert refused.status_code == 403, refused.text
+    assert _count(run.schedule_id) == 0
+    token = run.client.post("/waiting-room/join", headers=run.headers).json()["token"]
+    headers = {**run.headers, "X-Admission-Token": token}
+    held = run.client.post(path, json=data, headers=headers)
+    assert held.status_code == 200, held.text
+    assert held.json()["booking_ref"]
+    after = _search(run)
+    assert after.headers["x-search-cache"] == "miss"
+    assert after.json()[0]["remaining_seats"] == before - 1
+    assert run.client.post("/bookings", json=_body(run, "01B"), headers=headers).status_code == 403

@@ -35,7 +35,10 @@ def send_email(
             smtp.login(settings.smtp_username, settings.smtp_password)
         smtp.send_message(message)
     finally:
-        smtp.quit()
+        try:
+            smtp.quit()
+        except smtplib.SMTPException:
+            smtp.close()
 
 
 def build_message(

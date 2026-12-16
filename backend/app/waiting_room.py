@@ -66,6 +66,10 @@ def enter_queue(user_id: int) -> None:
     """Take the next place. Joining again does not move the person back."""
 
     def op(client):
+        now = int(time.time())
+        client.zremrangebyscore(ACTIVE, "-inf", now)
+        if client.zscore(ACTIVE, str(user_id)) is not None:
+            return
         place = client.incr(SEQUENCE)
         client.zadd(QUEUE, {str(user_id): place}, nx=True)
 

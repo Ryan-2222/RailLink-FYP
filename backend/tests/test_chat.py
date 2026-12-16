@@ -1521,3 +1521,44 @@ def test_a_cancel_card_cannot_be_started_twice():
     assert pending_store.try_start(action) == "started"
     pending_store.mark_done(action, {"booking_ref": "RL-ABC123", "status": "cancelled"})
     assert pending_store.try_start(action) == "done"
+
+
+def test_declining_cannot_win_after_hold_confirmation_starts(run, monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    from app.chat import service
+    from app.chat.pending import pending_store
+
+    claimed, resume = Event(), Event()
+    original = service.perform_hold
+
+    def blocked(*args):
+        claimed.set()
+        assert resume.wait(10)
+        return original(*args)
+
+    monkeypatch.setattr(service, "perform_hold", blocked)
+    action = pending_store.stage(run.user_id, "hold", {
+        "schedule_id": run.schedule_id,
+        "board_station_id": run.station["A"],
+        "alight_station_id": run.station["C"],
+        "seat_nos": ["01A"],
+        "passenger_names": ["Ada Lovelace"],
+    }, [], "en")
+    data = {"action_id": action.action_id}
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        confirmation = pool.submit(run.client.post, "/chat/confirm", json=data, headers=run.headers)
+        try:
+            assert claimed.wait(5)
+            assert run.client.post("/chat/decline", json=data, headers=run.headers).status_code == 409
+            no = {"messages": [{"role": "user", "content": "no"}]}
+            assert run.client.post("/chat", json=no, headers=run.headers).status_code == 409
+        finally:
+            resume.set()
+        confirmed = confirmation.result(timeout=10)
+    assert confirmed.status_code == 200, confirmed.text
+    assert run.client.post("/chat/decline", json=data, headers=run.headers).status_code == 409
+    replay = run.client.post("/chat/confirm", json=data, headers=run.headers)
+    assert replay.json()["booking_ref"] == confirmed.json()["booking_ref"]
+    assert len(run.client.get("/bookings", headers=run.headers).json()) == 1

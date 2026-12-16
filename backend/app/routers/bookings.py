@@ -9,18 +9,19 @@ from fastapi import APIRouter, Body, Depends, Header, HTTPException, Response, s
 from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, joinedload
 
-from app.audit import CANCELLED, HELD, PAID, record_booking_event, seats_phrase
+from app.audit import CANCELLED, DUPLICATE_REFUNDED, HELD, PAID, record_booking_event, seats_phrase
 from app.booking_queue import enqueue, load_job
-from app.clock import db_now
+from app.clock import db_now, departure_utc
 from app.config import settings
 from app.db import get_db
 from app.deps import get_current_user
-from app.idempotency import KEY_HEADER, run_once
+from app.idempotency import KEY_HEADER, has_record, run_once
 from app.inventory import expire_reserved, overlaps_segment, taken_seats
 from app.journeys import wait_ok
 from app.models import (
     ACTIVE_TICKET_STATUSES,
     Booking,
+    DuplicateRefund,
     Schedule,
     ScheduleStop,
     Ticket,
@@ -82,7 +83,7 @@ def _departure(tickets: list[Ticket]) -> datetime | None:
         depart = ticket.board_stop.depart_at
         if depart is None:
             return None
-        moments.append(_as_utc_naive(depart))
+        moments.append(departure_utc(depart))
     return min(moments) if moments else None
 
 
@@ -198,10 +199,17 @@ def _send_hold_email(response: Response) -> None:
         deliver_booking_email(ref, "reserved")
 
 
-def _open_for_booking(db: Session, user: User, admission_token: str | None) -> None:
+def _open_for_booking(
+    db: Session,
+    user: User,
+    admission_token: str | None,
+    idempotency_key: str | None = None,
+) -> None:
     # expire_reserved commits, so it must run before the idempotency claim,
     # which needs to be the transaction that the work then continues.
     expire_reserved(db)
+    if has_record(db, user, idempotency_key):
+        return
     require_admission(user.id, admission_token)
 
 
@@ -215,7 +223,7 @@ def _schedule_ids(body: BookingIn) -> list[int]:
 
 
 def _remember_sale(response: Response, schedule_ids: list[int], user_id: int) -> Response:
-    if response.status_code == 201:
+    if response.status_code == 201 and response.headers.get("Idempotent-Replayed") != "true":
         invalidate_schedules(schedule_ids)
         release(user_id)
     return response
@@ -229,17 +237,25 @@ def create_booking(
     idempotency_key: str | None = Header(default=None, alias=KEY_HEADER),
     admission_token: str | None = Header(default=None, alias="X-Admission-Token"),
 ) -> Response:
-    _open_for_booking(db, user, admission_token)
+    response = reserve_booking(body, db, user, idempotency_key, admission_token)
+    _send_hold_email(response)
+    return response
+
+
+def reserve_booking(
+    body: BookingIn, db: Session, user: User, idempotency_key: str | None, admission_token: str | None,
+) -> Response:
+    """Both chat and direct reservations consume admission only on a new sale."""
+    _open_for_booking(db, user, admission_token, idempotency_key)
     response = run_once(
         db,
         user,
         idempotency_key,
         "POST",
         "/bookings",
-        body.model_dump(exclude_none=True),
+        body.model_dump(mode="json", exclude_none=True),
         lambda: (status.HTTP_201_CREATED, _create(body, db, user).model_dump(mode="json")),
     )
-    _send_hold_email(response)
     return _remember_sale(response, _schedule_ids(body), user.id)
 
 
@@ -262,8 +278,8 @@ def queue_booking(
             status.HTTP_400_BAD_REQUEST,
             f"{KEY_HEADER} must be 1 to 64 characters",
         )
-    _open_for_booking(db, user, admission_token)
-    payload = body.model_dump(mode="json")
+    _open_for_booking(db, user, admission_token, idempotency_key)
+    payload = body.model_dump(mode="json", exclude_none=True)
     try:
         fields = enqueue(user.id, payload, idempotency_key)
     except RedisDown:
@@ -419,11 +435,21 @@ def _check_connection(first: _Leg, second: _Leg) -> None:
         )
 
 
-def _lock_schedules(db: Session, legs: list[_Leg]) -> None:
+def _lock_schedules(db: Session, schedule_ids: list[int]) -> None:
     # Lower schedule id first. Two bookings that share a train then queue,
     # instead of each holding the other's train and waiting forever.
-    for schedule_id in sorted({leg.schedule.id for leg in legs}):
-        db.query(Schedule.id).filter(Schedule.id == schedule_id).with_for_update().one()
+    for schedule_id in sorted(set(schedule_ids)):
+        if db.query(Schedule.id).filter(Schedule.id == schedule_id).with_for_update().first() is None:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
+
+
+def _boarding_closed(departure: datetime | None, db: Session) -> bool:
+    return departure is None or departure <= _as_utc_naive(db_now(db))
+
+
+def _require_boarding(departure: datetime | None, db: Session) -> None:
+    if _boarding_closed(departure, db):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Boarding has closed for this train")
 
 
 def _reject_if_taken(db: Session, leg: _Leg, mention_train: bool) -> None:
@@ -455,13 +481,15 @@ def _reject_if_taken(db: Session, leg: _Leg, mention_train: bool) -> None:
 
 def _create(body: BookingIn, db: Session, user: User) -> BookingOut:
     names = [name.strip() or "Passenger" for name in body.passenger_names]
-    legs = [_prepare_leg(db, spec, names) for spec in _leg_specs(body)]
+    specs = _leg_specs(body)
+    _lock_schedules(db, [spec[0] for spec in specs])
+    legs = [_prepare_leg(db, spec, names) for spec in specs]
     if len(legs) == 2:
         _check_connection(legs[0], legs[1])
 
     # Check overlap after the locks. Nothing is inserted until every leg is free.
-    _lock_schedules(db, legs)
     for leg in legs:
+        _require_boarding(departure_utc(leg.board.depart_at) if leg.board.depart_at else None, db)
         _reject_if_taken(db, leg, mention_train=len(legs) > 1)
 
     ref = _booking_ref()
@@ -526,6 +554,10 @@ def list_bookings(
     ]
 
 
+def _mock_enabled() -> bool:
+    return settings.mock_payment_enabled and not settings.stripe_secret_key.strip()
+
+
 @router.post("/{booking_ref}/pay-mock", response_model=BookingOut)
 def pay_mock(
     booking_ref: str,
@@ -533,9 +565,10 @@ def pay_mock(
     user: User = Depends(get_current_user),
     idempotency_key: str | None = Header(default=None, alias=KEY_HEADER),
 ) -> Response:
+    if not _mock_enabled():
+        raise HTTPException(403, "Demo payment is disabled")
     expire_reserved(db)
-    # pay-mock is the seat-test stand-in. It does not confirm a Stripe payment,
-    # so it does not send the paid email.
+    # A demo payment has no Stripe confirmation or paid email.
     return run_once(
         db,
         user,
@@ -543,7 +576,7 @@ def pay_mock(
         "POST",
         f"/bookings/{booking_ref}/pay-mock",
         {"booking_ref": booking_ref},
-        lambda: (status.HTTP_200_OK, _pay(booking_ref, db, user).model_dump(mode="json")),
+        lambda: (status.HTTP_200_OK, _pay(booking_ref, db, user, mock=True).model_dump(mode="json")),
     )
 
 
@@ -559,6 +592,14 @@ def fulfill_checkout(db: Session, payment: CheckoutPayment) -> BookingOut:
     tickets = _owned_group(db, payment.booking_ref, user)
     # Tickets first, then the booking row. Cancel locks in the same order.
     booking = _load_booking(db, payment.booking_ref, user, lock=True)
+    if booking and booking.payment_intent_id and payment.payment_intent:
+        if booking.payment_intent_id != payment.payment_intent:
+            _release_unusable_charge(
+                db, tickets, booking, payment, "The duplicate test charge for this booking was refunded.",
+                duplicate=True,
+            )
+        if all(ticket.status == "cancelled" for ticket in tickets) and booking.refund_id:
+            raise HTTPException(409, "This booking was cancelled and the test charge was refunded.")
     if payment.currency != "hkd" or amount_cents(tickets) != payment.amount_total:
         _release_unusable_charge(
             db,
@@ -574,6 +615,10 @@ def fulfill_checkout(db: Session, payment: CheckoutPayment) -> BookingOut:
             booking,
             payment,
             "The hold ended before payment finished, so the test charge was refunded.",
+        )
+    if any(t.status == "reserved" for t in tickets) and _boarding_closed(_departure(tickets), db):
+        _release_unusable_charge(
+            db, tickets, booking, payment, "Boarding closed before payment completed. The test charge was refunded.",
         )
     if booking is not None and payment.payment_intent and not booking.payment_intent_id:
         booking.payment_intent_id = payment.payment_intent
@@ -592,6 +637,8 @@ def _release_unusable_charge(
     booking: Booking | None,
     payment: CheckoutPayment,
     message: str,
+    *,
+    duplicate: bool = False,
 ) -> None:
     """Refund a charge that will not become a ticket, and always raise."""
     if not payment.payment_intent:
@@ -600,10 +647,12 @@ def _release_unusable_charge(
             status.HTTP_502_BAD_GATEWAY,
             "The charge could not be refunded, so the booking was left unchanged.",
         )
+    if duplicate and db.get(DuplicateRefund, payment.payment_intent) is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, message)
     try:
         refund_id = refund_payment(
             payment.payment_intent,
-            idempotency_key=f"refund-hold-{payment.booking_ref}",
+            idempotency_key=f"refund-hold-{payment.payment_intent}",
         )
     except HTTPException:
         db.rollback()
@@ -621,12 +670,25 @@ def _release_unusable_charge(
             status.HTTP_502_BAD_GATEWAY,
             "The refund could not be issued. The booking was left unchanged.",
         )
+    if duplicate and booking is not None:
+        db.add(DuplicateRefund(
+            booking_id=booking.id, payment_intent_id=payment.payment_intent, refund_id=refund_id,
+        ))
+        record_booking_event(
+            db, booking_ref=payment.booking_ref, event=DUPLICATE_REFUNDED,
+            detail="Refunded an extra checkout charge", actor_user_id=None,
+        )
+        db.commit()
+        raise HTTPException(status.HTTP_409_CONFLICT, message)
     recorded = False
     if booking is not None and payment.payment_intent and not booking.payment_intent_id:
         booking.payment_intent_id = payment.payment_intent
     if booking is not None and not booking.refund_id:
         booking.refund_id = refund_id
-        booking.refund_amount = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
+        if payment.amount_total > 0:
+            booking.refund_amount = (Decimal(payment.amount_total) / Decimal(100)).quantize(Decimal("0.01"))
+        else:
+            booking.refund_amount = sum((Decimal(ticket.fare) for ticket in tickets), Decimal("0.00"))
         recorded = True
     released = [ticket.seat_no for ticket in tickets if ticket.status == "reserved"]
     for ticket in tickets:
@@ -692,6 +754,12 @@ def checkout(
     user_id = user.id
     booking = _load_booking(db, booking_ref, user, lock=True)
     existing_ids = session_ids_of(booking)
+    if _mock_enabled() and not existing_ids and booking is not None and not booking.payment_intent_id:
+        _require_boarding(_departure(tickets), db)
+        raise HTTPException(503, {
+            "code": "mock_checkout_available",
+            "message": "This demo server accepts test checkout without a card.",
+        })
     # Stripe is slow. Do not hold the seat locks while it runs.
     db.rollback()
 
@@ -722,6 +790,7 @@ def checkout(
     user = db.get(User, user_id)
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found")
+    _require_boarding(_departure(tickets), db)
     started = create_checkout(tickets, user, idempotency_key, return_base)
     booking = _load_booking(db, booking_ref, user, lock=True)
     if booking is None:
@@ -784,6 +853,8 @@ def _reconcile_booking(db: Session, user: User, booking_ref: str) -> BookingOut:
     if all(ticket.status == "paid" for ticket in tickets):
         return _with_preview(db, tickets, booking)
     ids = session_ids_of(booking)
+    created_at = booking.created_at if booking else min(t.created_at for t in tickets)
+    created = int(created_at.replace(tzinfo=timezone.utc).timestamp())
     db.rollback()
 
     payment: CheckoutPayment | None = None
@@ -796,7 +867,7 @@ def _reconcile_booking(db: Session, user: User, booking_ref: str) -> BookingOut:
             raise _stripe_unavailable() from None
     if payment is None:
         try:
-            extra = [session_id for session_id in search_sessions(booking_ref) if session_id not in ids]
+            extra = [session_id for session_id in search_sessions(booking_ref, created) if session_id not in ids]
         except StripeSearchFailed:
             if not stored_checked:
                 raise _stripe_unavailable() from None
@@ -825,12 +896,17 @@ def _reconcile_booking(db: Session, user: User, booking_ref: str) -> BookingOut:
     return fulfill_checkout(db, payment)
 
 
-def _pay(booking_ref: str, db: Session, user: User) -> BookingOut:
+def _pay(booking_ref: str, db: Session, user: User, *, mock: bool = False) -> BookingOut:
     tickets = _owned_group(db, booking_ref, user)
     if any(t.status == "cancelled" for t in tickets):
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Cannot pay a cancelled booking")
     pending = [ticket for ticket in tickets if ticket.status == "reserved"]
     if pending:
+        if mock:
+            booking = _load_booking(db, booking_ref, user, lock=True)
+            if booking is None or session_ids_of(booking) or booking.payment_intent_id:
+                raise HTTPException(409, "Check the existing Stripe payment before continuing")
+            _require_boarding(_departure(tickets), db)
         for ticket in pending:
             ticket.status = "paid"
         record_booking_event(
@@ -1037,7 +1113,7 @@ def _refund_captured(db: Session, booking_ref: str, user: User, payment: Checkou
         try:
             refund_id = refund_payment(
                 payment.payment_intent,
-                idempotency_key=f"refund-hold-{booking.booking_ref}",
+                idempotency_key=f"refund-hold-{payment.payment_intent}",
             )
         except HTTPException:
             db.rollback()
@@ -1104,32 +1180,32 @@ def _refund_paid(db: Session, tickets: list[Ticket], booking: Booking | None) ->
     amount, _percent, reason = _preview(tickets, booking, now)
     if amount is None or booking is None:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, reason or "This booking cannot be refunded")
-    # A retry after a crash finds the id already stored and does not charge Stripe again.
-    if not booking.refund_id:
-        try:
-            refund_id = refund_payment(
-                booking.payment_intent_id or "",
-                amount_cents=to_cents(amount),
-                idempotency_key=f"refund-{booking.booking_ref}",
-            )
-        except HTTPException:
-            db.rollback()
-            raise
-        except Exception:
-            db.rollback()
-            log.exception("Refund failed for %s", booking.booking_ref)
-            raise HTTPException(
-                status.HTTP_502_BAD_GATEWAY,
-                "The refund could not be issued. The booking is still paid.",
-            ) from None
-        if not refund_id:
-            db.rollback()
-            raise HTTPException(
-                status.HTTP_502_BAD_GATEWAY,
-                "The refund could not be issued. The booking is still paid.",
-            )
-        booking.refund_id = refund_id
-        booking.refund_amount = amount
+    # Only a cancelled ticket proves the original was refunded. Older paid
+    # bookings can have a refund id from a duplicate checkout.
+    try:
+        refund_id = refund_payment(
+            booking.payment_intent_id or "",
+            amount_cents=to_cents(amount),
+            idempotency_key=f"refund-{booking.booking_ref}",
+        )
+    except HTTPException:
+        db.rollback()
+        raise
+    except Exception:
+        db.rollback()
+        log.exception("Refund failed for %s", booking.booking_ref)
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "The refund could not be issued. The booking is still paid.",
+        ) from None
+    if not refund_id:
+        db.rollback()
+        raise HTTPException(
+            status.HTTP_502_BAD_GATEWAY,
+            "The refund could not be issued. The booking is still paid.",
+        )
+    booking.refund_id = refund_id
+    booking.refund_amount = amount
     released = [ticket.seat_no for ticket in tickets if ticket.status == "paid"]
     _release_paid(tickets)
     if released:

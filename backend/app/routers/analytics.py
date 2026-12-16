@@ -3,7 +3,8 @@ from datetime import date, timedelta
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.orm import Session
 
-from app.analytics import build_analytics, utc_today
+from app.analytics import build_analytics
+from app.clock import database_today
 from app.db import get_db
 from app.deps import require_admin
 from app.models import User
@@ -38,9 +39,9 @@ def _window(db: Session, from_date: date | None, to_date: date | None) -> tuple[
     if from_date is not None and to_date is not None:
         return from_date, to_date
     if from_date is None and to_date is None:
-        start = utc_today(db)
+        start = database_today(db)
         return start, start + timedelta(days=6)
     if from_date is None:
-        end = to_date or utc_today(db)
+        end = to_date or database_today(db)
         return end - timedelta(days=6), end
     return from_date, from_date + timedelta(days=6)

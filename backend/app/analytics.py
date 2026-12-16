@@ -125,12 +125,6 @@ GROUP BY t.status
 """
 
 
-def utc_today(db: Session) -> date:
-    """The database clock's calendar day, which the app treats as UTC."""
-    value = db.execute(text("SELECT UTC_DATE()")).scalar()
-    return _as_date(value)
-
-
 def build_analytics(db: Session, from_date: date, to_date: date) -> AnalyticsOut:
     # A Session commit releases its connection. The four reads share one
     # connection taken from the same pool, then that connection is closed.

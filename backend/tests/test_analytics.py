@@ -133,12 +133,18 @@ def test_a_backwards_range_is_rejected(run):
     assert response.status_code == 400, response.text
 
 
-def test_the_default_window_is_seven_days(run):
+def test_default_window_starts_on_hong_kong_service_date(run, monkeypatch):
+    from datetime import datetime, timezone
+
+    # 16:05 UTC is five minutes into the next timetable day.
+    boundary = datetime(2026, 12, 31, 16, 5, tzinfo=timezone.utc)
+    monkeypatch.setattr("app.clock.db_now", lambda db: boundary)
     admin = _admin(run)
     response = admin["client"].get("/admin/analytics", headers=admin["headers"])
     assert response.status_code == 200, response.text
     start = date.fromisoformat(response.json()["from_date"])
     end = date.fromisoformat(response.json()["to_date"])
+    assert start == date(2027, 1, 1)
     assert (end - start).days == 6
 
 

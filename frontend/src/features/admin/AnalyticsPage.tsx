@@ -22,7 +22,7 @@ export function AnalyticsPage() {
   usePageTitle('Admin · Analytics')
   const [fromDate, setFromDate] = useState(todayIso())
   const [toDate, setToDate] = useState(addDays(todayIso(), 6))
-  const reversed = fromDate > toDate
+  const reversed = Boolean(fromDate && toDate && fromDate > toDate)
 
   const report = useQuery({
     queryKey: ['admin', 'analytics', fromDate, toDate],

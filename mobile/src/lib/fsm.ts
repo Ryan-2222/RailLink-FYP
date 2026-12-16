@@ -32,7 +32,7 @@ export function useMachine<S extends string, C, E extends { type: string }>(
   }, [])
 
   const send = useCallback(
-    (event: E): boolean => {
+    function send(event: E): boolean {
       if (!mounted.current) return false
       const previous = current.current
       const next = machine.transition(previous, event)

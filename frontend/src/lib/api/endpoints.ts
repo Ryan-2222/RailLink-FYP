@@ -1,7 +1,7 @@
 import { request, requestTimed } from './client'
 import { admission } from '../admission'
 import { syncServerClock as syncClock } from '../../../../shared/src/clockSync.ts'
-import { createApi } from '../../../../shared/src/endpoints.ts'
+import { chatBody, createApi } from '../../../../shared/src/endpoints.ts'
 import type {
   AdminTicket,
   Analytics,
@@ -24,8 +24,8 @@ import type {
 
 const core = createApi(request, requestTimed)
 
-function bookingHeaders(idempotencyKey: string): Record<string, string> {
-  const headers: Record<string, string> = { 'Idempotency-Key': idempotencyKey }
+function bookingHeaders(idempotencyKey?: string): Record<string, string> {
+  const headers: Record<string, string> = idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}
   const token = admission.get()
   if (token) headers['X-Admission-Token'] = token
   return headers
@@ -77,12 +77,12 @@ export const api = {
 
   /** Matches nginx proxy_read_timeout. The API stops the tool loop before this. */
   chat: (messages: ChatTurn[]) =>
-    request<ChatReply>('/chat', { method: 'POST', body: { messages }, timeoutMs: 120_000 }),
+    request<ChatReply>('/chat', { method: 'POST', headers: bookingHeaders(), body: chatBody(messages), timeoutMs: 120_000 }),
   confirmChat: (actionId: string) =>
-    request<ChatReply>('/chat/confirm', { method: 'POST', body: { action_id: actionId }, timeoutMs: 120_000 }),
+    request<ChatReply>('/chat/confirm', { method: 'POST', headers: bookingHeaders(), body: { action_id: actionId }, timeoutMs: 120_000 }),
   declineChat: (actionId: string) =>
     request<ChatReply>('/chat/decline', { method: 'POST', body: { action_id: actionId } }),
-  /** Used when the Stripe sandbox key is not configured. */
+  /** Only offered when the server explicitly enables demo payments. */
   payMock: (ref: string) =>
     request<Booking>(`/bookings/${encodeURIComponent(ref)}/pay-mock`, { method: 'POST' }),
 

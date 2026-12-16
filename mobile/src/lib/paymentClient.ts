@@ -11,7 +11,6 @@ import {
 } from '@/lib/paymentRecovery'
 import { keys, queryClient } from '@/lib/queryClient'
 import type { Booking } from '@/lib/rail'
-import { walletStore } from '@/lib/wallet'
 
 export function readPaymentFailure(error: unknown): Failure {
   if (isOfflineError(error)) return { offline: true }
@@ -20,17 +19,16 @@ export function readPaymentFailure(error: unknown): Failure {
   return { status: 0, message: 'Something went wrong' }
 }
 
-/** Saves a paid booking. Returns false when the server did not say it was paid. */
+/** Updates the current order list after payment. Returns false when the server did not say it was paid. */
 export function adoptPaidBooking(booking: Booking, userId: number): boolean {
   if (booking.status !== 'paid') return false
   queryClient.setQueryData<Booking[]>(keys.bookings(userId), (list) =>
     list?.map((item) => (item.booking_ref === booking.booking_ref ? booking : item)) ?? [booking],
   )
-  walletStore.saveBooking(booking, userId)
   holdStore.remove(booking.booking_ref)
   void checkoutSessions.forget(booking.booking_ref)
   void queryClient.invalidateQueries({ queryKey: ['bookings'] })
-  void queryClient.invalidateQueries({ queryKey: ['search'] })
+  void queryClient.invalidateQueries({ queryKey: keys.searchRoot })
   void queryClient.invalidateQueries({ queryKey: ['seats'] })
   return true
 }

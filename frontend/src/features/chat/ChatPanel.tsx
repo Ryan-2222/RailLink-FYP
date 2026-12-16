@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/lib/api/endpoints'
 import type { ChatCard, ChatHold, ChatReply, ChatTurn } from '@/lib/api/types'
-import { errorMessage } from '@/lib/api/client'
+import { ApiError, errorMessage } from '@/lib/api/client'
 import { useSession } from '@/lib/auth'
 import { holdStore, parseServerInstant } from '@/lib/holds'
 import { ChatIcon, XIcon } from '@/components/icons'
@@ -32,8 +32,14 @@ export function ChatPanel({
   const bottomRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    if (open) inputRef.current?.focus()
-  }, [open])
+    if (!open) return
+    inputRef.current?.focus()
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [open, setOpen])
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ block: 'end' })
@@ -54,9 +60,9 @@ export function ChatPanel({
       // opening checkout, or that page thinks the booking belongs to someone else.
       await qc.invalidateQueries({ queryKey: ['bookings'] }).catch(() => undefined)
     }
-    if (released) {
-      await qc.invalidateQueries({ queryKey: ['search'] }).catch(() => undefined)
-      await qc.invalidateQueries({ queryKey: ['seats'] }).catch(() => undefined)
+    if (reply.hold || released) {
+      void qc.invalidateQueries({ queryKey: ['journeys'] })
+      void qc.invalidateQueries({ queryKey: ['seats'] })
     }
     if (next) {
       setOpen(false)
@@ -67,7 +73,8 @@ export function ChatPanel({
   const send = async (text: string) => {
     const trimmed = text.trim()
     if (!trimmed || busy) return
-    const next = [...messages, { role: 'user' as const, content: trimmed }]
+    const prior = messages
+    const next = [...prior, { role: 'user' as const, content: trimmed }]
     setMessages(next)
     setDraft('')
     setBusy(true)
@@ -75,6 +82,8 @@ export function ChatPanel({
     try {
       await apply(await api.chat(next))
     } catch (caught) {
+      setMessages(prior)
+      setDraft(trimmed)
       setError(errorMessage(caught))
     } finally {
       setBusy(false)
@@ -88,6 +97,9 @@ export function ChatPanel({
     try {
       await apply(await api.confirmChat(card.action_id))
     } catch (caught) {
+      if (caught instanceof ApiError && (caught.status === 404 || caught.status === 409)) {
+        setCard(null)
+      }
       setError(errorMessage(caught))
     } finally {
       setBusy(false)
@@ -101,6 +113,9 @@ export function ChatPanel({
     try {
       await apply(await api.declineChat(card.action_id))
     } catch (caught) {
+      if (caught instanceof ApiError && (caught.status === 404 || caught.status === 409)) {
+        setCard(null)
+      }
       setError(errorMessage(caught))
     } finally {
       setBusy(false)

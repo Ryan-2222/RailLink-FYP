@@ -27,7 +27,6 @@ import { keys, queryClient } from '@/lib/queryClient'
 import { tripFromTickets } from '@/lib/journeys'
 import { stationLabel } from '@/lib/stations'
 import { checkoutMachine, formatMoney, initialCheckout, journeyOf, parseCheckoutReturn, parseServerInstant, returnBaseFrom, type Booking } from '@/lib/rail'
-import { walletStore } from '@/lib/wallet'
 import { colors } from '@/lib/theme'
 
 WebBrowser.maybeCompleteAuthSession()
@@ -47,12 +46,27 @@ export default function CheckoutScreen() {
   const session = useSession()
   const bookings = useBookings()
   const booking = bookings.data?.find((item) => item.booking_ref === ref)
+  const refetchBookings = bookings.refetch
   const next = sessionId ? `/checkout/${ref}?session_id=${encodeURIComponent(sessionId)}` : `/checkout/${ref}`
+
+  useEffect(() => {
+    if (!session || booking) return
+    void refetchBookings().catch(() => undefined)
+  }, [booking, ref, session, refetchBookings])
 
   if (!session) {
     return <RedirectToLogin next={next} />
   }
-  if (bookings.isPending) return <Loading label="Loading booking" />
+  if (bookings.isPending || (!booking && (bookings.isFetching || !bookings.isFetchedAfterMount))) {
+    return <Loading label="Loading booking" />
+  }
+  if (!booking && bookings.isError) {
+    return (
+      <View style={styles.page}>
+        <Alert title="Could not load this booking">{errorMessage(bookings.error)}</Alert>
+      </View>
+    )
+  }
   if (!booking) {
     return (
       <View style={styles.page}>
@@ -85,20 +99,19 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
 
   useEffect(() => {
     if (booking.status !== 'paid') return
-    walletStore.saveBooking(booking, userId)
     holdStore.remove(booking.booking_ref)
-  }, [booking, userId])
+  }, [booking])
 
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ['bookings'] })
-    void queryClient.invalidateQueries({ queryKey: ['search'] })
+    void queryClient.invalidateQueries({ queryKey: keys.searchRoot })
     void queryClient.invalidateQueries({ queryKey: ['seats'] })
   }
 
   const [state, send] = useMachine(
     checkoutMachine,
     () => {
-      const initial = initialCheckout(booking.booking_ref, gone)
+      const initial = initialCheckout(booking.booking_ref, gone, Boolean(sessionId))
       return alreadyPaid ? { ...initial, value: 'paid' as const } : initial
     },
     {
@@ -233,10 +246,11 @@ function Checkout({ booking, sessionId, userId }: { booking: Booking; sessionId:
   const trip = tripFromTickets(booking.tickets)
 
   if (value === 'paid' || booking.status === 'paid') {
+    if (!online) return <Alert tone="ok" title="Payment complete">Reconnect to view your tickets.</Alert>
     return (
       <ScrollView contentContainerStyle={styles.page}>
         <Alert tone="ok" title="Payment complete">
-          {booking.booking_ref}. Your tickets are saved on this device and open without a connection at the gate.
+          {booking.booking_ref}. Stay signed in and online to show your tickets at the gate.
         </Alert>
         {booking.tickets.map((ticket) => (
           <Button

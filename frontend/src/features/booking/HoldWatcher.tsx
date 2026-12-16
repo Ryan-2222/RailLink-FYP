@@ -4,8 +4,9 @@ import { Link, useLocation, useNavigate } from 'react-router'
 import { ApiError } from '@/lib/api/client'
 import { api } from '@/lib/api/endpoints'
 import { useSession } from '@/lib/auth'
-import { bookingHoldExpiresAt, holdStore, useHolds, type Hold } from '@/lib/holds'
+import { bookingHoldExpiresAt, holdStore, journeyFromTickets, useHolds, type Hold } from '@/lib/holds'
 import { holdReleasePlan } from '../../../../shared/src/holds.ts'
+import { serverClock } from '@/lib/serverClock'
 import { useServerNow } from '@/lib/hooks'
 import { useBookings } from '@/lib/queries'
 import { stationLabel } from '@/lib/stations'
@@ -20,7 +21,7 @@ export function HoldWatcher() {
 
   // A booking opened on another device still has hold_expires_at. Track it
   // here so the same zero-time cancel runs, using the server deadline.
-  // Wait for this visit's fetch so a saved offline copy cannot cancel a hold.
+  // Wait for this visit's fetch before attempting to cancel a hold.
   useEffect(() => {
     const userId = session?.userId
     if (userId === undefined || !bookings.isFetchedAfterMount || !bookings.data) return
@@ -32,24 +33,13 @@ export function HoldWatcher() {
         continue
       }
       if (!existing) {
-        const first = booking.tickets[0]
-        if (!first) continue
+        if (!booking.tickets.length) continue
         holdStore.add({
           ref: booking.booking_ref,
           userId,
           expiresAt: deadline,
           state: 'active',
-          journey: {
-            scheduleId: first.schedule_id,
-            trainCode: first.train_code,
-            serviceDate: first.service_date,
-            boardStationId: 0,
-            alightStationId: 0,
-            origin: first.origin,
-            destination: first.destination,
-            departAt: first.depart_at,
-            arriveAt: first.arrive_at,
-          },
+          journey: journeyFromTickets(booking.tickets),
         })
       } else if (existing.state === 'active' && existing.expiresAt !== deadline) {
         holdStore.add({ ...existing, expiresAt: deadline })
@@ -62,6 +52,7 @@ export function HoldWatcher() {
   const navigate = useNavigate()
   const location = useLocation()
   const [expired, setExpired] = useState<Hold | null>(null)
+  const retries = useRef(new Map<string, { after: number; delay: number }>())
   const released = useRef(new Set<string>())
 
   useEffect(() => {
@@ -72,19 +63,23 @@ export function HoldWatcher() {
 
   useEffect(() => {
     const ready = bookings.isFetchedAfterMount
+    const searchParams = new URLSearchParams(location.search)
     for (const hold of active) {
       if (released.current.has(hold.ref)) continue
+      if (location.pathname === `/checkout/${hold.ref}` && searchParams.get('session_id')) continue
       const booking = ready ? bookings.data?.find((item) => item.booking_ref === hold.ref) : undefined
       const plan = holdReleasePlan(booking, hold.expiresAt, now, ready)
       if (plan.action === 'wait') continue
       if (plan.action === 'keep') continue
       if (plan.action === 'drop') {
+        retries.current.delete(hold.ref)
         holdStore.remove(hold.ref)
         setExpired((current) => (current?.ref === hold.ref ? null : current))
         continue
       }
+      const retry = retries.current.get(hold.ref)
+      if (retry && now < retry.after) continue
       released.current.add(hold.ref)
-      holdStore.markExpired(hold.ref)
       api
         .cancel(hold.ref, { unpaidOnly: true })
         .then((updated) => {
@@ -92,23 +87,31 @@ export function HoldWatcher() {
             holdStore.remove(hold.ref)
             return
           }
+          holdStore.markExpired(hold.ref)
           setExpired(hold)
         })
         .catch((error: unknown) => {
           // 409 means the booking was paid before this timer landed.
-          // Anything else did not confirm a release, so do not say the seats
-          // were freed or that nothing was charged.
           if (error instanceof ApiError && (error.status === 409 || error.status === 400)) {
             holdStore.remove(hold.ref)
+          } else {
+            const delay = Math.min((retry?.delay ?? 2500) * 2, 60_000)
+            retries.current.set(hold.ref, { after: serverClock.now() + delay, delay })
+            released.current.delete(hold.ref)
           }
         })
         .finally(() => {
+          if (!released.current.has(hold.ref)) return
+          retries.current.delete(hold.ref)
           void qc.invalidateQueries({ queryKey: ['bookings'] })
-          void qc.invalidateQueries({ queryKey: ['seats', hold.journey.scheduleId] })
+          const scheduleIds = hold.journey.legs?.map((leg) => leg.scheduleId) ?? [hold.journey.scheduleId]
+          for (const sid of new Set(scheduleIds)) {
+            void qc.invalidateQueries({ queryKey: ['seats', sid] })
+          }
           void qc.invalidateQueries({ queryKey: ['journeys'] })
         })
     }
-  }, [active, now, qc, bookings.data, bookings.isFetchedAfterMount])
+  }, [active, now, qc, bookings.data, bookings.isFetchedAfterMount, location.pathname, location.search])
 
   const acknowledge = () => {
     if (expired) holdStore.remove(expired.ref)

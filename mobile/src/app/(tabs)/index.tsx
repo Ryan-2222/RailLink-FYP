@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
+import { useState } from 'react'
+import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useRouter } from 'expo-router'
 import { addDays, formatDate, todayIso, type Station } from '@/lib/rail'
 import { shownTravelDate, travelDateDraft } from '@/lib/travelDate'
@@ -24,18 +24,15 @@ export default function SearchScreen() {
   const stations = useStations()
   const session = useSession()
   const router = useRouter()
-  const [origin, setOrigin] = useState('')
-  const [destination, setDestination] = useState('')
+  const [chosenOrigin, setOrigin] = useState('')
+  const [chosenDestination, setDestination] = useState('')
   const [date, setDate] = useState(todayIso())
   const [passengers, setPassengers] = useState(1)
   const [error, setError] = useState<string | null>(null)
   const list = stations.data ?? []
 
-  useEffect(() => {
-    if (!list.length) return
-    setOrigin((current) => current || list[0]?.code || '')
-    setDestination((current) => current || list[list.length - 1]?.code || '')
-  }, [list])
+  const origin = chosenOrigin || list[0]?.code || ''
+  const destination = chosenDestination || list[list.length - 1]?.code || ''
 
   const submit = () => {
     if (!origin || !destination) return setError('Choose where you are leaving from and going to.')
@@ -238,7 +235,7 @@ function StationField({
         <Text style={styles.stationLabel}>{label}</Text>
         <Text style={styles.stationValue}>{selected ? `${stationLabel(selected.name)} (${selected.code})` : 'Choose a station'}</Text>
       </Pressable>
-      <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
+      <Modal visible={open} animationType={Platform.OS === 'web' ? 'none' : 'slide'} onRequestClose={() => setOpen(false)}>
         <View style={styles.modal}>
           <Text accessibilityRole="header" style={styles.modalTitle}>
             {label}

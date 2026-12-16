@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { Redirect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router'
 import { SeatMap } from '@/components/SeatMap'
@@ -20,6 +20,11 @@ import { stationLabel } from '@/lib/stations'
 import { colors } from '@/lib/theme'
 
 export default function BookScreen() {
+  const ready = useAdmissionReady()
+  return ready ? <BookWithAdmission /> : <Loading label="Loading train" />
+}
+
+function BookWithAdmission() {
   const params = useLocalSearchParams<{
     scheduleId?: string
     board?: string
@@ -38,20 +43,12 @@ export default function BookScreen() {
   const schedule = useSchedule(id)
   const secondSchedule = useSchedule(secondId)
   const traffic = useTraffic()
-  const admissionReady = useAdmissionReady()
-  const [throughGate, setThroughGate] = useState(false)
-  const decided = useRef(false)
+  const [throughGate, setThroughGate] = useState(() => Boolean(admission.get()))
   const next = bookPath(one(params.scheduleId), board, alight, secondId, secondBoard, secondAlight)
-
-  useEffect(() => {
-    if (!admissionReady || decided.current) return
-    decided.current = true
-    if (admission.get()) setThroughGate(true)
-  }, [admissionReady])
 
   if (!session) return <Redirect href={`/login?next=${encodeURIComponent(next)}`} />
 
-  const waiting = schedule.isPending || (secondId > 0 && secondSchedule.isPending) || !admissionReady || traffic.isPending
+  const waiting = schedule.isPending || (secondId > 0 && secondSchedule.isPending) || traffic.isPending
   if (waiting) return <Loading label="Loading train" />
   const journey = schedule.data && journeyFrom(schedule.data, board, alight)
   const second = secondId > 0 ? secondSchedule.data && journeyFrom(secondSchedule.data, secondBoard, secondAlight) : null
@@ -209,11 +206,11 @@ function Booking({
       if (rememberNames) {
         const known = new Set((saved.data ?? []).map((passenger) => passenger.name.toLowerCase()))
         for (const name of ctx.passengers) {
-          if (!known.has(name.toLowerCase())) void api.addPassenger(name)
+          if (!known.has(name.toLowerCase())) void api.addPassenger(name).catch(() => undefined)
         }
         void queryClient.invalidateQueries({ queryKey: keys.passengers(userId) })
       }
-      void queryClient.invalidateQueries({ queryKey: ['search'] })
+      void queryClient.invalidateQueries({ queryKey: keys.searchRoot })
       router.replace(`/checkout/${booking.booking_ref}`)
     },
   })
@@ -236,14 +233,12 @@ function Booking({
     if (showingSecond || !firstMap.data) return
     send({ type: 'SEATS_TAKEN', taken: firstMap.data.seats.filter((seat) => seat.taken).map((seat) => seat.seat_no) })
   }, [firstMap.data, showingSecond, send])
-  useEffect(() => {
-    if (!showingSecond || !secondMap.data) return
+  // Prune unavailable seats before rendering the second leg or submitting it.
+  if (showingSecond && secondMap.data && seats2.length) {
     const taken = new Set(secondMap.data.seats.filter((seat) => seat.taken).map((seat) => seat.seat_no))
-    setSeats2((current) => {
-      const kept = current.filter((seat) => !taken.has(seat))
-      return kept.length === current.length ? current : kept
-    })
-  }, [secondMap.data, showingSecond])
+    const kept = seats2.filter((seat) => !taken.has(seat))
+    if (kept.length !== seats2.length) setSeats2(kept)
+  }
 
   useEffect(() => {
     navigation.setOptions({

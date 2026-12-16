@@ -58,7 +58,7 @@ export function CancelHoldButton({
         }
         // Seat maps and search results still count this hold until refreshed.
         void qc.invalidateQueries({ queryKey: ['bookings'] })
-        void qc.invalidateQueries({ queryKey: ['search'] })
+        void qc.invalidateQueries({ queryKey: ['journeys'] })
         void qc.invalidateQueries({ queryKey: ['seats'] })
         toast.success('Hold cancelled. The seats are free for other passengers.')
         setOpen(false)

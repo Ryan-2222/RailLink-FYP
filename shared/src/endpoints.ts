@@ -1,6 +1,11 @@
 import type { RequestFn, RequestTimedFn } from './apiClient'
 import type { Booking, BookingIn, ScanResult, Schedule, SeatMap, Segment, Station, User } from './types'
 
+/** ChatIn accepts at most 20 turns, including the newest user message. */
+export function chatBody<T>(messages: readonly T[]) {
+  return { messages: messages.slice(-20) }
+}
+
 const qs = (params: Record<string, string | number | undefined>) => {
   const search = new URLSearchParams()
   for (const [key, value] of Object.entries(params)) {

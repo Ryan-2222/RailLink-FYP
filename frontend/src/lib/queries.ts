@@ -52,6 +52,7 @@ export function useSchedule(id: number) {
   return useQuery({
     queryKey: keys.schedule(id),
     queryFn: ({ signal }) => api.schedule(id, signal),
+    enabled: Number.isSafeInteger(id) && id > 0,
     staleTime: 5 * 60_000,
     meta: persist,
   })

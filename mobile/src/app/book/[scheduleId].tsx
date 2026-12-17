@@ -7,12 +7,13 @@ import { Alert, Button, Card, Field, Loading } from '@/components/ui'
 import { admission, useAdmissionReady } from '@/lib/admission'
 import { ApiError, api, errorMessage, isOfflineError } from '@/lib/api'
 import { contactProblems } from '@/lib/contact'
-import { bookingRequest, waitMinutes } from '@/lib/journeys'
+import { bookHref, bookingRequest, waitMinutes } from '@/lib/journeys'
 import { useSession } from '@/lib/auth'
 import { useMachine } from '@/lib/fsm'
 import { holdDeadline, holdStore, HOLD_MINUTES } from '@/lib/holds'
 import { useOnline } from '@/lib/online'
 import { num, one } from '@/lib/params'
+import { partySize } from '@/lib/party'
 import { useSavedPassengers, useSchedule, useSeatMap, useTraffic } from '@/lib/queries'
 import { queryClient, keys } from '@/lib/queryClient'
 import { conflictSeats, formatMoney, initialSelect, journeyFrom, MAX_PASSENGERS, passengerProblems, segmentFare, segmentIsSoldOut, selectMachine, SOLD_OUT_SENTENCE } from '@/lib/rail'
@@ -32,6 +33,7 @@ function BookWithAdmission() {
     schedule2?: string
     board2?: string
     alight2?: string
+    passengers?: string
   }>()
   const id = num(params.scheduleId)
   const board = num(params.board)
@@ -39,20 +41,25 @@ function BookWithAdmission() {
   const secondId = num(params.schedule2)
   const secondBoard = num(params.board2)
   const secondAlight = num(params.alight2)
+  const initialPassengers = partySize(one(params.passengers)) ?? 1
   const session = useSession()
   const schedule = useSchedule(id)
   const secondSchedule = useSchedule(secondId)
   const traffic = useTraffic()
   const [throughGate, setThroughGate] = useState(() => Boolean(admission.get()))
-  const next = bookPath(one(params.scheduleId), board, alight, secondId, secondBoard, secondAlight)
+  const legs = [{ schedule_id: id, board_station_id: board, alight_station_id: alight }]
+  const transfer = params.schedule2 != null || params.board2 != null || params.alight2 != null
+  if (transfer) legs.push({ schedule_id: secondId, board_station_id: secondBoard, alight_station_id: secondAlight })
+  const next = bookHref({ legs }, initialPassengers)
 
   if (!session) return <Redirect href={`/login?next=${encodeURIComponent(next)}`} />
 
-  const waiting = schedule.isPending || (secondId > 0 && secondSchedule.isPending) || traffic.isPending
+  const validIds = legs.every((leg) => Object.values(leg).every((value) => Number.isInteger(value) && value > 0))
+  const waiting = validIds && (schedule.isPending || (secondId > 0 && secondSchedule.isPending) || traffic.isPending)
   if (waiting) return <Loading label="Loading train" />
   const journey = schedule.data && journeyFrom(schedule.data, board, alight)
   const second = secondId > 0 ? secondSchedule.data && journeyFrom(secondSchedule.data, secondBoard, secondAlight) : null
-  if (!schedule.data || !journey || (secondId > 0 && !second)) {
+  if (!validIds || !schedule.data || !journey || (secondId > 0 && !second)) {
     return (
       <View style={styles.page}>
         <Alert title="This journey could not be opened">
@@ -69,9 +76,11 @@ function BookWithAdmission() {
   }
   return (
     <Booking
+      key={`${session.userId}:${next}`}
       journey={journey}
       fare={segmentFare(schedule.data, board, alight)}
       next={second && secondSchedule.data ? { journey: second, fare: segmentFare(secondSchedule.data, secondBoard, secondAlight) } : undefined}
+      initialPassengers={initialPassengers}
       userId={session.userId}
       queueMode={Boolean(traffic.data?.async_booking)}
       onAdmissionLost={() => {
@@ -82,20 +91,11 @@ function BookWithAdmission() {
   )
 }
 
-function bookPath(id: string, board: number, alight: number, secondId: number, secondBoard: number, secondAlight: number) {
-  const params = new URLSearchParams({ board: String(board), alight: String(alight) })
-  if (secondId > 0) {
-    params.set('schedule2', String(secondId))
-    params.set('board2', String(secondBoard))
-    params.set('alight2', String(secondAlight))
-  }
-  return `/book/${id}?${params.toString()}`
-}
-
 function Booking({
   journey,
   fare,
   next,
+  initialPassengers = 1,
   userId,
   queueMode,
   onAdmissionLost,
@@ -103,6 +103,7 @@ function Booking({
   journey: NonNullable<ReturnType<typeof journeyFrom>>
   fare: number
   next?: { journey: NonNullable<ReturnType<typeof journeyFrom>>; fare: number }
+  initialPassengers?: number
   userId: number
   queueMode: boolean
   onAdmissionLost: () => void
@@ -118,7 +119,8 @@ function Booking({
   const [leg, setLeg] = useState<1 | 2>(1)
   const [seats2, setSeats2] = useState<string[]>([])
   const [conflicts2, setConflicts2] = useState<string[]>([])
-  const [state, send] = useMachine(selectMachine, () => initialSelect(), {
+  const initial = () => initialSelect(Array.from({ length: initialPassengers }, () => ''))
+  const [state, send] = useMachine(selectMachine, initial, {
     holding: (ctx, send) => {
       const body = bookingRequest(
         ctx.passengers,

@@ -7,6 +7,7 @@ import {
   JOURNEY_FILTERS,
   JOURNEY_SORTS,
   LEAVING_AFTER,
+  bookHref,
   bookingRequest,
   groupJourneyOffers,
   isDirectArrival,
@@ -379,4 +380,15 @@ test('tickets for two trains read as one trip with the change and the wait', () 
   assert.equal(stationLabel(trip.legs[0].origin), 'Hong Kong West Kowloon')
   assert.equal(stationLabel('Guangzhou South'), 'GuangZhouNan')
   assert.equal(stationLabel('Hong Kong West Kowloon Station'), 'Hong Kong West Kowloon')
+})
+
+test('bookHref carries a valid party size above 1 and omits single or invalid counts', () => {
+  assert.equal(bookHref(direct), '/book/7?board=1&alight=3')
+  assert.equal(bookHref(direct, 1), '/book/7?board=1&alight=3')
+  assert.equal(bookHref(direct, 0), '/book/7?board=1&alight=3')
+  assert.equal(bookHref(direct, 1.5), '/book/7?board=1&alight=3')
+  assert.equal(bookHref(direct, 9), '/book/7?board=1&alight=3&passengers=9')
+  assert.equal(bookHref(direct, 10), '/book/7?board=1&alight=3')
+  assert.equal(bookHref(direct, 2), '/book/7?board=1&alight=3&passengers=2')
+  assert.equal(bookHref(transfer, 3), '/book/7?board=1&alight=2&schedule2=8&board2=2&alight2=3&passengers=3')
 })

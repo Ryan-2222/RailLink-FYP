@@ -90,6 +90,79 @@ test('contact details are kept and the refund is shown before confirm', async ({
   await expect(card.getByText('Cancelled', { exact: true })).toBeVisible()
 })
 
+test('party size carries from search into direct and transfer booking forms across login', async ({ page }) => {
+  await resetAdmission(page)
+  const day = addDays(todayIso(), 1)
+  await page.goto('/')
+  await chooseStation(page, 'From', 'XiJiu', /Hong Kong West Kowloon(?! Station)/)
+  await chooseStation(page, 'To', 'Futian', /Futian/)
+  await page.locator('label').filter({ hasText: /^Tomorrow/ }).click()
+  await choosePassengers(page, 2)
+  await page.getByRole('button', { name: 'Search trains' }).click()
+
+  await expect(page.getByText('2 passengers')).toBeVisible()
+  // Direct train while signed out: login redirect must keep passengers=2.
+  const directCard = page.locator('article').filter({ hasText: 'Direct' }).first()
+  await expect(directCard).toBeVisible()
+  await directCard.getByRole('link', { name: 'Select' }).click()
+  await expect(page).toHaveURL(/\/login\?next=.*passengers%3D2/)
+  await page.getByLabel('Email').fill('user@example.com')
+  await page.getByLabel('Password').fill('user12345')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+  await passWaitingRoom(page)
+
+  await expect(page.getByLabel('Passenger 1 full name')).toBeVisible()
+  await expect(page.getByLabel('Passenger 2 full name')).toBeVisible()
+  await expect(page.getByLabel('Passenger 3 full name')).toHaveCount(0)
+
+  // Transfer booking also carries passengers=2 from results.
+  await page.goto(`/results?from=HKW&to=FTN&date=${day}&passengers=2`)
+  const transferCard = page.locator('article').filter({ hasText: '1 change' }).first()
+  await expect(transferCard).toBeVisible()
+  await transferCard.getByRole('link', { name: 'Select' }).click()
+  await passWaitingRoom(page)
+  await expect(page).toHaveURL(/\/book\/journey\?.*passengers=2/)
+  await expect(page.getByLabel('Passenger 1 full name')).toBeVisible()
+  await expect(page.getByLabel('Passenger 2 full name')).toBeVisible()
+
+  // Returning to results with 1 passenger resets to a single passenger field.
+  await page.goto(`/results?from=HKW&to=FTN&date=${day}&passengers=1`)
+  await page.locator('article').filter({ hasText: 'Direct' }).first().getByRole('link', { name: 'Select' }).click()
+  await passWaitingRoom(page)
+  await expect(page.getByLabel('Passenger 1 full name')).toBeVisible()
+  await expect(page.getByLabel('Passenger 2 full name')).toHaveCount(0)
+})
+
+test('a different account in another tab cannot inherit the open passenger form', async ({ page, request }) => {
+  await signIn(page)
+  await search(page, daysFromToday(2), '2')
+  await page.locator('article').filter({ hasText: 'Direct' }).first().getByRole('link', { name: 'Select' }).click()
+  await passWaitingRoom(page)
+  const name = page.getByLabel('Passenger 1 full name')
+  const contact = page.getByLabel('Contact email')
+  await name.fill('First traveller')
+  await contact.fill('first@example.com')
+
+  const other = await page.context().newPage()
+  await other.goto('/')
+  const nextToken = await token(request, 'admin@example.com', 'admin123')
+  await other.evaluate((value) => localStorage.setItem('raillink.token', value), nextToken)
+  await other.close()
+  await expect(page.getByRole('link', { name: 'Admin', exact: true }).first()).toBeVisible()
+  await expect(name).toHaveValue('', { timeout: 4000 })
+  await expect(contact).toHaveValue('')
+  await expect(page.getByLabel('Passenger 2 full name')).toHaveValue('')
+})
+
+test('a broken timetable link cannot leave a passenger on a loading screen', async ({ page }) => {
+  await signIn(page)
+  for (const path of ['/book/bad?board=1&alight=2', '/book/journey?l1=1&b1=1&a1=2']) {
+    await page.goto(path)
+    await expect(page.getByText('This journey could not be opened')).toBeVisible()
+    await expect(page.getByLabel('Passenger 1 full name')).toHaveCount(0)
+  }
+})
+
 async function signIn(page: Page) {
   await page.goto('/login')
   await page.getByLabel('Email').fill('user@example.com')

@@ -211,3 +211,33 @@ test('an expired installation purges the old wallet before opening a deep link',
   await expect(page.getByText('old-code')).toHaveCount(0)
   expect(await page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith('raillink.wallet')))).toEqual([])
 })
+
+test('party size carries from mobile search through login into the booking form', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Tomorrow' }).click()
+  await page.getByRole('button', { name: /Passengers/i }).click()
+  await page.getByRole('button', { name: 'More passengers' }).click()
+  await page.getByRole('button', { name: 'Done' }).click()
+  await page.getByRole('button', { name: 'Search trains' }).click()
+
+  await expect(page.getByText('2 passengers')).toBeVisible()
+  await page.getByRole('button', { name: /Book G6531/ }).click()
+  await expect(page).toHaveURL(/\/login\?next=.*passengers%3D2/)
+
+  await page.getByLabel('Email').fill('user@example.com')
+  await page.getByLabel('Password').fill('user12345')
+  await page.getByRole('button', { name: 'Sign in' }).click()
+
+  await expect(page.getByLabel('Passenger 1 full name')).toBeVisible()
+  await expect(page.getByLabel('Passenger 2 full name')).toBeVisible()
+  await expect(page.getByLabel('Passenger 3 full name')).toHaveCount(0)
+})
+
+test('a broken timetable link cannot hang or silently drop a transfer leg', async ({ page }) => {
+  await signIn(page)
+  for (const path of ['/book/bad?board=1&alight=3', '/book/7?board=1&alight=3&schedule2=x&board2=3']) {
+    await page.goto(path)
+    await expect(page.getByText('This journey could not be opened')).toBeVisible()
+    await expect(page.getByLabel('Passenger 1 full name')).toHaveCount(0)
+  }
+})

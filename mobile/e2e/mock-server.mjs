@@ -3,6 +3,7 @@
  * phone UI. It is not the real server: no database, no Stripe, no signature.
  * The ticket code it returns is shaped like the Ed25519 code the API issues.
  */
+import { Buffer } from 'node:buffer'
 import { createServer } from 'node:http'
 
 const PORT = 8099

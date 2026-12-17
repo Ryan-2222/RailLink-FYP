@@ -334,22 +334,27 @@ export function ResultsPage() {
   )
 }
 
-function bookHref(offer: JourneyOffer): string {
+function bookHref(offer: JourneyOffer, passengers?: number): string {
+  const party = passengers != null ? searchParty(passengers) : null
   const [first, second] = offer.legs
   if (!second) {
-    return `/book/${first.schedule_id}?${new URLSearchParams({
+    const params = new URLSearchParams({
       board: String(first.board_station_id),
       alight: String(first.alight_station_id),
-    })}`
+    })
+    if (party != null && party > 1) params.set('passengers', String(party))
+    return `/book/${first.schedule_id}?${params}`
   }
-  return `/book/journey?${new URLSearchParams({
+  const params = new URLSearchParams({
     l1: String(first.schedule_id),
     b1: String(first.board_station_id),
     a1: String(first.alight_station_id),
     l2: String(second.schedule_id),
     b2: String(second.board_station_id),
     a2: String(second.alight_station_id),
-  })}`
+  })
+  if (party != null && party > 1) params.set('passengers', String(party))
+  return `/book/journey?${params}`
 }
 
 /* Change the stations, date, or party size without going back to the home page. */
@@ -682,7 +687,7 @@ function JourneyRow({
             </span>
           ) : (
             <Link
-              to={bookHref(offer)}
+              to={bookHref(offer, passengers)}
               aria-describedby={headingId}
               className="tap inline-flex items-center gap-1 rounded-lg bg-brand-700 px-4 font-semibold text-white hover:bg-brand-800 pointer-fine:min-h-9 lg:px-3 lg:text-sm"
             >
@@ -762,7 +767,7 @@ function JourneyDetails({ offer, passengers, action = false }: { offer: JourneyO
           </p>
         ) : (
           <Link
-            to={bookHref(offer)}
+            to={bookHref(offer, passengers)}
             className="tap flex items-center justify-center gap-1 rounded-lg bg-brand-700 px-4 font-semibold text-white hover:bg-brand-800"
           >
             Book this journey

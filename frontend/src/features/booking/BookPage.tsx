@@ -93,19 +93,30 @@ function tripFromLegs(legs: BookLeg[]): Journey {
   }
 }
 
+function initialPartyCount(raw: string | null): number {
+  if (!raw || !raw.trim()) return 1
+  const count = Number(raw)
+  return Number.isInteger(count) && count >= 1 && count <= MAX_PASSENGERS ? count : 1
+}
+
+function emptyPassengers(count: number): string[] {
+  return Array.from({ length: count }, () => '')
+}
+
 export function BookPage() {
   const { scheduleId } = useParams()
   const [params] = useSearchParams()
   const id = Number(scheduleId)
   const board = Number(params.get('board'))
   const alight = Number(params.get('alight'))
+  const initialPassengers = initialPartyCount(params.get('passengers'))
   const schedule = useSchedule(id)
   const traffic = useTraffic()
   const [throughGate, setThroughGate] = useState(() => Boolean(admission.get()))
 
   usePageTitle('Choose passengers and seats')
 
-  if (schedule.isPending || traffic.isPending) {
+  if ((Number.isSafeInteger(id) && id > 0 && schedule.isPending) || traffic.isPending) {
     return (
       <>
         <PageHeader title="Book" back />
@@ -129,7 +140,9 @@ export function BookPage() {
   }
   return (
     <Booking
+      key={`${leg.scheduleId}-${leg.boardStationId}-${leg.alightStationId}-${initialPassengers}`}
       legs={[leg]}
+      initialPassengers={initialPassengers}
       queueMode={Boolean(traffic.data?.async_booking)}
       onAdmissionLost={() => {
         admission.clear()
@@ -143,13 +156,15 @@ export function TransferBookPage() {
   const [params] = useSearchParams()
   const firstId = Number(params.get('l1'))
   const secondId = Number(params.get('l2'))
+  const initialPassengers = initialPartyCount(params.get('passengers'))
   const first = useSchedule(firstId)
   const second = useSchedule(secondId)
   const traffic = useTraffic()
   const [throughGate, setThroughGate] = useState(() => Boolean(admission.get()))
   usePageTitle('Choose passengers and seats')
 
-  if (first.isPending || second.isPending || traffic.isPending) {
+  const validIds = [firstId, secondId].every((id) => Number.isSafeInteger(id) && id > 0)
+  if ((validIds && (first.isPending || second.isPending)) || traffic.isPending) {
     return (
       <>
         <PageHeader title="Book" back />
@@ -174,7 +189,9 @@ export function TransferBookPage() {
   }
   return (
     <Booking
+      key={`${leg1.scheduleId}-${leg1.boardStationId}-${leg1.alightStationId}-${leg2.scheduleId}-${leg2.boardStationId}-${leg2.alightStationId}-${initialPassengers}`}
       legs={[leg1, leg2]}
+      initialPassengers={initialPassengers}
       queueMode={Boolean(traffic.data?.async_booking)}
       onAdmissionLost={() => {
         admission.clear()
@@ -186,10 +203,12 @@ export function TransferBookPage() {
 
 function Booking({
   legs,
+  initialPassengers = 1,
   queueMode,
   onAdmissionLost,
 }: {
   legs: BookLeg[]
+  initialPassengers?: number
   queueMode: boolean
   onAdmissionLost: () => void
 }) {
@@ -209,7 +228,7 @@ function Booking({
   const [showErrors, setShowErrors] = useState(false)
   const [inspected, setInspected] = useState<string | null>(null)
 
-  const [state, send] = useMachine(selectMachine, () => initialSelect([''], twoLegs), {
+  const [state, send] = useMachine(selectMachine, () => initialSelect(emptyPassengers(initialPassengers), twoLegs), {
     holding: (ctx, send) => {
       const nextTrain = legs[1]
       const failedLeg = (message: string): 1 | 2 => (nextTrain && message.includes(nextTrain.trainCode) ? 2 : 1)

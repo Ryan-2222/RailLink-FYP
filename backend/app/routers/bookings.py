@@ -246,6 +246,7 @@ def reserve_booking(
     body: BookingIn, db: Session, user: User, idempotency_key: str | None, admission_token: str | None,
 ) -> Response:
     """Both chat and direct reservations consume admission only on a new sale."""
+    user_id = user.id  # Reading the expired ORM object after commit would check out a new connection.
     _open_for_booking(db, user, admission_token, idempotency_key)
     response = run_once(
         db,
@@ -256,7 +257,7 @@ def reserve_booking(
         body.model_dump(mode="json", exclude_none=True),
         lambda: (status.HTTP_201_CREATED, _create(body, db, user).model_dump(mode="json")),
     )
-    return _remember_sale(response, _schedule_ids(body), user.id)
+    return _remember_sale(response, _schedule_ids(body), user_id)
 
 
 @router.post("/queue", response_model=QueueBookingOut)
@@ -278,10 +279,11 @@ def queue_booking(
             status.HTTP_400_BAD_REQUEST,
             f"{KEY_HEADER} must be 1 to 64 characters",
         )
+    user_id = user.id
     _open_for_booking(db, user, admission_token, idempotency_key)
     payload = body.model_dump(mode="json", exclude_none=True)
     try:
-        fields = enqueue(user.id, payload, idempotency_key)
+        fields = enqueue(user_id, payload, idempotency_key)
     except RedisDown:
         response = run_once(
             db,
@@ -293,7 +295,7 @@ def queue_booking(
             lambda: (status.HTTP_201_CREATED, _create(body, db, user).model_dump(mode="json")),
         )
         _send_hold_email(response)
-        _remember_sale(response, _schedule_ids(body), user.id)
+        _remember_sale(response, _schedule_ids(body), user_id)
         raw = response.body
         if not isinstance(raw, (bytes, str)):
             raw = bytes(raw)

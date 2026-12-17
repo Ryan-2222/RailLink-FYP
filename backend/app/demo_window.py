@@ -6,12 +6,13 @@ import asyncio
 import logging
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from time import sleep
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
 from app.clock import database_today
-from app.db import SessionLocal
+from app.db import SessionLocal, engine, mysql_errno, mysql_lock
 from app.models import Schedule, ScheduleStop, Station, Train
 
 logger = logging.getLogger(__name__)
@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
 DEMO_WINDOW_DAYS = 7
 # A process that stays up past midnight picks up the new day on this cadence.
 REFRESH_INTERVAL_SECONDS = 60 * 60
+LOCK_NAME = "raillink_demo_window"
+LOCK_TIMEOUT_SECONDS = 30
 
 
 def ensure_demo_schedules(db: Session, today: date | None = None) -> int:
@@ -85,23 +88,26 @@ def ensure_demo_schedules(db: Session, today: date | None = None) -> int:
 
 
 def refresh_demo_window() -> int:
-    """Fill the demo window and commit. The process that loses the unique key retries."""
-    last_error: IntegrityError | None = None
-    for _attempt in range(2):
-        db = SessionLocal()
+    """Fill a week under one connection-scoped lock, retrying only transient races."""
+    attempt = 1
+    while True:
         try:
-            added = ensure_demo_schedules(db)
-            db.commit()
+            with engine.connect() as guard, mysql_lock(guard, LOCK_NAME, LOCK_TIMEOUT_SECONDS) as holding:
+                if not holding:
+                    raise RuntimeError("Timed out waiting for the demo timetable lock")
+                with SessionLocal(bind=guard) as db:
+                    added = ensure_demo_schedules(db)
+                    db.commit()
             if added:
                 logger.info("Added %s demo run(s) for the current week", added)
             return added
-        except IntegrityError as exc:
-            db.rollback()
-            last_error = exc
-        finally:
-            db.close()
-    assert last_error is not None
-    raise last_error
+        except (IntegrityError, OperationalError) as exc:
+            # Duplicate key, lock wait timeout, or deadlock. Release the connection
+            # before backing off and acquire the lock anew for each retry.
+            if attempt == 4 or mysql_errno(exc) not in (1062, 1205, 1213):
+                raise
+            sleep(0.05 * attempt)
+            attempt += 1
 
 
 async def demo_window_loop() -> None:

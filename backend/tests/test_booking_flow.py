@@ -33,6 +33,103 @@ def test_bookings_require_authentication_and_cannot_be_cached(run):
     assert response.headers["cache-control"] == "no-store"
 
 
+def test_fresh_and_replayed_holds_release_their_connection_before_email(run, monkeypatch):
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app.models import User
+    from app.routers import bookings
+    from app.schemas import BookingIn
+
+    small = create_engine(settings.database_url, pool_size=1, max_overflow=0, pool_timeout=0.4,
+                          isolation_level="READ COMMITTED")
+    make_session = sessionmaker(bind=small, autoflush=False)
+    at_delivery = []
+    key = str(uuid.uuid4())
+    monkeypatch.setattr(bookings, "deliver_booking_email", lambda ref, kind: at_delivery.append(small.pool.checkedout()))
+    try:
+        for replay in (False, True):
+            with make_session() as db:
+                response = bookings.create_booking(BookingIn(**_body(run)), db, db.get(User, run.user_id), key, None)
+                assert response.status_code == 201
+                assert (response.headers.get("Idempotent-Replayed") == "true") == replay
+        assert at_delivery == [0, 0]
+    finally:
+        small.dispose()
+
+
+def test_database_requests_wait_without_starving_handlers(run, monkeypatch):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app import db
+    from app.main import app
+
+    small = create_engine(settings.database_url, pool_size=2, max_overflow=0, pool_timeout=1,
+                          isolation_level="READ COMMITTED")
+    monkeypatch.setattr(settings, "db_pool_size", 2)
+    monkeypatch.setattr(settings, "db_max_overflow", 0)
+    monkeypatch.setattr(settings, "smtp_host", "")
+    monkeypatch.setattr(db, "SessionLocal", sessionmaker(bind=small, autoflush=False))
+    barrier = threading.Barrier(48)
+
+    def attempt(index):
+        barrier.wait(timeout=10)
+        headers = {**run.headers, "Idempotency-Key": f"limited-{index}"}
+        return client.post("/bookings", json=_body(run), headers=headers).status_code
+
+    try:
+        with TestClient(app, raise_server_exceptions=False) as client, ThreadPoolExecutor(max_workers=48) as pool:
+            replies = list(pool.map(attempt, range(48)))
+        assert sorted(replies) == [201] + [409] * 47
+        assert small.pool.checkedout() == 0
+    finally:
+        small.dispose()
+
+
+def test_database_wait_has_a_limit_and_releases_capacity_after_failure(monkeypatch):
+    import asyncio
+    from contextlib import asynccontextmanager
+
+    import pytest
+    from fastapi import HTTPException, Request
+
+    from app import db
+
+    monkeypatch.setattr(db, "REQUEST_WAIT_SECONDS", 0.05)
+
+    async def exercise():
+        slots = asyncio.BoundedSemaphore(1)
+        request = Request({"type": "http", "state": {"db_slots": slots}})
+        enter = asynccontextmanager(db._database_slot)
+        with pytest.raises(ValueError):
+            async with enter(request):
+                with pytest.raises(HTTPException) as error:
+                    async with enter(request):
+                        pytest.fail("admitted beyond the limit")
+                assert error.value.status_code == 503
+                assert error.value.headers["Retry-After"] == "1"
+                raise ValueError("handler failed")
+        async with enter(request):
+            assert slots.locked()
+        assert not slots.locked()
+
+    asyncio.run(exercise())
+
+
+def test_disabled_mail_does_not_open_a_database_session(run, monkeypatch):
+    from app import notify
+
+    calls = []
+    monkeypatch.setattr(settings, "smtp_host", "  ")
+    monkeypatch.setattr(notify, "_compose", lambda ref, kind: calls.append(kind))
+    booked = _book(run, "01B")
+    assert booked["status"] == "reserved"
+    assert calls == []
+    assert _booking_row(booked["booking_ref"]).reserved_email_sent_at is None
+
+
 def test_reservation_email_is_sent_once_and_names_the_hold(run, mailbox, monkeypatch):
     monkeypatch.setattr(settings, "hold_minutes", 17)
     key = str(uuid.uuid4())

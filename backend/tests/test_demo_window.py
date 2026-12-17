@@ -8,7 +8,9 @@ from decimal import Decimal
 from pathlib import Path
 
 import pymysql
+import pytest
 from pymysql.constants import CLIENT
+from sqlalchemy import create_engine, text
 from sqlalchemy.engine.url import make_url
 
 from app.config import settings
@@ -133,6 +135,103 @@ def test_refresh_fills_today_after_the_live_window_was_removed(run):
         assert _run(db, "G6531", today) is not None
         assert _run(db, "G6531", today + timedelta(days=DEMO_WINDOW_DAYS - 1)) is not None
         assert _run(db, "G6531", today + timedelta(days=DEMO_WINDOW_DAYS)) is None
+    finally:
+        refresh_demo_window()
+        db.close()
+
+
+def test_refresh_demo_window_retries_mysql_deadlock(run, monkeypatch):
+    """A transient MySQL 1213 deadlock during startup refresh retries cleanly."""
+    import app.demo_window as demo_window
+    from sqlalchemy.exc import OperationalError
+
+    calls = 0
+    real_ensure = demo_window.ensure_demo_schedules
+
+    def flaky_ensure(db, today=None):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise OperationalError(
+                "INSERT INTO stations ...",
+                {},
+                pymysql.err.OperationalError(1213, "Deadlock found when trying to get lock; try restarting transaction"),
+            )
+        return real_ensure(db, today=today)
+
+    monkeypatch.setattr(demo_window, "ensure_demo_schedules", flaky_ensure)
+    added = demo_window.refresh_demo_window()
+    assert calls == 2
+    assert added >= 0
+
+
+def test_demo_window_never_seeds_without_the_lock(run, monkeypatch):
+    import app.demo_window as demo
+
+    monkeypatch.setattr(demo, "LOCK_TIMEOUT_SECONDS", 0)
+    monkeypatch.setattr(demo, "ensure_demo_schedules", lambda db: pytest.fail("unlocked seed"))
+    name = {"name": demo.LOCK_NAME}
+    with demo.engine.connect() as peer:
+        assert peer.scalar(text("SELECT GET_LOCK(:name, 0)"), name) == 1
+        try:
+            with pytest.raises(RuntimeError, match="lock"):
+                demo.refresh_demo_window()
+            assert peer.scalar(text("SELECT IS_USED_LOCK(:name) = CONNECTION_ID()"), name) == 1
+        finally:
+            assert peer.scalar(text("SELECT RELEASE_LOCK(:name)"), name) == 1
+
+
+def test_refresh_releases_single_connection_and_does_not_retry_invalid_data(run, monkeypatch):
+    import app.demo_window as demo
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import sessionmaker
+
+    small = create_engine(settings.database_url, pool_size=1, max_overflow=0, pool_timeout=0.4)
+    monkeypatch.setattr(demo, "engine", small)
+    monkeypatch.setattr(demo, "SessionLocal", sessionmaker(bind=small, autoflush=False))
+    calls = 0
+
+    def bad_seed(db):
+        nonlocal calls
+        calls += 1
+        assert db.scalar(text("SELECT IS_USED_LOCK(:name) = CONNECTION_ID()"), {"name": demo.LOCK_NAME}) == 1
+        raise IntegrityError("INSERT", {}, pymysql.err.IntegrityError(1452, "invalid foreign key"))
+
+    try:
+        assert demo.refresh_demo_window() >= 0
+        monkeypatch.setattr(demo, "ensure_demo_schedules", bad_seed)
+        with pytest.raises(IntegrityError):
+            demo.refresh_demo_window()
+        assert calls == 1
+        assert small.pool.checkedout() == 0
+        with small.connect() as conn:
+            assert conn.scalar(text("SELECT IS_FREE_LOCK(:name)"), {"name": demo.LOCK_NAME}) == 1
+    finally:
+        small.dispose()
+
+
+def test_refresh_demo_window_handles_concurrent_fill(run):
+    """Concurrent workers filling missing demo days serialise cleanly without deadlocking."""
+    import concurrent.futures
+    import threading
+
+    db = SessionLocal()
+    try:
+        today = database_today(db)
+        removed = _delete_unbooked_demo_day(db, today)
+        assert removed > 0
+        barrier = threading.Barrier(4)
+
+        def _worker(_):
+            barrier.wait(timeout=10)
+            return refresh_demo_window()
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            results = list(pool.map(_worker, range(4)))
+
+        assert sum(results) >= removed
+        db.expire_all()
+        assert _run(db, "G6531", today) is not None
     finally:
         refresh_demo_window()
         db.close()

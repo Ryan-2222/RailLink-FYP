@@ -8,7 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.exc import OperationalError
 
 from app.config import settings
-from app.db import engine, ensure_runtime_schema
+from app.db import engine, ensure_runtime_schema, request_slots
 from app import models  # noqa: F401  — register tables with Base.metadata
 from app.clock import router as clock_router
 from app.demo_window import demo_window_loop, refresh_demo_window
@@ -38,7 +38,7 @@ async def lifespan(_app: FastAPI):
     expiry_task = asyncio.create_task(hold_expiry_loop())
     window_task = asyncio.create_task(demo_window_loop())
     try:
-        yield
+        yield {"db_slots": request_slots()}
     finally:
         expiry_task.cancel()
         window_task.cancel()

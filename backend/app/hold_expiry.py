@@ -4,10 +4,8 @@ import asyncio
 import logging
 import socket
 
-from sqlalchemy import text
-
 from app.config import settings
-from app.db import SessionLocal, engine
+from app.db import SessionLocal, engine, mysql_lock
 from app.inventory import expire_reserved
 from app.paid_hold import refund_dropped_checkouts
 
@@ -22,27 +20,17 @@ def _instance() -> str:
 
 def expire_holds_once() -> int | None:
     """Sweep once. None means another replica holds the lock."""
-    guard = engine.connect()
-    holding = False
-    try:
-        # Timeout 0: don't queue behind the replica that is already sweeping.
-        # This loop tries again in 30 seconds. If that replica dies, MySQL
-        # drops the lock when its connection drops.
-        got = guard.execute(text("SELECT GET_LOCK(:name, 0)"), {"name": LOCK_NAME}).scalar()
-        guard.commit()
-        holding = got is not None and int(got) == 1
+    # Timeout zero keeps the other replicas free to serve requests.
+    with engine.connect() as guard, mysql_lock(guard, LOCK_NAME, 0) as holding:
         if not holding:
             return None
-        db = SessionLocal()
-        try:
-            # Skip rows a payment is updating. The request path waits instead,
-            # so a booking still sees the seat freed before it checks.
+        if settings.stripe_secret_key.strip().startswith("sk_test_") and guard.dialect.name == "mysql":
+            # Settlement can open its own session. Return the pool slot while
+            # retaining the named lock on this connection until the sweep ends.
+            guard.detach()
+        with SessionLocal(bind=guard) as db:
+            # A payment may own a row. The request path waits for it, the sweep skips it.
             expired = expire_reserved(db, skip_locked=True)
-        except Exception:
-            db.rollback()
-            raise
-        finally:
-            db.close()
         # A hold released while Checkout was still open can be paid afterwards.
         # The webhook is optional, so the sweep refunds that charge itself.
         try:
@@ -50,15 +38,6 @@ def expire_holds_once() -> int | None:
         except Exception:
             logger.exception("Could not refund a Stripe charge for a released hold")
         return expired
-    finally:
-        if holding:
-            try:
-                guard.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": LOCK_NAME})
-                guard.commit()
-            except Exception:
-                logger.exception("Could not release the hold-expiry lock")
-                guard.invalidate()
-        guard.close()
 
 
 async def hold_expiry_loop() -> None:

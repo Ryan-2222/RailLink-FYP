@@ -57,7 +57,7 @@ def run_once(
         .first()
     )
     if existing is not None:
-        return _replay(existing, request_hash)
+        return _replay(db, existing, request_hash)
 
     # Claim and perform the operation in the same transaction. A concurrent
     # retry blocks on this unique key until the first request commits, then
@@ -81,7 +81,7 @@ def run_once(
             .filter(IdempotencyRecord.user_id == user.id, IdempotencyRecord.key == key)
             .one()
         )
-        return _replay(winner, request_hash)
+        return _replay(db, winner, request_hash)
 
     try:
         # Keep validation and business writes inside a savepoint. A rejected
@@ -101,15 +101,19 @@ def run_once(
     return JSONResponse(payload, status_code=code)
 
 
-def _replay(record: IdempotencyRecord, request_hash: str) -> Response:
+def _replay(db: Session, record: IdempotencyRecord, request_hash: str) -> Response:
     if record.request_hash != request_hash:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_ENTITY,
             "This Idempotency-Key was already used for a different request",
         )
-    return Response(
+    response = Response(
         content=record.response_body,
         status_code=record.status_code,
         media_type="application/json",
         headers={"Idempotent-Replayed": "true"},
     )
+    # This branch only read the winner. Release that transaction before any
+    # notification opens an independent session, just as a new sale does.
+    db.rollback()
+    return response

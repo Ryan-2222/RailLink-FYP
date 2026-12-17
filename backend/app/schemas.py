@@ -28,6 +28,14 @@ class RegisterIn(BaseModel):
     email: str = Field(min_length=3, max_length=255)
     password: str = Field(min_length=6)
 
+    @field_validator("email")
+    @classmethod
+    def valid_registration_email(cls, value: str) -> str:
+        email = value.strip().lower()
+        if len(email) > 255 or not _EMAIL.fullmatch(email):
+            raise ValueError("Enter an email address like name@example.com")
+        return email
+
 
 class LoginIn(BaseModel):
     email: str = Field(min_length=3, max_length=255)
@@ -317,6 +325,8 @@ class ScanOut(BaseModel):
 
 
 class SavedPassengerIn(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+
     name: str = Field(min_length=1, max_length=128)
 
 
@@ -328,6 +338,8 @@ class SavedPassengerOut(BaseModel):
 
 
 class FavouriteIn(BaseModel):
+    model_config = {"str_strip_whitespace": True}
+
     train_code: str = Field(min_length=1, max_length=32)
     # A station code or its full name. The server stores the code.
     origin: str = Field(min_length=1, max_length=64)

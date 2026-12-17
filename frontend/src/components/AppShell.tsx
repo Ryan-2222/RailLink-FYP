@@ -153,7 +153,8 @@ export function AppShell() {
       <HoldWatcher />
 
       <main id="main" className={cx(SHELL_WIDTH, 'min-w-0 flex-1 pt-5 pb-28 md:pt-6 md:pb-12 print:p-0')}>
-        <Outlet />
+        {/* Discard local form state when another tab changes accounts. */}
+        <Outlet key={session?.userId ?? 'guest'} />
       </main>
 
       <nav
@@ -188,7 +189,7 @@ export function AppShell() {
       </nav>
 
       <Toaster />
-      {session && <ChatPanel id={ASSISTANT_ID} open={assistantOpen} onOpenChange={setAssistantOpen} />}
+      {session && <ChatPanel key={session.userId} id={ASSISTANT_ID} open={assistantOpen} onOpenChange={setAssistantOpen} />}
     </div>
   )
 }

@@ -319,6 +319,172 @@ def test_unknown_station_is_rejected(run):
     assert response.status_code == 400, response.text
 
 
+def test_concurrent_first_preference_and_saved_item_writes_succeed_without_500(run):
+    """Two simultaneous first saves on a new account must never raise a duplicate-key 500."""
+    import concurrent.futures
+    import secrets
+    import threading
+
+    from fastapi.testclient import TestClient
+    from app.db import SessionLocal
+    from app.main import app
+    from app.models import Favourite, SavedPassenger, UserPreference
+
+    def _new_account(client: TestClient) -> tuple[int, dict[str, str]]:
+        email = f"prefs-{secrets.token_hex(4)}@example.com"
+        reg = client.post("/auth/register", json={"email": email, "password": "racepass1"})
+        assert reg.status_code == 201, reg.text
+        uid = reg.json()["id"]
+        run.extra_user_ids.append(uid)
+        login = client.post("/auth/login", json={"email": email, "password": "racepass1"})
+        assert login.status_code == 200, login.text
+        return uid, {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    same_body = {"origin": run.station_code["A"], "destination": run.station_code["C"]}
+    alt_body = {"origin": run.station_code["B"], "destination": run.station_code["A"]}
+
+    with TestClient(app, raise_server_exceptions=False) as client, concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        # 1. Identical concurrent first preference writes on a brand-new account.
+        uid_same, headers_same = _new_account(client)
+        barrier = threading.Barrier(2)
+
+        def _put_same(_):
+            barrier.wait(timeout=10)
+            return client.put("/me/preferences", json=same_body, headers=headers_same)
+
+        replies = list(pool.map(_put_same, [0, 1]))
+        assert [r.status_code for r in replies] == [200, 200], [r.text for r in replies]
+
+        # 2. Different-value concurrent first preference writes stay atomic (never mixed pair).
+        uid_diff, headers_diff = _new_account(client)
+        barrier2 = threading.Barrier(2)
+
+        def _put_diff(body):
+            barrier2.wait(timeout=10)
+            return client.put("/me/preferences", json=body, headers=headers_diff)
+
+        replies2 = list(pool.map(_put_diff, [same_body, alt_body]))
+        assert [r.status_code for r in replies2] == [200, 200], [r.text for r in replies2]
+        assert [r.json() for r in replies2] == [same_body, alt_body]
+        stored = client.get("/me/preferences", headers=headers_diff).json()
+        assert (stored["origin"], stored["destination"]) in {
+            (same_body["origin"], same_body["destination"]),
+            (alt_body["origin"], alt_body["destination"]),
+        }
+
+        # 3. Concurrent duplicate saved passenger and favourite writes do not 500.
+        barrier3 = threading.Barrier(2)
+
+        def _add_pax(_):
+            barrier3.wait(timeout=10)
+            return client.post("/me/passengers", json={"name": "Race Companion"}, headers=headers_same)
+
+        pax_replies = list(pool.map(_add_pax, [0, 1]))
+        assert [r.status_code for r in pax_replies] == [201, 201], [r.text for r in pax_replies]
+
+        assert pax_replies[0].json() == pax_replies[1].json()
+        fav_body = {"train_code": f"T{run.station_code['A'][1:]}", "origin": run.station_code["A"], "destination": run.station_code["C"]}
+        barrier4 = threading.Barrier(2)
+
+        def _put_fav(_):
+            barrier4.wait(timeout=10)
+            return client.put("/me/favourites", json=fav_body, headers=headers_same)
+
+        fav_replies = list(pool.map(_put_fav, [0, 1]))
+        assert [r.status_code for r in fav_replies] == [200, 200], [r.text for r in fav_replies]
+        assert fav_replies[0].json() == fav_replies[1].json()
+
+    db = SessionLocal()
+    try:
+        assert db.query(UserPreference).filter(UserPreference.user_id == uid_same).count() == 1
+        assert db.query(UserPreference).filter(UserPreference.user_id == uid_diff).count() == 1
+        assert db.query(SavedPassenger).filter(SavedPassenger.user_id == uid_same).count() == 1
+        assert db.query(Favourite).filter(Favourite.user_id == uid_same).count() == 1
+    finally:
+        db.close()
+
+
+def test_concurrent_registration_claims_one_normalised_address(run):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    address = f"trial-{uuid.uuid4().hex}@example.com"
+    barrier = threading.Barrier(3)
+
+    with TestClient(app, raise_server_exceptions=False) as client, ThreadPoolExecutor(max_workers=3) as pool:
+        def register(email):
+            barrier.wait(timeout=10)
+            return client.post("/auth/register", json={"email": email, "password": "register1"})
+
+        replies = list(pool.map(register, [address, address.upper(), f" {address} "]))
+    users = [r.json() for r in replies if r.status_code == 201]
+    run.extra_user_ids.extend(user["id"] for user in users)
+    assert sorted(r.status_code for r in replies) == [201, 409, 409]
+    assert users[0]["email"] == address
+
+
+def test_registration_rejects_invalid_addresses_and_truncated_passwords(run):
+    address = f"limit-{uuid.uuid4().hex}@example.com"
+    for email in ("   ", "foo", "a@ @example.com"):
+        response = run.client.post("/auth/register", json={"email": email, "password": "register1"})
+        assert response.status_code == 422
+
+    exact = {"email": address, "password": "鐵" * 24}
+    longer = {**exact, "password": exact["password"] + "x"}
+    rejected = run.client.post("/auth/register", json=longer)
+    assert rejected.status_code == 422
+    assert longer["password"] not in rejected.text
+    accepted = run.client.post("/auth/register", json=exact)
+    assert accepted.status_code == 201
+    run.extra_user_ids.append(accepted.json()["id"])
+    assert run.client.post("/auth/login", json=exact).status_code == 200
+    assert run.client.post("/auth/login", json=longer).status_code == 401
+
+
+def test_saved_items_reject_whitespace_only_identifiers(run):
+    passenger = run.client.post("/me/passengers", json={"name": "  "}, headers=run.headers)
+    favourite = run.client.put(
+        "/me/favourites",
+        json={"train_code": "   ", "origin": run.station_code["A"], "destination": run.station_code["C"]},
+        headers=run.headers,
+    )
+    assert passenger.status_code == favourite.status_code == 422
+    assert run.client.get("/me/passengers", headers=run.headers).json() == []
+    assert run.client.get("/me/favourites", headers=run.headers).json() == []
+
+
+def test_concurrent_search_history_returns_one_current_entry_per_pair(run):
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+
+    from app.db import SessionLocal
+    from app.models import SearchHistory
+
+    barrier = threading.Barrier(4)
+    pair = {"origin": run.station_code["A"], "destination": run.station_code["C"]}
+
+    def search(day):
+        barrier.wait(timeout=10)
+        return run.client.post("/me/search-history", json={**pair, "date": day}, headers=run.headers)
+
+    days = [f"2027-01-0{i}" for i in range(1, 5)]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        replies = list(pool.map(search, days))
+
+    assert sorted(r.status_code for r in replies) == [200, 200, 200, 201]
+    for reply, day in zip(replies, days):
+        assert [item["date"] for item in reply.json()] == [day]
+    with SessionLocal() as db:
+        stored = db.query(SearchHistory).filter_by(user_id=run.user_id).one()
+        assert stored.travel_date.isoformat() in days
+    assert run.client.delete("/me/search-history", headers=run.headers).status_code == 204
+    assert run.client.get("/me/search-history", headers=run.headers).json() == []
+
+
 def test_search_history_keeps_one_row_per_station_pair(run):
     body = {"origin": run.station_code["A"], "destination": run.station_code["C"], "date": "2026-11-01"}
     run.client.post("/me/search-history", json=body, headers=run.headers)

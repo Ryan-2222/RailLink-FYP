@@ -215,6 +215,7 @@ class Mailbox:
 @pytest.fixture(autouse=True)
 def mailbox(monkeypatch):
     box = Mailbox()
+    monkeypatch.setattr(settings, "smtp_host", "mail.invalid")
     monkeypatch.setattr("app.notify.send_email", box.send)
     yield box
 

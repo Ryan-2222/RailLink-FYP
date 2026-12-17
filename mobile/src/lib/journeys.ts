@@ -353,7 +353,10 @@ export function journeyListEmpty(filters: JourneyListFilters): { title: string; 
   }
 }
 
-export function bookHref(offer: JourneyOffer): string {
+type BookingLegIds = Pick<JourneyLeg, 'schedule_id' | 'board_station_id' | 'alight_station_id'>
+
+/** Shared by search results and the sign-in return path for direct links. */
+export function bookHref(offer: { legs: readonly BookingLegIds[] }, passengers?: number): string {
   const [first, second] = offer.legs
   const params = new URLSearchParams({
     board: String(first.board_station_id),
@@ -363,6 +366,9 @@ export function bookHref(offer: JourneyOffer): string {
     params.set('schedule2', String(second.schedule_id))
     params.set('board2', String(second.board_station_id))
     params.set('alight2', String(second.alight_station_id))
+  }
+  if (typeof passengers === 'number' && Number.isInteger(passengers) && passengers > 1 && passengers <= 9) {
+    params.set('passengers', String(passengers))
   }
   return `/book/${first.schedule_id}?${params.toString()}`
 }

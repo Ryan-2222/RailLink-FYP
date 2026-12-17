@@ -19,6 +19,10 @@ log = logging.getLogger(__name__)
 
 
 def deliver_booking_email(booking_ref: str, kind: str) -> None:
+    # No delivery is possible. Skip the independent lookup, claim and release
+    # transactions so a booking burst cannot exhaust the pool on disabled mail.
+    if not settings.smtp_host.strip():
+        return
     try:
         _deliver(booking_ref, kind)
     except Exception:

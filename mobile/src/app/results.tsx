@@ -107,7 +107,7 @@ export default function ResultsScreen() {
                 key={group.id}
                 group={group}
                 onBook={(offer) => {
-                  const next = bookHref(offer)
+                  const next = bookHref(offer, passengers)
                   if (!session) router.push({ pathname: '/login', params: { next } })
                   else router.push(next)
                 }}

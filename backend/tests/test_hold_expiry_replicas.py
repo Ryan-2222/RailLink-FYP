@@ -120,6 +120,24 @@ def test_lazy_expiry_runs_while_another_replica_holds_the_sweep_lock(run):
         outsider.close()
 
 
+def test_sweep_can_expire_a_hold_with_one_pool_slot(run, monkeypatch):
+    from sqlalchemy.orm import sessionmaker
+
+    import app.hold_expiry as sweep
+
+    ticket_id = _insert(run, "01D", "reserved", settings.hold_minutes + 1)
+    small = create_engine(settings.database_url, pool_size=1, max_overflow=0, pool_timeout=0.4)
+    monkeypatch.setattr(sweep, "engine", small)
+    monkeypatch.setattr(sweep, "SessionLocal", sessionmaker(bind=small, autoflush=False))
+    try:
+        assert sweep.expire_holds_once() >= 1
+        assert small.pool.checkedout() == 0
+        assert _lock_is_free()
+        assert _status(ticket_id) == "cancelled"
+    finally:
+        small.dispose()
+
+
 def test_sweeper_releases_the_lock(run):
     _insert(run, "01A", "reserved", settings.hold_minutes + 5)
 

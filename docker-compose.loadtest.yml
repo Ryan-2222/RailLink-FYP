@@ -64,7 +64,7 @@ services:
       CORS_ORIGINS: http://localhost:5173
       PUBLIC_APP_URL: http://localhost:5173
       HOLD_MINUTES: "10"
-      # Empty host: the hold mail path runs, then skips SMTP.
+      # An empty host skips email composition, claims and SMTP.
       SMTP_HOST: ""
       # Chat is not on the load-test path. No key is set, so POST /chat
       # returns 503 until HKBU_API_KEY is provided.

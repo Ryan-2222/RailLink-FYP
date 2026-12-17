@@ -2,9 +2,11 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import func
+from sqlalchemy.dialects.mysql import insert as mysql_insert
+from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import Session
 
-from app.db import get_db
+from app.db import get_db, mysql_errno
 from app.deps import get_current_user
 from app.models import Favourite, SavedPassenger, SearchHistory, Station, User, UserPreference
 from app.schemas import (
@@ -31,6 +33,12 @@ def _known_station(db: Session, text: str) -> Station:
     return station
 
 
+def _lock_history(db: Session, user_id: int) -> None:
+    # A new route has no history row to lock. Serialise replace and clear on
+    # the account row so other accounts remain independent.
+    db.query(User.id).filter(User.id == user_id).with_for_update().one()
+
+
 @router.get("/passengers", response_model=list[SavedPassengerOut])
 def list_passengers(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> list[SavedPassenger]:
     return db.query(SavedPassenger).filter(SavedPassenger.user_id == user.id).order_by(SavedPassenger.id).all()
@@ -41,20 +49,27 @@ def add_passenger(
     body: SavedPassengerIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> SavedPassenger:
-    name = body.name.strip()
-    existing = (
-        db.query(SavedPassenger)
-        .filter(SavedPassenger.user_id == user.id, func.lower(SavedPassenger.name) == name.lower())
-        .first()
+) -> SavedPassengerOut:
+    name = body.name
+    matching = db.query(SavedPassenger).filter(
+        SavedPassenger.user_id == user.id, func.lower(SavedPassenger.name) == name.lower()
     )
+    existing = matching.first()
     if existing is not None:
-        return existing
+        return SavedPassengerOut.model_validate(existing)
     passenger = SavedPassenger(user_id=user.id, name=name)
     db.add(passenger)
-    db.commit()
-    db.refresh(passenger)
-    return passenger
+    try:
+        db.flush()
+        result = SavedPassengerOut.model_validate(passenger)
+        db.commit()
+        return result
+    except IntegrityError:
+        db.rollback()
+        existing = matching.first()
+        if existing is None:
+            raise
+        return SavedPassengerOut.model_validate(existing)
 
 
 @router.delete("/passengers/{passenger_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -85,27 +100,29 @@ def save_favourite(
     body: FavouriteIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> Favourite:
+) -> FavouriteOut:
     origin = _known_station(db, body.origin).code
     destination = _known_station(db, body.destination).code
     code = body.train_code.strip().upper()
-    existing = (
-        db.query(Favourite)
-        .filter(
-            Favourite.user_id == user.id,
-            Favourite.train_code == code,
-            Favourite.origin == origin,
-            Favourite.destination == destination,
-        )
-        .first()
+    matching = db.query(Favourite).filter_by(
+        user_id=user.id, train_code=code, origin=origin, destination=destination
     )
+    existing = matching.first()
     if existing is not None:
-        return existing
+        return FavouriteOut.model_validate(existing)
     favourite = Favourite(user_id=user.id, train_code=code, origin=origin, destination=destination)
     db.add(favourite)
-    db.commit()
-    db.refresh(favourite)
-    return favourite
+    try:
+        db.flush()
+        result = FavouriteOut.model_validate(favourite)
+        db.commit()
+        return result
+    except IntegrityError:
+        db.rollback()
+        existing = matching.first()
+        if existing is None:
+            raise
+        return FavouriteOut.model_validate(existing)
 
 
 @router.delete("/favourites", status_code=status.HTTP_204_NO_CONTENT)
@@ -155,26 +172,22 @@ def add_history(
 ) -> list[SearchHistoryOut]:
     origin = _known_station(db, body.origin).code
     destination = _known_station(db, body.destination).code
-    # Searching the same pair again moves it to the top instead of adding a row.
-    same = (
-        db.query(SearchHistory)
-        .filter(
-            SearchHistory.user_id == user.id,
-            SearchHistory.origin == origin,
-            SearchHistory.destination == destination,
-        )
-        .all()
-    )
-    for row in same:
-        db.delete(row)
+    _lock_history(db, user.id)
+    # Also collapse duplicates left by older concurrent saves.
+    replaced = db.query(SearchHistory).filter_by(
+        user_id=user.id, origin=origin, destination=destination
+    ).delete(synchronize_session=False)
     db.add(SearchHistory(user_id=user.id, origin=origin, destination=destination, travel_date=body.date))
+    db.flush()
+    recent = list_history(db, user)
     db.commit()
-    response.status_code = status.HTTP_200_OK if same else status.HTTP_201_CREATED
-    return list_history(db, user)
+    response.status_code = status.HTTP_200_OK if replaced else status.HTTP_201_CREATED
+    return recent
 
 
 @router.delete("/search-history", status_code=status.HTTP_204_NO_CONTENT)
 def clear_history(db: Session = Depends(get_db), user: User = Depends(get_current_user)) -> None:
+    _lock_history(db, user.id)
     db.query(SearchHistory).filter(SearchHistory.user_id == user.id).delete()
     db.commit()
 
@@ -189,16 +202,25 @@ def save_preferences(
     body: PreferenceIn,
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
-) -> UserPreference:
+) -> PreferenceOut:
     origin = _known_station(db, body.origin).code
     destination = _known_station(db, body.destination).code
-    prefs = db.get(UserPreference, user.id)
-    if prefs is None:
-        prefs = UserPreference(user_id=user.id, origin=origin, destination=destination)
-        db.add(prefs)
+    values = {"user_id": user.id, "origin": origin, "destination": destination}
+    if db.get_bind().dialect.name == "mysql":
+        stmt = mysql_insert(UserPreference).values(**values).on_duplicate_key_update(
+            origin=origin, destination=destination
+        )
+        for attempt in range(3):
+            try:
+                db.execute(stmt)
+                db.commit()
+                break
+            except OperationalError as exc:
+                db.rollback()
+                if attempt == 2 or mysql_errno(exc) not in (1205, 1213):
+                    raise
     else:
-        prefs.origin = origin
-        prefs.destination = destination
-    db.commit()
-    db.refresh(prefs)
-    return prefs
+        db.merge(UserPreference(**values))
+        db.commit()
+    # After commit a later request may already have replaced this pair.
+    return PreferenceOut(origin=origin, destination=destination)

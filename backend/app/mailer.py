@@ -1,6 +1,7 @@
-"""SMTP delivery. An empty SMTP_HOST raises MailNotConfigured and nothing is sent."""
+"""SMTP delivery. Verify the server before sending credentials."""
 
 import smtplib
+import ssl
 from collections.abc import Sequence
 from email.message import EmailMessage
 
@@ -22,15 +23,17 @@ def send_email(
     host = settings.smtp_host.strip()
     if not host:
         raise MailNotConfigured("SMTP_HOST is empty")
+    if settings.smtp_username and not (settings.smtp_starttls or settings.smtp_use_ssl):
+        raise MailNotConfigured("SMTP authentication requires STARTTLS or implicit TLS")
 
     message = build_message(to, subject, body, html=html, inline_images=inline_images)
     if settings.smtp_use_ssl:
-        smtp = smtplib.SMTP_SSL(host, settings.smtp_port, timeout=10)
+        smtp = smtplib.SMTP_SSL(host, settings.smtp_port, timeout=10, context=ssl.create_default_context())
     else:
         smtp = smtplib.SMTP(host, settings.smtp_port, timeout=10)
     try:
         if settings.smtp_starttls and not settings.smtp_use_ssl:
-            smtp.starttls()
+            smtp.starttls(context=ssl.create_default_context())
         if settings.smtp_username:
             smtp.login(settings.smtp_username, settings.smtp_password)
         smtp.send_message(message)

@@ -2,6 +2,11 @@ import { useSyncExternalStore } from 'react'
 import Constants from 'expo-constants'
 import { Platform } from 'react-native'
 import { normalizeApiBase } from '../../../shared/src/returnLink'
+import { admission } from './admission'
+import { authStore } from './auth'
+import { checkoutSessions } from './checkoutSessions'
+import { holdStore } from './holds'
+import { queryClient } from './queryClient'
 import { plain } from './storage'
 
 const KEY = 'raillink.apiBase'
@@ -24,6 +29,21 @@ export function defaultApiBase(): string {
   return 'http://127.0.0.1:8000'
 }
 
+async function changeServer(next: string | null) {
+  if (authStore.get()) throw new Error('Sign out to change the API server.')
+  const changed = (next ?? defaultApiBase()) !== (override ?? defaultApiBase())
+  if (changed) {
+    // Booking references and user IDs belong to one server, even after expiry.
+    await Promise.all([holdStore.clear(), checkoutSessions.clear()])
+    admission.clear()
+    queryClient.clear()
+  }
+  if (next === null) await plain.remove(KEY)
+  else await plain.set(KEY, next)
+  override = next
+  emit()
+}
+
 export const apiBaseStore = {
   current: () => override ?? defaultApiBase(),
   saved: () => override,
@@ -34,16 +54,11 @@ export const apiBaseStore = {
   },
 
   async set(value: string) {
-    const next = normalizeApiBase(value)
-    override = next
-    await plain.set(KEY, next)
-    emit()
+    await changeServer(normalizeApiBase(value))
   },
 
   async clear() {
-    override = null
-    await plain.remove(KEY)
-    emit()
+    await changeServer(null)
   },
 
   subscribe(listener: Listener) {

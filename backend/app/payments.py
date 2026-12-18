@@ -258,19 +258,27 @@ def read_webhook(payload: bytes, signature: str | None):
 
 
 def payment_from_event(event) -> CheckoutPayment | None:
-    if event["type"] != "checkout.session.completed":
+    if event.get("type") not in ("checkout.session.completed", "checkout.session.async_payment_succeeded"):
         return None
     session = event["data"]["object"]
+    # A webhook secret is independent of the test key used for outbound calls.
+    if event.get("livemode") is not False or session.get("livemode") is not False:
+        return None
     meta = session.get("metadata") or {}
     intent = session.get("payment_intent")
     intent_id, intent_status = _intent_parts(intent)
+    # Delayed methods can complete Checkout before payment succeeds. Acknowledge
+    # the pending event and let the later paid event use the same fulfilment path.
+    payment_status = _as_paid(str(session.get("payment_status") or ""), intent_status)
+    if payment_status != "paid":
+        return None
     raw_session_id = session.get("id")
     return CheckoutPayment(
         booking_ref=str(meta.get("booking_ref") or ""),
         user_id=_user_id(meta),
         amount_total=_amount_total(session.get("amount_total"), intent),
         currency=str(session.get("currency") or "").lower(),
-        payment_status=_as_paid(str(session.get("payment_status") or ""), intent_status),
+        payment_status=payment_status,
         payment_intent=intent_id,
         session_id=raw_session_id if isinstance(raw_session_id, str) else None,
         session_status=str(session.get("status") or ""),

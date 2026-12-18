@@ -21,7 +21,7 @@ cp .env.example .env
 npx expo start
 ```
 
-Open the project in Expo Go, or press `a` for an Android emulator. The API address can also be changed later under Account. Do not add `/api` — that prefix is only the web dev proxy.
+Open the project in Expo Go, or press `a` for an Android emulator. Sign out before changing the API address under Account. Switching servers clears local holds, checkout attempts, admission and cached results. It leaves orders on the original server intact. Omit `/api`, which is only the web dev proxy.
 
 | Where the app runs | API address |
 | --- | --- |

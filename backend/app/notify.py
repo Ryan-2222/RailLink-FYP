@@ -44,9 +44,9 @@ def _deliver(booking_ref: str, kind: str) -> None:
             html=content.html,
             inline_images=content.inline_images,
         )
-    except MailNotConfigured:
+    except MailNotConfigured as error:
         _release(booking_ref, kind)
-        log.info("SMTP is not configured; skipped the %s email for %s", kind, booking_ref)
+        log.warning("Skipped the %s email for %s: %s", kind, booking_ref, error)
     except Exception:
         _release(booking_ref, kind)
         raise

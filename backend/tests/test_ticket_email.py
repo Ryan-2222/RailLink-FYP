@@ -2,6 +2,7 @@
 
 import io
 import re
+import ssl
 from datetime import datetime
 from decimal import Decimal
 
@@ -93,15 +94,28 @@ def test_unset_smtp_does_not_open_a_connection(monkeypatch):
 
 
 @pytest.mark.unit
-def test_smtp_starttls_and_login_follow_the_environment(monkeypatch):
+@pytest.mark.parametrize("implicit_tls", [False, True], ids=["starttls", "implicit-tls"])
+def test_smtp_verifies_the_server_before_login(monkeypatch, implicit_tls):
     captured = {}
 
+    def check_tls(context):
+        assert isinstance(context, ssl.SSLContext)
+        assert context.check_hostname is True
+        assert context.verify_mode == ssl.CERT_REQUIRED
+
     class FakeSMTP:
-        def __init__(self, host, port, timeout=None):
+        def __init__(self, host, port, timeout=None, *, context=None):
             captured["target"] = (host, port)
             captured["order"] = []
+            if implicit_tls:
+                check_tls(context)
+                captured["order"].append("ssl")
+            else:
+                assert context is None
 
-        def starttls(self):
+        def starttls(self, *, context=None):
+            assert not implicit_tls
+            check_tls(context)
             captured["order"].append("starttls")
 
         def login(self, username, password):
@@ -115,25 +129,42 @@ def test_smtp_starttls_and_login_follow_the_environment(monkeypatch):
             captured["order"].append("quit")
 
     monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
-    monkeypatch.setattr(settings, "smtp_port", 587)
+    port = 465 if implicit_tls else 587
+    monkeypatch.setattr(settings, "smtp_port", port)
     monkeypatch.setattr(settings, "smtp_username", "raillink.cs@gmail.com")
     monkeypatch.setattr(settings, "smtp_password", "placeholder-not-a-password")
     monkeypatch.setattr(settings, "smtp_from", "RailLink <raillink.cs@gmail.com>")
-    monkeypatch.setattr(settings, "smtp_starttls", True)
-    monkeypatch.setattr(settings, "smtp_use_ssl", False)
-    monkeypatch.setattr("app.mailer.smtplib.SMTP", FakeSMTP)
-    monkeypatch.setattr("app.mailer.smtplib.SMTP_SSL", FakeSMTP)
+    monkeypatch.setattr(settings, "smtp_starttls", not implicit_tls)
+    monkeypatch.setattr(settings, "smtp_use_ssl", implicit_tls)
+
+    def wrong_mode(*args, **kwargs):
+        pytest.fail("Wrong SMTP transport selected")
+
+    monkeypatch.setattr("app.mailer.smtplib.SMTP", wrong_mode if implicit_tls else FakeSMTP)
+    monkeypatch.setattr("app.mailer.smtplib.SMTP_SSL", FakeSMTP if implicit_tls else wrong_mode)
 
     send_email("ada@example.com", "subject", "body")
 
-    assert captured["target"] == ("smtp.example.com", 587)
+    assert captured["target"] == ("smtp.example.com", port)
     assert captured["order"] == [
-        "starttls",
+        "ssl" if implicit_tls else "starttls",
         ("login", "raillink.cs@gmail.com", "placeholder-not-a-password"),
         "send",
         "quit",
     ]
     assert captured["message"]["From"] == "RailLink <raillink.cs@gmail.com>"
+
+
+@pytest.mark.unit
+def test_smtp_credentials_require_tls(monkeypatch):
+    monkeypatch.setattr(settings, "smtp_host", "smtp.example.com")
+    monkeypatch.setattr(settings, "smtp_username", "example")
+    monkeypatch.setattr(settings, "smtp_password", "placeholder-not-a-password")
+    monkeypatch.setattr(settings, "smtp_starttls", False)
+    monkeypatch.setattr(settings, "smtp_use_ssl", False)
+    monkeypatch.setattr("app.mailer.smtplib.SMTP", lambda *a, **kw: pytest.fail("Opened plaintext SMTP"))
+    with pytest.raises(MailNotConfigured, match="TLS"):
+        send_email("ada@example.com", "subject", "body")
 
 
 def _ticket(**overrides) -> TicketCopy:

@@ -29,6 +29,12 @@ export function holdDeadline(booking: Booking, sentAt: number): number {
 export const holdStore = {
   all: () => snapshot,
 
+  async clear() {
+    await plain.remove(KEY)
+    holds = {}
+    emit()
+  },
+
   async hydrate() {
     try {
       holds = JSON.parse((await plain.get(KEY)) ?? '{}') as Record<string, Hold>

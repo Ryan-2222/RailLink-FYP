@@ -1,5 +1,8 @@
 """Stripe sandbox rules with Stripe replaced. A live key is refused."""
 
+import hmac
+import json
+import time
 from decimal import Decimal
 
 import pytest
@@ -7,6 +10,7 @@ from fastapi import HTTPException
 
 from app.config import settings
 from app.db import SessionLocal
+from app.models import BookingEvent
 from app.payments import CheckoutPayment
 from app.routers.bookings import fulfill_checkout
 
@@ -122,3 +126,78 @@ def test_webhook_without_a_secret_is_refused(run, monkeypatch):
         headers={"stripe-signature": "t=1,v1=deadbeef"},
     )
     assert response.status_code == 503, response.text
+
+
+def _session(run):
+    response = run.client.post("/bookings", headers=run.headers, json={
+        "schedule_id": run.schedule_id,
+        "board_station_id": run.station["A"],
+        "alight_station_id": run.station["B"],
+        "seat_nos": ["01A"],
+        "passenger_names": ["Checkout test"],
+    })
+    assert response.status_code == 201
+    hold = response.json()
+    return {
+        "id": "cs_test_delivery",
+        "object": "checkout.session",
+        "livemode": False,
+        "payment_status": "paid",
+        "payment_intent": "pi_test_delivery",
+        "amount_total": int(Decimal(hold["total_fare"]) * 100),
+        "currency": "hkd",
+        "metadata": {"booking_ref": hold["booking_ref"], "user_id": str(run.user_id)},
+    }
+
+
+def _send_event(run, monkeypatch, session, kind="completed", *, tamper=False):
+    secret = "whsec_fixture"
+    monkeypatch.setattr(settings, "stripe_webhook_secret", secret)
+    payload = json.dumps({
+        "object": "event", "type": f"checkout.session.{kind}",
+        "livemode": session["livemode"], "data": {"object": session},
+    }).encode()
+    timestamp = str(int(time.time()))
+    signature = hmac.new(secret.encode(), timestamp.encode() + b"." + payload, "sha256").hexdigest()
+    return run.client.post(
+        "/stripe/webhook", content=payload + (b" " if tamper else b""),
+        headers={"Stripe-Signature": f"t={timestamp},v1={signature}"},
+    )
+
+
+def _status(run, session):
+    bookings = run.client.get("/bookings", headers=run.headers).json()
+    return next(b["status"] for b in bookings if b["booking_ref"] == session["metadata"]["booking_ref"])
+
+
+def test_signed_webhook_rejects_changed_bytes_and_replays_once(run, monkeypatch):
+    session = _session(run)
+    assert _send_event(run, monkeypatch, session, tamper=True).status_code == 400
+    assert _status(run, session) == "reserved"
+    for _ in range(2):
+        assert _send_event(run, monkeypatch, session).status_code == 200
+    assert _status(run, session) == "paid"
+    with SessionLocal() as db:
+        events = db.query(BookingEvent).filter_by(booking_ref=session["metadata"]["booking_ref"])
+        assert events.filter_by(event="paid").count() == 1
+
+
+def test_pending_checkout_waits_for_delayed_success(run, monkeypatch):
+    session = _session(run)
+    pending = dict(session, payment_status="unpaid")
+    assert _send_event(run, monkeypatch, pending).status_code == 200
+    assert _status(run, session) == "reserved"
+    assert _send_event(run, monkeypatch, session, "async_payment_succeeded").status_code == 200
+    assert _status(run, session) == "paid"
+
+
+def test_delayed_success_can_arrive_without_completion(run, monkeypatch):
+    session = _session(run)
+    assert _send_event(run, monkeypatch, session, "async_payment_succeeded").status_code == 200
+    assert _status(run, session) == "paid"
+
+
+def test_sandbox_ignores_live_webhook(run, monkeypatch):
+    session = dict(_session(run), livemode=True)
+    assert _send_event(run, monkeypatch, session).status_code == 200
+    assert _status(run, session) == "reserved"

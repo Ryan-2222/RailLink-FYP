@@ -50,7 +50,7 @@ Open `.env`. The table below is every key. Leave a line as it is when the setup 
 | `SMTP_USERNAME` | The Gmail address that sends the mail. The example is `raillink.cs@gmail.com`. |
 | `SMTP_PASSWORD` | The Gmail app password. Leave empty if you are not sending mail. |
 | `SMTP_FROM` | The From line on the email. The example is `RailLink <raillink.cs@gmail.com>`. |
-| `SMTP_STARTTLS` | Keep `true` with Gmail on port 587. |
+| `SMTP_STARTTLS` | Keep `true` with Gmail on port 587. Authentication requires STARTTLS or implicit TLS. The sender verifies the certificate chain and server name before login. |
 | `SMTP_USE_SSL` | Keep `false` on port 587. Use `true` only for an SSL port such as 465, and then set `SMTP_STARTTLS` to `false`. |
 | `REDIS_URL` | Keep `redis://127.0.0.1:6379/0` for tools on the host. Docker Compose replaces it with `redis://redis:6379/0`. |
 | `SEARCH_CACHE_ENABLED` | Keep `true`. Set `false` to always read train search from MySQL. |

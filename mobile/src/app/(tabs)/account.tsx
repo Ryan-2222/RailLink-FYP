@@ -20,10 +20,12 @@ export default function AccountScreen() {
   const [saved, setSaved] = useState(false)
   const [confirmOut, setConfirmOut] = useState(false)
 
-  const saveBase = async () => {
+  const saveBase = async (reset = false) => {
     setSaved(false)
     try {
-      await apiBaseStore.set(draft)
+      if (reset) await apiBaseStore.clear()
+      else await apiBaseStore.set(draft)
+      setDraft(apiBaseStore.current())
       setError(null)
       setSaved(true)
       void queryClient.invalidateQueries()
@@ -67,23 +69,23 @@ export default function AccountScreen() {
         <Text accessibilityRole="header" style={styles.heading}>
           API server
         </Text>
-        <Text style={styles.meta}>
-          A phone cannot use localhost for your computer. Use the computer’s LAN address, for example http://192.168.1.20:8000. The Android emulator uses http://10.0.2.2:8000. Do not add /api.
-        </Text>
-        <Field label="API base URL" value={draft} onChangeText={setDraft} error={error ?? undefined} autoComplete="off" />
-        <Button label="Save server" onPress={() => void saveBase()} />
-        <Button
-          label="Use the default"
-          tone="secondary"
-          onPress={() => {
-            void apiBaseStore.clear()
-            setDraft(defaultApiBase())
-            setError(null)
-            setSaved(true)
-          }}
-        />
-        {saved ? <Alert tone="ok">Saved. Requests now go to {current}.</Alert> : null}
-        <Text style={styles.meta}>Default on this device: {defaultApiBase()}</Text>
+        {session ? (
+          <>
+            <Text style={styles.meta}>{current}</Text>
+            <Text style={styles.meta}>Sign out to change the API server.</Text>
+          </>
+        ) : (
+          <>
+            <Text style={styles.meta}>
+              Use a trusted server. On a phone, enter the computer’s LAN address, for example http://192.168.1.20:8000. The Android emulator uses http://10.0.2.2:8000. Omit /api.
+            </Text>
+            <Field label="API base URL" value={draft} onChangeText={setDraft} error={error ?? undefined} autoComplete="off" />
+            <Button label="Save server" onPress={() => void saveBase()} />
+            <Button label="Use the default" tone="secondary" onPress={() => void saveBase(true)} />
+            {saved ? <Alert tone="ok">Saved. Requests now go to {current}.</Alert> : null}
+            <Text style={styles.meta}>Default on this device: {defaultApiBase()}</Text>
+          </>
+        )}
       </Card>
 
       {confirmOut && (

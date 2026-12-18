@@ -241,3 +241,37 @@ test('a broken timetable link cannot hang or silently drop a transfer leg', asyn
     await expect(page.getByLabel('Passenger 1 full name')).toHaveCount(0)
   }
 })
+
+test('server settings stay locked during a session and reset stale payment data on a switch', async ({ page }) => {
+  await signIn(page)
+  await page.goto('/account')
+  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Save server' })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: 'Use the default' })).toHaveCount(0)
+  await expect(page.getByText('Sign out to change the API server.')).toBeVisible()
+
+  await page.getByRole('button', { name: 'Sign out' }).click()
+  await page.getByRole('button', { name: 'Sign out' }).last().click()
+  await expect(page.getByText('Where to today?')).toBeVisible()
+  await page.addInitScript(() => {
+    localStorage.setItem('raillink.checkoutSessions', JSON.stringify({ 'RL-TEST': { userId: 1, sessionId: 'cs_test_local' } }))
+    localStorage.setItem('raillink.holds', '{}')
+  })
+  await page.goto('/account')
+  const field = page.getByLabel('API base URL')
+  await expect(field).toBeVisible()
+  await field.fill('invalid')
+  await page.getByRole('button', { name: 'Save server' }).click()
+  await expect(page.getByText(/Enter an address like/)).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('raillink.checkoutSessions'))).toContain('cs_test_local')
+  // Stay on the loopback mock. A change of origin must discard the old provider state.
+  await page.route('http://localhost:8099/**', route => route.fulfill({ status: 200, json: [] }))
+  await field.fill('http://localhost:8099/')
+  await page.getByRole('button', { name: 'Save server' }).click()
+  await expect(page.getByText(/Saved. Requests now go to http:\/\/localhost:8099/)).toBeVisible()
+  expect(await page.evaluate(() => localStorage.getItem('raillink.checkoutSessions'))).toBeNull()
+  expect(await page.evaluate(() => localStorage.getItem('raillink.holds'))).toBeNull()
+  await page.getByRole('button', { name: 'Use the default' }).click()
+  await expect(field).toHaveValue(MOCK)
+  expect(await page.evaluate(() => localStorage.getItem('raillink.apiBase'))).toBeNull()
+})

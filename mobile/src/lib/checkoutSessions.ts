@@ -23,6 +23,11 @@ async function persist() {
 }
 
 export const checkoutSessions = {
+  async clear() {
+    await plain.remove(KEY)
+    attempts = {}
+  },
+
   async hydrate() {
     try {
       const parsed = JSON.parse((await plain.get(KEY)) ?? '{}') as Record<string, Attempt>

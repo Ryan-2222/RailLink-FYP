@@ -30,7 +30,7 @@ const variants: Record<Variant, string> = {
 /** 36px on a fine pointer, 44px wherever a finger might press it. */
 const compact = 'min-h-11 px-3 py-1.5 text-sm pointer-fine:min-h-9'
 
-export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
+interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant
   /** `sm` is for dense desktop rows. It stays 44px tall on touch screens. */
   size?: 'md' | 'sm'
@@ -67,7 +67,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
   )
 })
 
-export function Spinner({ className }: { className?: string }) {
+function Spinner({ className }: { className?: string }) {
   return (
     <svg
       className={cx('size-5 motion-safe:animate-spin', className)}
@@ -270,7 +270,7 @@ export function StatusChip({ status }: { status: string }) {
 
 /* Forms --------------------------------------------------------------- */
 
-export interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
+interface FieldProps extends InputHTMLAttributes<HTMLInputElement> {
   label: string
   hint?: string
   error?: string
@@ -314,7 +314,7 @@ export const Field = forwardRef<HTMLInputElement, FieldProps>(function Field(
   )
 })
 
-export interface SelectFieldProps extends SelectHTMLAttributes<HTMLSelectElement> {
+interface SelectFieldProps extends SelectHTMLAttributes<HTMLSelectElement> {
   label: string
 }
 
@@ -393,3 +393,5 @@ export function Dialog({
     </dialog>
   )
 }
+
+export const TABLE_FRAME = 'overflow-x-auto rounded-lg border border-slate-200 bg-white'

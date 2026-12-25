@@ -6,7 +6,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Machine, Snapshot } from '../../../shared/src/fsm'
 
-export type Effects<S extends string, C, E extends { type: string }> = Partial<
+type Effects<S extends string, C, E extends { type: string }> = Partial<
   Record<S, (context: C, send: (event: E) => boolean) => void>
 >
 

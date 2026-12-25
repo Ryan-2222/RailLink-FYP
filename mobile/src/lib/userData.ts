@@ -5,7 +5,7 @@ export interface SavedPassenger {
   name: string
 }
 
-export interface FavouriteTrain {
+interface FavouriteTrain {
   id: number
   key: string
   trainCode: string
@@ -24,7 +24,7 @@ export function favouriteKey(trainCode: string, origin: string, destination: str
   return `${trainCode}|${origin}|${destination}`
 }
 
-export function toFavourite(row: FavouriteRow): FavouriteTrain {
+function toFavourite(row: FavouriteRow): FavouriteTrain {
   return {
     id: row.id,
     key: favouriteKey(row.train_code, row.origin, row.destination),

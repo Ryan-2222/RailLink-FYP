@@ -5,40 +5,15 @@ import type { Booking, Ticket } from './api/types'
 import { durationMinutes } from './format'
 import { serverClock } from './serverClock'
 import { holdDeadline as computeHoldDeadline, parseServerInstant } from '../../../shared/src/holds.ts'
+import type { Hold, Journey, JourneyLeg } from '../../../shared/src/holds.ts'
 
 export { parseServerInstant }
+export type { Hold, Journey }
 
 export const HOLD_MINUTES = Number(import.meta.env.VITE_HOLD_MINUTES ?? 10)
 
-export interface JourneyLeg {
-  scheduleId: number
-  trainCode: string
-  boardStationId: number
-  alightStationId: number
-  origin: string
-  destination: string
-  departAt: string | null
-  arriveAt: string | null
-}
-
-export interface Journey {
-  scheduleId: number
-  trainCode: string
-  serviceDate: string
-  boardStationId: number
-  alightStationId: number
-  origin: string
-  destination: string
-  departAt: string | null
-  arriveAt: string | null
-  /** Set for a one-change journey, in riding order. */
-  legs?: JourneyLeg[]
-  interchange?: string | null
-  waitMinutes?: number | null
-}
-
 export function holdDeadline(booking: Booking, sentAt: number): number {
-  return bookingHoldExpiresAt(booking) ?? computeHoldDeadline(booking, sentAt, HOLD_MINUTES, (time) => serverClock.at(time))
+  return computeHoldDeadline(booking, sentAt, HOLD_MINUTES, (time) => serverClock.at(time))
 }
 
 /** Server instant when this unpaid booking releases its seats, or null once settled. */
@@ -46,14 +21,6 @@ export function bookingHoldExpiresAt(booking: Booking): number | null {
   if (booking.status !== 'reserved' || !booking.hold_expires_at) return null
   const parsed = parseServerInstant(booking.hold_expires_at)
   return Number.isNaN(parsed) ? null : parsed
-}
-
-export interface Hold {
-  ref: string
-  userId: number
-  expiresAt: number
-  journey: Journey
-  state: 'active' | 'expired'
 }
 
 /** The whole trip, read from the tickets. Two trains become one journey. */

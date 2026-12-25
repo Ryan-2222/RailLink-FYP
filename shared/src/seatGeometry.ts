@@ -4,15 +4,15 @@ import type { LayoutSeat, SeatLayout } from './seatLayout'
  * drawing fits a 320 px phone and a desktop column alike. A seat is drawn
  * 40 units wide; on a 360 px phone that is about 46 CSS px, above the
  * 44 px touch target size. */
-export const CELL = 46
+const CELL = 46
 export const SEAT = 40
-export const AISLE = 30
+const AISLE = 30
 export const WALL = 8
-export const INSET = 8
+const INSET = 8
 export const PAD = 14
 export const FRONT = 30
 export const VESTIBULE = 58
-export const ROW_H = 50
+const ROW_H = 50
 export const SECTION_H = 26
 
 export interface PlacedSeat {
@@ -22,13 +22,13 @@ export interface PlacedSeat {
   rowIndex: number
 }
 
-export interface SeatSection {
+interface SeatSection {
   y: number
   label: string
   business: boolean
 }
 
-export interface SeatGeometry {
+interface SeatGeometry {
   width: number
   height: number
   bodyW: number

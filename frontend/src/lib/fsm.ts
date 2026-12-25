@@ -3,10 +3,7 @@
 import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import type { Machine, Snapshot } from '../../../shared/src/fsm.ts'
 
-export type { Machine, MachineConfig, Snapshot } from '../../../shared/src/fsm.ts'
-export { createMachine, newIdempotencyKey } from '../../../shared/src/fsm.ts'
-
-export type Effects<S extends string, C, E extends { type: string }> = Partial<
+type Effects<S extends string, C, E extends { type: string }> = Partial<
   Record<S, (context: C, send: (event: E) => boolean) => void>
 >
 

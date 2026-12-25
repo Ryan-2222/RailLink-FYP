@@ -18,7 +18,7 @@ from app.routers import admin, analytics, auth, bookings, chat, journeys, me, sc
 
 
 def _wait_for_db() -> None:
-    for attempt in range(30):
+    for _ in range(30):
         try:
             with engine.connect() as conn:
                 conn.exec_driver_sql("SELECT 1")

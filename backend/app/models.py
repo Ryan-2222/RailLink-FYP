@@ -180,7 +180,6 @@ def segment_fare(board: ScheduleStop, alight: ScheduleStop) -> Decimal:
 STANDARD_LETTERS = "ABCD"
 BUSINESS_LETTERS = "ACF"
 SECOND_CLASS_LETTERS = "ABCDF"
-SEAT_CLASSES = ("standard", "business")
 
 
 def _second_class_letters(remaining: int) -> str:

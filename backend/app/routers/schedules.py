@@ -5,7 +5,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy.orm import Session, aliased, joinedload
 
 from app.db import get_db
-from app.deps import get_current_user
+from app.deps import get_current_user, load_schedule
 from app.inventory import expire_reserved, seats_sold_on_segment, taken_seats
 from app.journeys import visible_for_party
 from app import search_cache
@@ -21,21 +21,6 @@ from app.serializers import schedule_out, schedule_path
 from app.station_names import station_for
 
 router = APIRouter(prefix="/schedules", tags=["schedules"])
-
-
-def _load_schedule(db: Session, schedule_id: int) -> Schedule:
-    schedule = (
-        db.query(Schedule)
-        .options(
-            joinedload(Schedule.train),
-            joinedload(Schedule.stops).joinedload(ScheduleStop.station),
-        )
-        .filter(Schedule.id == schedule_id)
-        .first()
-    )
-    if schedule is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
-    return schedule
 
 
 def _matching_runs(db: Session, origin_text: str, destination_text: str, day: date_type):
@@ -145,7 +130,7 @@ def schedule_detail(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ) -> ScheduleOut:
-    return schedule_out(_load_schedule(db, schedule_id))
+    return schedule_out(load_schedule(db, schedule_id))
 
 
 @router.get("/{schedule_id}/seats", response_model=SeatMapOut)
@@ -157,7 +142,7 @@ def seat_map(
     _: User = Depends(get_current_user),
 ) -> SeatMapOut:
     expire_reserved(db)
-    schedule = _load_schedule(db, schedule_id)
+    schedule = load_schedule(db, schedule_id)
     board_seq = alight_seq = None
     if board_station_id is not None or alight_station_id is not None:
         stops = {stop.station_id: stop for stop in schedule.stops}

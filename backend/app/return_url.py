@@ -46,9 +46,7 @@ def _host_allowed(hostname: str, scheme: str) -> bool:
     public = urlparse(settings.public_app_url)
     public_host = (public.hostname or "").lower()
     if host == public_host:
-        if public.scheme == "https" and scheme == "http":
-            return False
-        return True
+        return not (public.scheme == "https" and scheme == "http")
     if host in {"localhost", "127.0.0.1", "::1"}:
         return True
     try:

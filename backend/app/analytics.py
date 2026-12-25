@@ -179,7 +179,7 @@ def _assemble(segment_rows, day_rows, pair_rows, status_rows, from_date: date, t
         for row in pair_rows
     ]
 
-    counts = {status: 0 for status in TICKET_STATUSES}
+    counts = dict.fromkeys(TICKET_STATUSES, 0)
     extra: list[AnalyticsStatusCount] = []
     for row in status_rows:
         status = row["status"]

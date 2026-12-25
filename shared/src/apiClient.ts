@@ -14,7 +14,7 @@ export class ApiError extends Error {
   }
 }
 
-/** The request never reached the server: offline, DNS, tunnel, timeout. */
+/** The client received no usable response. A timeout can occur after the server accepted a request. */
 export class NetworkError extends Error {
   constructor(message = 'No connection to the server') {
     super(message)
@@ -22,7 +22,7 @@ export class NetworkError extends Error {
   }
 }
 
-export interface RequestOptions {
+interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE'
   body?: unknown
   auth?: boolean
@@ -37,7 +37,7 @@ export interface Timed<T> {
   receivedAt: number
 }
 
-export interface ClientDeps {
+interface ClientDeps {
   baseUrl: () => string
   token: () => string | null
   onUnauthorized: () => void
@@ -55,26 +55,25 @@ export function errorMessage(error: unknown): string {
   return 'Something went wrong'
 }
 
-function readProblem(payload: unknown, fallback: string): { message: string; code: string | null; seats: string[] } {
-  const plain = (message: string) => ({ message, code: null, seats: [] as string[] })
-  if (!payload || typeof payload !== 'object' || !('detail' in payload)) return plain(fallback)
-  const detail = (payload as { detail: unknown }).detail
-  if (typeof detail === 'string') return plain(detail)
+/** Both direct responses and queued jobs carry the same FastAPI error detail. */
+export function apiErrorFromDetail(status: number, detail: unknown, fallback: string): ApiError {
+  if (typeof detail === 'string') return new ApiError(status, detail)
   if (Array.isArray(detail)) {
-    return plain(
-      detail
-        .map((item) => (item && typeof item === 'object' && 'msg' in item ? String(item.msg) : String(item)))
-        .join('; '),
-    )
+    const message = detail
+      .map((item) => (item && typeof item === 'object' && 'msg' in item ? String(item.msg) : String(item)))
+      .join('; ')
+    return new ApiError(status, message)
   }
   if (detail && typeof detail === 'object') {
     const body = detail as { code?: unknown; message?: unknown; seats?: unknown }
     const message = typeof body.message === 'string' ? body.message : fallback
     const code = typeof body.code === 'string' ? body.code : null
-    const seats = Array.isArray(body.seats) ? body.seats.filter((seat): seat is string => typeof seat === 'string') : []
-    return { message, code, seats }
+    const seats = Array.isArray(body.seats)
+      ? body.seats.filter((seat): seat is string => typeof seat === 'string')
+      : []
+    return new ApiError(status, message, code, seats)
   }
-  return plain(fallback)
+  return new ApiError(status, fallback)
 }
 
 function timeoutSignal(ms: number): { signal: AbortSignal; didTimeOut: () => boolean; cancel: () => void } {
@@ -129,13 +128,16 @@ export function createRequest(deps: ClientDeps) {
       })
     } catch (error) {
       if (signal?.aborted && !timeout.didTimeOut()) throw error
-      throw new NetworkError(timeout.didTimeOut() ? 'The server took too long to answer' : 'No connection to the server')
+      throw new NetworkError(
+        timeout.didTimeOut() ? 'The server took too long to answer' : 'No connection to the server',
+      )
     } finally {
       timeout.cancel()
     }
     const receivedAt = Date.now()
     deps.onResponse(response.headers.get('Date'), sentAt, receivedAt)
 
+    // A late rejection from an old login must not sign out a newer session.
     if (response.status === 401 && token && token === deps.token()) deps.onUnauthorized()
 
     if (!response.ok) {
@@ -148,8 +150,8 @@ export function createRequest(deps: ClientDeps) {
       if (response.status >= 502 && response.status <= 504 && payload === null) {
         throw new NetworkError('The server is unreachable')
       }
-      const problem = readProblem(payload, `${response.status} ${response.statusText}`)
-      throw new ApiError(response.status, problem.message, problem.code, problem.seats)
+      const detail = payload && typeof payload === 'object' && 'detail' in payload ? payload.detail : null
+      throw apiErrorFromDetail(response.status, detail, `${response.status} ${response.statusText}`)
     }
 
     const data = (response.status === 204 ? undefined : await response.json()) as T

@@ -1,57 +1,36 @@
 import { useEffect, useState } from 'react'
 import { ScrollView, StyleSheet, Text } from 'react-native'
 import { Alert, Button, Card } from '@/components/ui'
-import { api, errorMessage, type WaitingRoomStatus } from '@/lib/api'
+import { api, type WaitingRoomStatus } from '@/lib/api'
+import { waitingText, watchWaitingRoom } from '../../../shared/src/waitingRoom'
 import { admission } from '@/lib/admission'
 import { colors } from '@/lib/theme'
-
-function remember(result: WaitingRoomStatus) {
-  if (result.admitted && result.token) admission.set(result.token, result.expires_at)
-  if (result.bypass) admission.clear()
-}
 
 /** Same queue the website shows before a flash-sale booking. */
 export function WaitingRoom({ summary, onAdmitted }: { summary: string; onAdmitted: () => void }) {
   const [status, setStatus] = useState<WaitingRoomStatus | null>(null)
-  const [joined, setJoined] = useState(false)
-  const [busy, setBusy] = useState(false)
+  const [joining, setJoining] = useState(false)
   const [error, setError] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!joined || status?.admitted) return
-    const timer = setInterval(() => {
-      api
-        .waitingRoom()
-        .then((result) => {
-          remember(result)
-          setStatus(result)
-        })
-        .catch((reason: unknown) => setError(errorMessage(reason)))
-    }, 1000)
-    return () => clearInterval(timer)
-  }, [joined, status?.admitted])
-
   const join = () => {
-    setBusy(true)
     setError(null)
-    api
-      .joinWaitingRoom()
-      .then((result) => {
-        remember(result)
-        setStatus(result)
-        setJoined(true)
-      })
-      .catch((reason: unknown) => setError(errorMessage(reason)))
-      .finally(() => setBusy(false))
+    setJoining(true)
   }
 
-  const place = status?.position
-  const waitingText =
-    place == null
-      ? 'Waiting for a place in the queue.'
-      : place === 1
-        ? 'You are number 1 in the queue. You are next.'
-        : `You are number ${place} in the queue. ${status?.ahead ?? place - 1} people are ahead of you.`
+  useEffect(() => {
+    if (!joining) return
+    return watchWaitingRoom(
+      api,
+      admission,
+      (result) => {
+        setError(null)
+        setStatus(result)
+      },
+      (message, initial) => {
+        setError(message)
+        if (initial) setJoining(false)
+      },
+    )
+  }, [joining])
 
   return (
     <ScrollView contentContainerStyle={styles.page}>
@@ -61,13 +40,14 @@ export function WaitingRoom({ summary, onAdmitted }: { summary: string; onAdmitt
       <Text style={styles.summary}>{summary}</Text>
       <Card>
         <Text style={styles.body}>
-          A lot of people are booking at once. Join the queue so the train is not overwhelmed. Your place is kept in the order you arrived.
+          A lot of people are booking at once. Join the queue so the train is not overwhelmed. Your place is
+          kept in the order you arrived.
         </Text>
         {error ? <Alert>{error}</Alert> : null}
-        {!joined ? <Button label="Join the queue" busy={busy} onPress={join} /> : null}
-        {joined && status && !status.admitted ? (
+        {!status ? <Button label="Join the queue" busy={joining} onPress={join} /> : null}
+        {status && !status.admitted ? (
           <Text accessibilityRole="text" accessibilityLiveRegion="polite" style={styles.status}>
-            {waitingText}
+            {waitingText(status)}
           </Text>
         ) : null}
         {status?.admitted ? (

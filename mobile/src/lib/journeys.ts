@@ -1,66 +1,8 @@
-/** Journey search. A one-change hold is one POST /bookings with legs, not two bookings. */
+import { partySize } from '../../../shared/src/journey.ts'
+import type { JourneyLeg, JourneyOffer } from '../../../shared/src/types'
 
-export type JourneyLeg = {
-  schedule_id: number
-  train_code: string
-  service_date: string
-  board_station_id: number
-  alight_station_id: number
-  origin: string
-  destination: string
-  depart_at: string | null
-  arrive_at: string | null
-  fare: string
-  path: string
-  remaining_seats: number
-}
-
-/** A direct train, or two trains that meet at one station. */
-export type JourneyOffer = {
-  changes: number
-  service_date: string
-  origin: string
-  destination: string
-  depart_at: string | null
-  arrive_at: string | null
-  duration_minutes: number
-  fare: string
-  interchange: string | null
-  wait_minutes: number | null
-  legs: JourneyLeg[]
-}
-
-export type BookedLeg = {
-  scheduleId: number
-  boardStationId: number
-  alightStationId: number
-  seats: string[]
-}
-
-type ContactBody = {
-  contact_email?: string | null
-  contact_phone?: string | null
-}
-
-export type DirectBookingBody = ContactBody & {
-  schedule_id: number
-  board_station_id: number
-  alight_station_id: number
-  seat_nos: string[]
-  passenger_names: string[]
-}
-
-export type TransferBookingBody = ContactBody & {
-  passenger_names: string[]
-  legs: {
-    schedule_id: number
-    board_station_id: number
-    alight_station_id: number
-    seat_nos: string[]
-  }[]
-}
-
-export type BookingBody = DirectBookingBody | TransferBookingBody
+export type { JourneyOffer }
+export { bookingRequest } from '../../../shared/src/journey.ts'
 
 type TicketLike = {
   id: number
@@ -75,7 +17,7 @@ type TicketLike = {
   passenger_name: string
 }
 
-export type TripLeg = {
+type TripLeg = {
   trainCode: string
   origin: string
   destination: string
@@ -98,7 +40,9 @@ export type TripView = {
 }
 
 function finite(value: unknown): number | null {
-  const number = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN
+  if (typeof value !== 'number' && typeof value !== 'string') return null
+  if (typeof value === 'string' && !value.trim()) return null
+  const number = Number(value)
   return Number.isFinite(number) ? number : null
 }
 
@@ -142,10 +86,6 @@ export function waitMinutes(arrive: string | null, depart: string | null): numbe
   return Math.round((to - from) / 60_000)
 }
 
-function waitBetween(arrive: string | null, depart: string | null): number | null {
-  return waitMinutes(arrive, depart)
-}
-
 function asOffer(value: unknown): JourneyOffer | null {
   if (!value || typeof value !== 'object') return null
   const row = value as Record<string, unknown>
@@ -164,10 +104,13 @@ function asOffer(value: unknown): JourneyOffer | null {
     destination: text(row.destination) || last.destination,
     depart_at: clock(row.depart_at) ?? first.depart_at,
     arrive_at: clock(row.arrive_at) ?? last.arrive_at,
-    duration_minutes: finite(row.duration_minutes) ?? waitBetween(first.depart_at, last.arrive_at) ?? 0,
+    duration_minutes: finite(row.duration_minutes) ?? waitMinutes(first.depart_at, last.arrive_at) ?? 0,
     fare: typeof row.fare === 'number' ? row.fare.toFixed(2) : text(row.fare) || first.fare,
     interchange: legs.length > 1 ? text(row.interchange) || first.destination : null,
-    wait_minutes: legs.length > 1 ? finite(row.wait_minutes) ?? waitBetween(first.arrive_at, legs[1]?.depart_at ?? null) : null,
+    wait_minutes:
+      legs.length > 1
+        ? (finite(row.wait_minutes) ?? waitMinutes(first.arrive_at, legs[1]?.depart_at ?? null))
+        : null,
     legs,
   }
 }
@@ -177,17 +120,18 @@ export function parseJourneyOffers(payload: unknown): JourneyOffer[] {
   if (!Array.isArray(payload)) return []
   return payload.flatMap((row) => {
     const offer = asOffer(row)
-    if (!offer || offer.legs.length > 2) return []
-    return [offer]
+    return offer ? [offer] : []
   })
 }
 
 export function offerId(offer: JourneyOffer): string {
-  return offer.legs.map((leg) => `${leg.schedule_id}-${leg.board_station_id}-${leg.alight_station_id}`).join('+')
+  return offer.legs
+    .map((leg) => `${leg.schedule_id}-${leg.board_station_id}-${leg.alight_station_id}`)
+    .join('+')
 }
 
 /** All keeps both sections. The other two show one kind of journey. */
-export type JourneyKindFilter = 'all' | 'direct' | 'interchange'
+type JourneyKindFilter = 'all' | 'direct' | 'interchange'
 
 export const JOURNEY_FILTERS: { id: JourneyKindFilter; label: string }[] = [
   { id: 'all', label: 'All' },
@@ -215,7 +159,10 @@ export function isDirectArrival(offer: JourneyOffer): boolean {
  * Direct Arrival first, then Interchange. Order inside a section stays as given,
  * so sort before calling this. A section with no journeys is left out.
  */
-export function groupJourneyOffers(offers: JourneyOffer[], filter: JourneyKindFilter = 'all'): JourneySection[] {
+export function groupJourneyOffers(
+  offers: JourneyOffer[],
+  filter: JourneyKindFilter = 'all',
+): JourneySection[] {
   const direct: JourneyOffer[] = []
   const interchange: JourneyOffer[] = []
   for (const offer of offers) {
@@ -227,12 +174,17 @@ export function groupJourneyOffers(offers: JourneyOffer[], filter: JourneyKindFi
     sections.push({ id: 'direct', title: 'Direct Arrival', detail: 'No change of train', offers: direct })
   }
   if (filter !== 'direct' && interchange.length > 0) {
-    sections.push({ id: 'interchange', title: 'Interchange', detail: 'One change of train', offers: interchange })
+    sections.push({
+      id: 'interchange',
+      title: 'Interchange',
+      detail: 'One change of train',
+      offers: interchange,
+    })
   }
   return sections
 }
 
-export type JourneySort = 'depart' | 'duration' | 'fare'
+type JourneySort = 'depart' | 'duration' | 'fare'
 
 /** Web sort labels. Departure, duration, and fare reorder inside each section only. */
 export const JOURNEY_SORTS: { id: JourneySort; label: string }[] = [
@@ -281,12 +233,12 @@ export function journeyFiltersActive(filters: JourneyListFilters): boolean {
   )
 }
 
-export function seatsRemaining(offer: JourneyOffer): number {
+function seatsRemaining(offer: JourneyOffer): number {
   return Math.min(...offer.legs.map((leg) => leg.remaining_seats))
 }
 
 /** Same clock comparison as the result card: a train at this minute has departed. */
-export function journeyHasDeparted(offer: JourneyOffer, now: string): boolean {
+function journeyHasDeparted(offer: JourneyOffer, now: string): boolean {
   return Boolean(offer.depart_at && offer.depart_at.slice(0, 16) <= now)
 }
 
@@ -303,7 +255,11 @@ function departClock(value: string | null): string {
  * Filter, then sort. Sections stay separate: an earlier interchange does not
  * jump ahead of a later direct arrival. Sort only reorders journeys inside a section.
  */
-export function filterJourneyOffers(offers: JourneyOffer[], filters: JourneyListFilters, now: string): JourneyOffer[] {
+function filterJourneyOffers(
+  offers: JourneyOffer[],
+  filters: JourneyListFilters,
+  now: string,
+): JourneyOffer[] {
   const filtered = offers.filter((offer) => {
     if (filters.kind === 'direct' && !isDirectArrival(offer)) return false
     if (filters.kind === 'interchange' && isDirectArrival(offer)) return false
@@ -319,7 +275,11 @@ export function filterJourneyOffers(offers: JourneyOffer[], filters: JourneyList
   })
 }
 
-export function listJourneySections(offers: JourneyOffer[], filters: JourneyListFilters, now: string): JourneySection[] {
+export function listJourneySections(
+  offers: JourneyOffer[],
+  filters: JourneyListFilters,
+  now: string,
+): JourneySection[] {
   return groupJourneyOffers(filterJourneyOffers(offers, filters, now))
 }
 
@@ -367,49 +327,9 @@ export function bookHref(offer: { legs: readonly BookingLegIds[] }, passengers?:
     params.set('board2', String(second.board_station_id))
     params.set('alight2', String(second.alight_station_id))
   }
-  if (typeof passengers === 'number' && Number.isInteger(passengers) && passengers > 1 && passengers <= 9) {
-    params.set('passengers', String(passengers))
-  }
+  const party = partySize(passengers)
+  if (party != null && party > 1) params.set('passengers', String(party))
   return `/book/${first.schedule_id}?${params.toString()}`
-}
-
-/**
- * Direct bookings keep the single-train body. A one-change journey is one
- * order: passenger names once, and a leg for each train.
- */
-export function bookingRequest(
-  passengers: string[],
-  legs: BookedLeg[],
-  contact?: { email: string; phone: string },
-): BookingBody {
-  const names = passengers.map((name) => name.trim())
-  const details = contact
-    ? { contact_email: contact.email.trim() || null, contact_phone: contact.phone.trim() || null }
-    : {}
-  const [first, second] = legs
-  if (!first) {
-    return { schedule_id: 0, board_station_id: 0, alight_station_id: 0, seat_nos: [], passenger_names: names, ...details }
-  }
-  if (second) {
-    return {
-      passenger_names: names,
-      ...details,
-      legs: [first, second].map((leg) => ({
-        schedule_id: leg.scheduleId,
-        board_station_id: leg.boardStationId,
-        alight_station_id: leg.alightStationId,
-        seat_nos: leg.seats,
-      })),
-    }
-  }
-  return {
-    schedule_id: first.scheduleId,
-    board_station_id: first.boardStationId,
-    alight_station_id: first.alightStationId,
-    seat_nos: first.seats,
-    passenger_names: names,
-    ...details,
-  }
 }
 
 /** Group a booking's tickets into riding order. Two trains are one trip. */
@@ -449,7 +369,7 @@ export function tripFromTickets(tickets: TicketLike[]): TripView {
     arriveAt: last?.arriveAt ?? null,
     serviceDate: ordered[0]?.service_date ?? '',
     interchange: transfer ? first.destination : null,
-    waitMinutes: transfer ? waitBetween(first.arriveAt, legs[1].departAt) : null,
+    waitMinutes: transfer ? waitMinutes(first.arriveAt, legs[1].departAt) : null,
     legs,
   }
 }

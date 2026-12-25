@@ -11,11 +11,12 @@ from sqlalchemy.orm import Session
 
 from app.chat.pending import PendingAction, pending_store
 from app.config import settings
+from app.deps import load_schedule
 from app.inventory import expire_reserved
 from app.models import Station, User, segment_fare
 from app.routers.bookings import _cancel_unpaid, _owned_group, list_bookings, reserve_booking
 from app.routers.me import list_passengers
-from app.routers.schedules import _load_schedule, seat_map, segments_between
+from app.routers.schedules import seat_map, segments_between
 from app.schemas import MAX_PARTY, BookingIn, ChatCardOut
 from app.station_names import station_code_for
 
@@ -247,7 +248,7 @@ def prepare_hold(db: Session, user: User, args: HoldArgs, locale: str) -> dict:
         return {"error": f"These seats are not free: {missing}", "free_seats": seats["free_seats"]}
 
     try:
-        schedule = _load_schedule(db, args.schedule_id)
+        schedule = load_schedule(db, args.schedule_id)
     except HTTPException as error:
         return {"error": _detail(error)}
     stops = {stop.station_id: stop for stop in schedule.stops}

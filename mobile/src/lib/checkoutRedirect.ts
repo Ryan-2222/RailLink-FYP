@@ -51,7 +51,7 @@ function hasExpoGoConfig(config: ExpoGoConfigSignal): boolean {
 }
 
 /** Expo Go is storeClient or a manifest debugger host. appOwnership is not the signal. */
-export function isExpoGo(facts: CheckoutLinkFacts): boolean {
+function isExpoGo(facts: CheckoutLinkFacts): boolean {
   if (facts.platform === 'web') return false
   if (facts.executionEnvironment === 'storeClient') return true
   if (facts.appOwnership === 'expo') return true
@@ -59,7 +59,7 @@ export function isExpoGo(facts: CheckoutLinkFacts): boolean {
 }
 
 /** Expo Go redirect, or null for a standalone build, a dev client, or the web. */
-export function expoGoCheckoutUrl(facts: CheckoutLinkFacts): string | null {
+function expoGoCheckoutUrl(facts: CheckoutLinkFacts): string | null {
   if (facts.platform === 'web') return null
   const fromLink = experienceCheckout(facts.linkingUri) ?? experienceCheckout(facts.experienceUrl)
   if (fromLink) return fromLink

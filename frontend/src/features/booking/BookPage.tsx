@@ -1,9 +1,10 @@
 import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
-import { ApiError, errorMessage, isOfflineError } from '@/lib/api/client'
+import { ApiError, errorMessage } from '@/lib/api/client'
 import { admission } from '@/lib/admission'
-import { holdSeats } from '@/lib/booking'
+import { api } from '@/lib/api/endpoints'
+import { bookingRequest, contactProblems, partySize } from '../../../../shared/src/journey.ts'
 import { useSession } from '@/lib/auth'
 import { durationMinutes, formatMoney } from '@/lib/format'
 import { useMachine } from '@/lib/fsm'
@@ -12,52 +13,40 @@ import { useOnline, usePageTitle } from '@/lib/hooks'
 import { keys, useAddPassenger, useSavedPassengers, useSchedule, useSeatMap, useTraffic } from '@/lib/queries'
 import { stationLabel } from '@/lib/stations'
 import { PlusIcon, TrashIcon } from '@/components/icons'
-import { Alert, Button, Card, cx, Field, LoadingList, PageHeader, Panel, SectionTitle, Skeleton } from '@/components/ui'
+import {
+  Alert,
+  Button,
+  Card,
+  cx,
+  Field,
+  LoadingList,
+  PageHeader,
+  Panel,
+  SectionTitle,
+  Skeleton,
+} from '@/components/ui'
 import { JourneySummary, journeyFrom, segmentFare, Steps } from './JourneySummary'
-import { initialSelect, MAX_PASSENGERS, passengerProblems, selectMachine } from './machines'
+import {
+  holdFailure,
+  initialSelect,
+  MAX_PASSENGERS,
+  passengerProblems,
+  savedPassengerAction,
+  selectMachine,
+} from '../../../../shared/src/booking.ts'
 import { SeatLegend, SeatMap } from './SeatMap'
 import { WaitingRoom } from './WaitingRoom'
 import { SOLD_OUT_SENTENCE, segmentIsSoldOut } from '../../../../shared/src/soldOut.ts'
 
-function conflictSeats(message: string): string[] {
-  return [...message.matchAll(/'(\d+[A-Z])'/g)].map((m) => m[1])
-}
-
-function seatTakenMessage(error: ApiError): string {
-  if (error.code === 'seat_taken' && error.message) return error.message
-  return 'That seat was just taken. Please choose another seat.'
-}
-
-function contactProblems(email: string, phone: string): { email?: string; phone?: string } {
-  const problems: { email?: string; phone?: string } = {}
-  const trimmedEmail = email.trim()
-  if (trimmedEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail)) {
-    problems.email = 'Enter a valid email, or leave it blank'
-  }
-  const trimmedPhone = phone.trim()
-  if (trimmedPhone) {
-    const digits = trimmedPhone.replace(/\D/g, '')
-    if (!/^[0-9+().\-\s]+$/.test(trimmedPhone) || digits.length < 6 || trimmedPhone.length > 32) {
-      problems.phone = 'Enter a valid phone number, or leave it blank'
-    }
-  }
-  return problems
-}
-
-interface BookLeg {
-  scheduleId: number
-  trainCode: string
-  serviceDate: string
-  boardStationId: number
-  alightStationId: number
-  origin: string
-  destination: string
-  departAt: string | null
-  arriveAt: string | null
+interface BookLeg extends Journey {
   fare: number
 }
 
-function legFrom(schedule: NonNullable<ReturnType<typeof useSchedule>['data']>, board: number, alight: number): BookLeg | null {
+function legFrom(
+  schedule: NonNullable<ReturnType<typeof useSchedule>['data']>,
+  board: number,
+  alight: number,
+): BookLeg | null {
   const journey = journeyFrom(schedule, board, alight)
   if (!journey) return null
   return { ...journey, fare: segmentFare(schedule, board, alight) }
@@ -93,23 +82,13 @@ function tripFromLegs(legs: BookLeg[]): Journey {
   }
 }
 
-function initialPartyCount(raw: string | null): number {
-  if (!raw || !raw.trim()) return 1
-  const count = Number(raw)
-  return Number.isInteger(count) && count >= 1 && count <= MAX_PASSENGERS ? count : 1
-}
-
-function emptyPassengers(count: number): string[] {
-  return Array.from({ length: count }, () => '')
-}
-
 export function BookPage() {
   const { scheduleId } = useParams()
   const [params] = useSearchParams()
   const id = Number(scheduleId)
   const board = Number(params.get('board'))
   const alight = Number(params.get('alight'))
-  const initialPassengers = initialPartyCount(params.get('passengers'))
+  const initialPassengers = partySize(params.get('passengers')) ?? 1
   const schedule = useSchedule(id)
   const traffic = useTraffic()
   const [throughGate, setThroughGate] = useState(() => Boolean(admission.get()))
@@ -156,7 +135,7 @@ export function TransferBookPage() {
   const [params] = useSearchParams()
   const firstId = Number(params.get('l1'))
   const secondId = Number(params.get('l2'))
-  const initialPassengers = initialPartyCount(params.get('passengers'))
+  const initialPassengers = partySize(params.get('passengers')) ?? 1
   const first = useSchedule(firstId)
   const second = useSchedule(secondId)
   const traffic = useTraffic()
@@ -175,11 +154,14 @@ export function TransferBookPage() {
   const leg1 = first.data && legFrom(first.data, Number(params.get('b1')), Number(params.get('a1')))
   const leg2 = second.data && legFrom(second.data, Number(params.get('b2')), Number(params.get('a2')))
   if (!leg1 || !leg2) {
+    const scheduleError = first.error ?? second.error
     return (
       <>
         <PageHeader title="Book" back />
         <Alert kind="error" title="This journey could not be opened">
-          {first.error ? errorMessage(first.error) : second.error ? errorMessage(second.error) : 'One of the trains does not run between those stations.'}
+          {scheduleError
+            ? errorMessage(scheduleError)
+            : 'One of the trains does not run between those stations.'}
         </Alert>
       </>
     )
@@ -228,40 +210,21 @@ function Booking({
   const [showErrors, setShowErrors] = useState(false)
   const [inspected, setInspected] = useState<string | null>(null)
 
-  const [state, send] = useMachine(selectMachine, () => initialSelect(emptyPassengers(initialPassengers), twoLegs), {
+  const initial = () =>
+    initialSelect(
+      Array.from({ length: initialPassengers }, () => ''),
+      twoLegs,
+    )
+  const [state, send] = useMachine(selectMachine, initial, {
     holding: (ctx, send) => {
-      const nextTrain = legs[1]
-      const failedLeg = (message: string): 1 | 2 => (nextTrain && message.includes(nextTrain.trainCode) ? 2 : 1)
-      const body = nextTrain
-        ? {
-            passenger_names: ctx.passengers,
-            contact_email: contactEmail.trim() || null,
-            contact_phone: contactPhone.trim() || null,
-            legs: [
-              {
-                schedule_id: legs[0].scheduleId,
-                board_station_id: legs[0].boardStationId,
-                alight_station_id: legs[0].alightStationId,
-                seat_nos: ctx.seats,
-              },
-              {
-                schedule_id: nextTrain.scheduleId,
-                board_station_id: nextTrain.boardStationId,
-                alight_station_id: nextTrain.alightStationId,
-                seat_nos: ctx.seats2,
-              },
-            ],
-          }
-        : {
-            schedule_id: legs[0].scheduleId,
-            board_station_id: legs[0].boardStationId,
-            alight_station_id: legs[0].alightStationId,
-            seat_nos: ctx.seats,
-            passenger_names: ctx.passengers,
-            contact_email: contactEmail.trim() || null,
-            contact_phone: contactPhone.trim() || null,
-          }
-      holdSeats(body, ctx.idempotencyKey, queueMode)
+      const selections = legs.map((leg, index) => ({
+        ...leg,
+        seats: index === 0 ? ctx.seats : ctx.seats2,
+      }))
+      const body = bookingRequest(ctx.passengers, selections, { email: contactEmail, phone: contactPhone })
+
+      api
+        .createBooking(body, ctx.idempotencyKey, queueMode)
         .then(({ data, sentAt }) => send({ type: 'HOLD_OK', booking: data, sentAt }))
         .catch((error: unknown) => {
           if (error instanceof ApiError && error.status === 403 && /waiting room/i.test(error.message)) {
@@ -270,25 +233,17 @@ function Booking({
             send({ type: 'HOLD_FAILED', leg: twoLegs ? 2 : 1, message: errorMessage(error) })
             return
           }
-          const leg = error instanceof ApiError && error.status === 409 ? failedLeg(error.message) : twoLegs ? 2 : 1
-          if (error instanceof ApiError && (error.code === 'seat_taken' || error.status === 409)) {
-            send({
-              type: 'HOLD_FAILED',
-              leg,
-              message: error.code === 'seat_taken' ? seatTakenMessage(error) : 'Some seats were taken by someone else a moment ago. Please choose again.',
-              conflicts: error.seats.length > 0 ? error.seats : conflictSeats(error.message),
-            })
-          } else {
-            send({
-              type: 'HOLD_FAILED',
-              leg,
-              message: isOfflineError(error)
-                ? 'You are offline, so the seats could not be held. Nothing was booked.'
-                : errorMessage(error),
-            })
+          const failure = holdFailure(error, legs[1]?.trainCode)
+          // The website shows the detailed seat numbers or sold-out message above the map.
+          if (error instanceof ApiError && error.code === 'seat_taken' && error.message) {
+            failure.message = error.message
           }
+          send(failure)
+
           for (const held of legs) {
-            void qc.invalidateQueries({ queryKey: keys.seats(held.scheduleId, held.boardStationId, held.alightStationId) })
+            void qc.invalidateQueries({
+              queryKey: keys.seats(held.scheduleId, held.boardStationId, held.alightStationId),
+            })
           }
         })
     },
@@ -401,22 +356,14 @@ function Booking({
                 <SectionTitle id="saved-title">Saved passengers</SectionTitle>
                 <ul className="flex flex-wrap gap-2">
                   {saved.data.map((p) => {
-                    const added = context.passengers.some((n) => n.trim().toLowerCase() === p.name.toLowerCase())
+                    const { added, disabled, event } = savedPassengerAction(context.passengers, p.name)
                     return (
                       <li key={p.id}>
                         <button
                           type="button"
                           aria-pressed={added}
-                          disabled={!added && context.passengers.filter((n) => n.trim()).length >= MAX_PASSENGERS}
-                          onClick={() => {
-                            if (added) {
-                              const index = context.passengers.findIndex((n) => n.trim().toLowerCase() === p.name.toLowerCase())
-                              if (context.passengers.length > 1) send({ type: 'REMOVE_PASSENGER', index })
-                              else send({ type: 'SET_NAME', index, name: '' })
-                            } else {
-                              send({ type: 'ADD_PASSENGER', name: p.name })
-                            }
-                          }}
+                          disabled={disabled}
+                          onClick={() => send(event)}
                           className={
                             added
                               ? 'tap rounded-full bg-brand-700 px-4 font-medium text-white'
@@ -555,11 +502,14 @@ function Booking({
                       aria-current={current ? 'step' : undefined}
                       className={cx(
                         'rounded-lg px-3 py-2 ring-1 ring-inset',
-                        current ? 'bg-brand-50 text-brand-900 ring-brand-700' : 'text-slate-600 ring-slate-300',
+                        current
+                          ? 'bg-brand-50 text-brand-900 ring-brand-700'
+                          : 'text-slate-600 ring-slate-300',
                       )}
                     >
                       <span className="block text-xs">Train {i + 1}</span>
-                      <span className="font-semibold">{leg.trainCode}</span> {stationLabel(leg.origin)} → {stationLabel(leg.destination)}
+                      <span className="font-semibold">{leg.trainCode}</span> {stationLabel(leg.origin)} →{' '}
+                      {stationLabel(leg.destination)}
                     </li>
                   )
                 })}
@@ -581,7 +531,14 @@ function Booking({
                   <Skeleton className="mx-auto h-96 max-w-sm" />
                 </div>
               ) : seatMap.isError && !seatMap.data ? (
-                <Alert kind="error" action={<Button variant="secondary" onClick={() => seatMap.refetch()}>Try again</Button>}>
+                <Alert
+                  kind="error"
+                  action={
+                    <Button variant="secondary" onClick={() => seatMap.refetch()}>
+                      Try again
+                    </Button>
+                  }
+                >
                   {errorMessage(seatMap.error)}
                 </Alert>
               ) : (
@@ -613,7 +570,12 @@ function Booking({
         </div>
 
         {/* Below the desktop width its two boxes join the page flow, so the action bar can stay in view over the map. */}
-        <aside className={cx('lg:sticky lg:top-24 lg:block lg:space-y-4', editingPassengers ? 'hidden' : 'contents')}>
+        <aside
+          className={cx(
+            'lg:sticky lg:top-24 lg:block lg:space-y-4',
+            editingPassengers ? 'hidden' : 'contents',
+          )}
+        >
           <Card>
             <SectionTitle>Seat for each passenger</SectionTitle>
             <ol className="space-y-1">

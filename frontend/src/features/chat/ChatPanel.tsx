@@ -2,10 +2,10 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
 import { api } from '@/lib/api/endpoints'
-import type { ChatCard, ChatHold, ChatReply, ChatTurn } from '@/lib/api/types'
-import { ApiError, errorMessage } from '@/lib/api/client'
+import { chatHold, emptyChat, submitChat, type ChatAction } from '../../../../shared/src/chat.ts'
+import { chatCheckoutPath } from '../../../../shared/src/returnLink.ts'
 import { useSession } from '@/lib/auth'
-import { holdStore, parseServerInstant } from '@/lib/holds'
+import { holdStore } from '@/lib/holds'
 import { ChatIcon, XIcon } from '@/components/icons'
 import { Button, cx } from '@/components/ui'
 
@@ -23,11 +23,10 @@ export function ChatPanel({
   const navigate = useNavigate()
   const qc = useQueryClient()
   const setOpen = onOpenChange
-  const [draft, setDraft] = useState('')
-  const [messages, setMessages] = useState<ChatTurn[]>([])
-  const [card, setCard] = useState<ChatCard | null>(null)
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const [chat, setChat] = useState(emptyChat)
+  const { draft, messages, card, busy, error } = chat
+  const setDraft = (draft: string) => setChat((current) => ({ ...current, draft }))
+
   const inputRef = useRef<HTMLInputElement>(null)
   const bottomRef = useRef<HTMLDivElement>(null)
 
@@ -47,86 +46,32 @@ export function ChatPanel({
 
   if (!session) return null
 
-  const apply = async (reply: ChatReply) => {
-    const previous = card
-    setMessages((current) => [...current, { role: 'assistant', content: reply.reply }])
-    setCard(reply.card)
-    if (reply.hold?.hold_expires_at) rememberHold(session.userId, reply.hold)
-    const released = previous?.kind === 'cancel' && reply.booking_ref && !reply.hold ? reply.booking_ref : null
-    if (released) holdStore.remove(released)
-    const next = checkoutPath(reply)
-    if (reply.booking_ref || next) {
-      // The order list was loaded before this hold existed. Refresh it before
-      // opening checkout, or that page thinks the booking belongs to someone else.
-      await qc.invalidateQueries({ queryKey: ['bookings'] }).catch(() => undefined)
-    }
-    if (reply.hold || released) {
-      void qc.invalidateQueries({ queryKey: ['journeys'] })
-      void qc.invalidateQueries({ queryKey: ['seats'] })
-    }
-    if (next) {
-      setOpen(false)
-      navigate(next)
-    }
-  }
-
-  const send = async (text: string) => {
-    const trimmed = text.trim()
-    if (!trimmed || busy) return
-    const prior = messages
-    const next = [...prior, { role: 'user' as const, content: trimmed }]
-    setMessages(next)
-    setDraft('')
-    setBusy(true)
-    setError(null)
-    try {
-      await apply(await api.chat(next))
-    } catch (caught) {
-      setMessages(prior)
-      setDraft(trimmed)
-      setError(errorMessage(caught))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const confirm = async () => {
-    if (!card || busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      await apply(await api.confirmChat(card.action_id))
-    } catch (caught) {
-      if (caught instanceof ApiError && (caught.status === 404 || caught.status === 409)) {
-        setCard(null)
+  const respond = (action: ChatAction) =>
+    submitChat(api, action, chat, setChat, async (reply) => {
+      const hold = chatHold(session.userId, reply.hold)
+      if (hold) holdStore.add(hold)
+      const released = card?.kind === 'cancel' && reply.booking_ref && !reply.hold ? reply.booking_ref : null
+      if (released) holdStore.remove(released)
+      const next = chatCheckoutPath(reply)
+      if (reply.booking_ref || next) {
+        // The order list was loaded before this hold existed. Refresh it before
+        // opening checkout, or that page thinks the booking belongs to someone else.
+        await qc.invalidateQueries({ queryKey: ['bookings'] }).catch(() => undefined)
       }
-      setError(errorMessage(caught))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const decline = async () => {
-    if (!card || busy) return
-    setBusy(true)
-    setError(null)
-    try {
-      await apply(await api.declineChat(card.action_id))
-    } catch (caught) {
-      if (caught instanceof ApiError && (caught.status === 404 || caught.status === 409)) {
-        setCard(null)
+      if (reply.hold || released) {
+        void qc.invalidateQueries({ queryKey: ['journeys'] })
+        void qc.invalidateQueries({ queryKey: ['seats'] })
       }
-      setError(errorMessage(caught))
-    } finally {
-      setBusy(false)
-    }
-  }
+      if (next) {
+        setOpen(false)
+        navigate(next)
+      }
+    })
 
   const onSubmit = (event: FormEvent) => {
     event.preventDefault()
-    void send(draft)
+    void respond('send')
   }
-
 
   return (
     <>
@@ -163,7 +108,8 @@ export function ChatPanel({
           <div className="flex-1 space-y-3 overflow-y-auto bg-slate-50 px-4 py-4" aria-live="polite">
             {messages.length === 0 && (
               <p className="text-sm text-slate-600">
-                Ask for a train, a saved passenger, or to cancel an unpaid hold. I will check with you before holding or cancelling seats. Payment and account email stay outside this chat.
+                Ask for a train, a saved passenger, or to cancel an unpaid hold. I will check with you before
+                holding or cancelling seats. Payment and account email stay outside this chat.
               </p>
             )}
             {messages.map((message, index) => (
@@ -187,10 +133,10 @@ export function ChatPanel({
                   ))}
                 </ul>
                 <div className="mt-3 flex flex-wrap gap-2">
-                  <Button onClick={() => void confirm()} busy={busy}>
+                  <Button onClick={() => void respond('confirm')} busy={busy}>
                     {card.confirm_label}
                   </Button>
-                  <Button variant="secondary" onClick={() => void decline()} disabled={busy}>
+                  <Button variant="secondary" onClick={() => void respond('decline')} disabled={busy}>
                     {card.cancel_label}
                   </Button>
                 </div>
@@ -198,7 +144,10 @@ export function ChatPanel({
             )}
             {busy && <p className="text-sm text-slate-600">One moment…</p>}
             {error && (
-              <p role="alert" className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 ring-1 ring-red-300">
+              <p
+                role="alert"
+                className="rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 ring-1 ring-red-300"
+              >
                 {error}
               </p>
             )}
@@ -226,40 +175,6 @@ export function ChatPanel({
           </form>
         </section>
       )}
-
     </>
   )
-}
-
-/** Confirming a chat checkout opens this app's review page, never hosted Stripe. */
-function checkoutPath(reply: ChatReply): string | null {
-  const url = reply.checkout_url?.trim() ?? ''
-  const onSite = url.match(/^\/checkout\/(RL-[0-9A-F]+)\/?$/)
-  if (onSite) return `/checkout/${onSite[1]}`
-  const ref = reply.booking_ref?.trim() ?? ''
-  if (url && /^RL-[0-9A-F]+$/.test(ref)) return `/checkout/${ref}`
-  return null
-}
-
-function rememberHold(userId: number, hold: ChatHold) {
-  if (!hold.hold_expires_at) return
-  const expiresAt = parseServerInstant(hold.hold_expires_at)
-  if (Number.isNaN(expiresAt)) return
-  holdStore.add({
-    ref: hold.booking_ref,
-    userId,
-    expiresAt,
-    state: 'active',
-    journey: {
-      scheduleId: hold.schedule_id,
-      trainCode: hold.train_code,
-      serviceDate: hold.service_date.slice(0, 10),
-      boardStationId: hold.board_station_id,
-      alightStationId: hold.alight_station_id,
-      origin: hold.origin,
-      destination: hold.destination,
-      departAt: hold.depart_at,
-      arriveAt: hold.arrive_at,
-    },
-  })
 }

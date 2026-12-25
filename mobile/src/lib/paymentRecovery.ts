@@ -1,10 +1,10 @@
-/** Confirm and reconcile share one body. Neither call needs the webhook secret. */
+/** Decide whether to retry, reconcile or leave the order unchanged after checkout. */
 
 export type Failure = { offline: true } | { status: number; message: string }
 
-export type FailureKind = 'offline' | 'unavailable' | 'not_paid_yet' | 'refunded' | 'mismatch' | 'other'
+type FailureKind = 'offline' | 'unavailable' | 'not_paid_yet' | 'refunded' | 'mismatch' | 'other'
 
-export type SettleResult<T extends { status: string }> =
+type SettleResult<T extends { status: string }> =
   | { type: 'paid'; booking: T }
   | { type: 'cancel' }
   | { type: 'leave'; copy: string }
@@ -12,26 +12,7 @@ export type SettleResult<T extends { status: string }> =
 
 export type PaymentNote = { tone: 'ok' | 'warning' | 'error'; title: string; text: string }
 
-export function checkoutPath(ref: string, returnBase?: string): string {
-  const path = `/bookings/${encodeURIComponent(ref)}/checkout`
-  if (!returnBase) return path
-  const search = new URLSearchParams()
-  search.set('return_base', returnBase)
-  return `${path}?${search.toString()}`
-}
-
-export function confirmPath(ref: string): string {
-  return `/bookings/${encodeURIComponent(ref)}/confirm`
-}
-
-export function reconcilePath(ref: string): string {
-  return `/bookings/${encodeURIComponent(ref)}/reconcile`
-}
-
-/** `{}` reconciles by ref. A session id attaches that session only. */
-export function sessionBody(sessionId?: string | null): { session_id: string } | Record<string, never> {
-  return sessionId ? { session_id: sessionId } : {}
-}
+export { checkoutPath, confirmPath, reconcilePath, sessionBody } from '../../../shared/src/returnLink.ts'
 
 /**
  * A later call with no id must not wipe an id we already saved.

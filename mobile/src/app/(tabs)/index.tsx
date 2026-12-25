@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native'
 import { useRouter } from 'expo-router'
-import { addDays, formatDate, todayIso, type Station } from '@/lib/rail'
+import { addDays, formatDate, MAX_PASSENGERS, todayIso, ZERO_PASSENGER_MESSAGE, type Station } from '@/lib/rail'
 import { shownTravelDate, travelDateDraft } from '@/lib/travelDate'
 import { stationLabel } from '@/lib/stations'
 import { HoldBanner } from '@/components/HoldWatcher'
@@ -12,8 +12,6 @@ import { useFavourites, useStations } from '@/lib/queries'
 import { colors, space } from '@/lib/theme'
 
 const MIN_PASSENGER_COUNT = 0
-const MAX_PASSENGER_COUNT = 9
-const ZERO_PASSENGER_MESSAGE = 'Choose at least 1 passenger.'
 
 // The stored name is Hong Kong West Kowloon. Older labels, including
 // Hong Kong West Kowloon Station, still find HKW.
@@ -185,10 +183,10 @@ function PassengerField({ value, onChange }: { value: number; onChange: (count: 
                 <Pressable
                   accessibilityRole="button"
                   accessibilityLabel="More passengers"
-                  accessibilityState={{ disabled: value >= MAX_PASSENGER_COUNT }}
-                  disabled={value >= MAX_PASSENGER_COUNT}
-                  onPress={() => onChange(Math.min(MAX_PASSENGER_COUNT, value + 1))}
-                  style={[styles.step, value >= MAX_PASSENGER_COUNT && styles.stepOff]}
+                  accessibilityState={{ disabled: value >= MAX_PASSENGERS }}
+                  disabled={value >= MAX_PASSENGERS}
+                  onPress={() => onChange(Math.min(MAX_PASSENGERS, value + 1))}
+                  style={[styles.step, value >= MAX_PASSENGERS && styles.stepOff]}
                 >
                   <Text style={styles.stepText}>+</Text>
                 </Pressable>

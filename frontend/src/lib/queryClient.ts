@@ -30,7 +30,7 @@ indexedDB.deleteDatabase('raillink-wallet')
 
 const idb = createStore('raillink-cache', 'queries')
 
-export const persister = createAsyncStoragePersister({
+const persister = createAsyncStoragePersister({
   storage: {
     getItem: (key) => get<string>(key, idb).then((value) => value ?? null),
     setItem: (key, value) => set(key, value, idb),

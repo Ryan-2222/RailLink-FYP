@@ -1,4 +1,4 @@
-export interface StoredPass {
+interface StoredPass {
   token: string
   expiresAt: string | null
 }

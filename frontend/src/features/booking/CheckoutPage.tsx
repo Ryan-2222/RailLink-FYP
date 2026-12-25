@@ -17,7 +17,7 @@ import { Alert, Button, Card, LoadingList, PageHeader, SectionTitle } from '@/co
 import { CancelHoldButton } from './CancelHoldButton'
 import { HoldTimer } from './HoldTimer'
 import { JourneySummary, Steps } from './JourneySummary'
-import { checkoutMachine, initialCheckout } from './machines'
+import { checkoutMachine, initialCheckout } from '../../../../shared/src/booking.ts'
 
 export function CheckoutPage() {
   const { ref = '' } = useParams()

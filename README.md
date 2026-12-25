@@ -13,13 +13,12 @@ HKBU final-year project: a railway ticket booking system. A passenger searches a
 - Search and booking take 1 to 9 passengers. The website and the phone use a +/− stepper. Zero can appear in the stepper and is not sent.
 - `LLM_PROVIDER` defaults to `hkbu`. `openai` is the other choice. `fake` and any other name are rejected, and chat does not fall back to a keyword script.
 - The assistant replies in English only. Hold, checkout, and cancel cards are English, and confirmation is a short `yes` or the button. Station aliases such as `西九龍` still select Hong Kong West Kowloon.
-- There is no GitHub Actions workflow. The tests below run on the machine.
 - Hold and paid mail use `SMTP_*`. An empty `SMTP_HOST` skips sending and leaves the booking as it is.
 - The waiting room and the async booking queue stay off unless `WAITING_ROOM_ENABLED` or `ASYNC_BOOKING_ENABLED` is set. There is no admin switch. When the room is off, `POST /waiting-room/join` returns 400.
 
 Seat inventory is protected by a database row lock and a transaction. Checkout uses Stripe's sandbox (`sk_test_` keys only). Card-free test checkout is opt-in.
 
-A fresh clone needs Docker and a copy of the environment file. It does not need a machine-specific path. The setup steps for the source submission are in [docs/system-setup-guide.md](docs/system-setup-guide.md). The user's manual, systems manual, technical manual, short summary, and test cases are in the same `docs/` folder.
+A fresh installation from the source ZIP needs Docker and a copy of the example environment file. It does not need a machine-specific path. The setup steps for the source submission are in [docs/system-setup-guide.md](docs/system-setup-guide.md). The user's manual, systems manual, technical manual, short summary, and test cases are in the same `docs/` folder.
 
 ```bash
 cp .env.example .env
@@ -88,7 +87,9 @@ HKBU GenAI Public REST v1 and OpenAI use one client. It posts to `{base}/chat/co
 
 `HKBU_MODEL` and `OPENAI_MODEL` have to be an exact deployment id. For HKBU, copy it from `GET /api/v1/models` on the base URL. That call needs the bearer key. `GET /api/v1/health` does not. The id is case-sensitive. The default `gemini-3.8-flash` is a chat deployment that accepts tool calls. Other chat ids on that API are `gpt-6-luna`, `gpt-6.1-terra`, `gpt-6.1-sol`, `gemini-3.1-pro-preview`, `gpt-6-astra`, `grok-4.7`, `kimi-k3`, `glm-5.2`, `qwen3.8-max`, `qwen3.7-plus`, `deepseek-v4.1-flash`, and `deepSeek-V4-Pro-hkbu`. `text-embedding-3-large` and `text-embedding-3-small` are embeddings, not chat.
 
-The base URL is the API root, ending in `/v1`, not the `/chat/completions` path. Compose passes `.env` into the API container only. The web image does not get the key. The replica overlay `docker-compose.replicas.yml` does not read `.env`, so those processes use the default `hkbu` and chat fails until `HKBU_API_KEY` is set on them. Playwright starts its own API with `hkbu` unless `LLM_PROVIDER=openai` is already in the environment. The booking-chat browser test skips when `/chat` returns 503. A Compose stack that is already running uses the provider in `.env`.
+Set the provider’s base URL to the API root ending in `/v1`. The client adds `/chat/completions`. In the ordinary Compose stack, the API reads the provider credentials from `.env`. The website never needs them. The optional replica configuration supplies its own environment to `api-a` and `api-b`. To demonstrate live chat there, configure the same provider and key on both API services.
+
+The web tests run an isolated API against a local model stub. Their chat checks work without a live provider key.
 
 The website and the Compose nginx proxy allow 120 seconds for one `POST /chat` or `POST /chat/confirm`. Each model call is capped at 45 seconds. The API stops the tool loop after 100 seconds and answers with what it has, so a slow chain does not sit until the page gives up. A booking usually searches, then looks up the saved passenger and the seats, then prepares the hold card. If that budget runs out, the passenger can send the request again.
 
@@ -179,9 +180,11 @@ In Swagger: login → Authorize → `Bearer <access_token>`.
 6. `POST /bookings/{booking_ref}/checkout` opens the Stripe sandbox page. The return trip calls `POST /bookings/{booking_ref}/confirm`. The paid email is sent from confirm and from the webhook, once.
 7. `POST /bookings/{booking_ref}/cancel` releases an unpaid hold straight away. Calling it again after the hold has expired still succeeds. A paid, unused booking before departure is refunded in full through Stripe test mode. There is no partial refund. The orders page shows that amount before confirm.
 
-An admin uses `/admin/stations`, `/admin/trains`, `/admin/schedules`, `/admin/tickets`, and `/admin/audit`. A normal user receives 403. Check-in is `POST /admin/tickets/{ticket_id}/check-in`. `GET /admin/booking-events` lists the append-only log, filtered by `booking_ref` and `date`. A row is written in the same transaction when a booking is held, paid, cancelled, released by the hold sweeper, or checked in. The row is not updated afterwards. Repeating a request with the same Idempotency-Key does not write a second row.
+An administrator manages stations, trains, runs, tickets and audit records through the website. The `/admin/runs` page calls `/admin/schedules` and the `/admin/audit` page calls `/admin/booking-events`. These API operations return 403 for an ordinary passenger. Check-in is `POST /admin/tickets/{ticket_id}/check-in`. `GET /admin/booking-events` lists the append-only log, filtered by `booking_ref` and `date`. A row is written in the same transaction when a booking is held, paid, cancelled, released by the hold sweeper, or checked in. The row is not updated afterwards. Repeating a request with the same Idempotency-Key does not write a second row.
 
 ## Tests
+
+The automated unit, integration and browser tests were generated with AI. The project author also checked end-to-end journeys manually through the graphical interfaces. The [test guide](docs/test-cases.md) lists the scenarios, commands and expected results.
 
 Start Docker and use the test runner below. It creates fresh MySQL 8.4 and Redis 7 containers on random loopback ports and removes them on exit. The preview can keep running.
 
@@ -192,6 +195,8 @@ source .venv/bin/activate
 pip install -r requirements.txt
 python ../scripts/test-stack.py python -m pytest
 ```
+
+When running from an extracted ZIP, one packaging test skips because the development metadata it checks is absent. The application tests still run. The flash-sale browser scenario runs separately with both queue flags enabled.
 
 On Windows, activate with `.venv\Scripts\activate`.
 
@@ -260,6 +265,7 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 - A ticket includes its train code, date, departure, and arrival.
 - `/me/passengers`, `/me/favourites`, `/me/search-history`, and `/me/preferences` store the signed-in user's saved data.
 - A paid ticket carries `ticket_code`, an Ed25519 signature. `POST /admin/tickets/scan` checks the signature before it looks the ticket up.
+
 ## Layout
 
 | File | Role |
@@ -277,12 +283,13 @@ An unpaid (`reserved`) ticket older than `HOLD_MINUTES` (default 10) is cancelle
 | `backend/app/routers/admin.py` | Stations, trains, schedules, ticket list, and check-in |
 | `frontend/` | React client. Production image proxies `/api` to the API |
 | `mobile/` | Expo client for search, seats, holds, Stripe, tickets, and the gate |
-| `shared/` | Types and booking helpers used by the website and the phone |
+| `shared/` | Booking states, journey requests, queue and chat handling, and ticket rules used by both clients |
 
-Overlapping journeys are refused with 409 and this body:
+An overlapping seat request can produce the following HTTP 409 response.
 
 ```json
-{"detail": {"code": "seat_taken", "message": "Seat 01A was just taken. Please choose another seat.", "seats": ["01A"]}}```
+{"detail": {"code": "seat_taken", "message": "Seat 01A was just taken. Please choose another seat.", "seats": ["01A"]}}
+```
 
 `code` is always `seat_taken`. `message` is the sentence the website shows. If every seat on that part of the run is already held, the sentence says the journey is sold out. A transfer names the train in parentheses so the seat map for that leg reloads.
 

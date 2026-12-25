@@ -18,7 +18,7 @@ function subscribeVisibility(listener: () => void) {
   return () => document.removeEventListener('visibilitychange', listener)
 }
 
-export function TicketsPage() {
+export default function TicketsPage() {
   const { ticketId } = useParams()
   const session = useSession()
   const online = useOnline()

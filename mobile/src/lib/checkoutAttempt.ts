@@ -8,7 +8,7 @@ export type CheckoutAttempt = {
   sessionId: string | null
 }
 
-export type CheckoutPlan =
+type CheckoutPlan =
   | { type: 'reopen'; url: string; sessionId: string | null }
   | { type: 'create'; key: string }
 

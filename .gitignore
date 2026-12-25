@@ -21,6 +21,9 @@ backend/.idea/
 *.docx
 FYP-Guide.md
 SamplePastFYP/
+/First-Progress-Report.md
+/docs/reports/
+/docs/midpoint/
 
 # Tooling notes for coding agents. Not part of the project.
 AGENTS.md

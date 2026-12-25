@@ -5,7 +5,7 @@ import { buildLayout, describeSeat } from './seatLayout'
 
 type Placed = PlacedSeat
 
-export interface SeatMapProps {
+interface SeatMapProps {
   seats: Seat[]
   selected: string[]
   conflicts?: string[]

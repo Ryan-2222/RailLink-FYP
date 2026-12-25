@@ -2,11 +2,11 @@ from datetime import date as date_type, datetime, time, timedelta
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Query as OrmQuery, Session, joinedload
 
 from app.audit import CHECKED_IN, record_booking_event, seats_phrase
 from app.db import get_db
-from app.deps import require_admin
+from app.deps import load_schedule, require_admin
 from app.models import BookingEvent, Schedule, ScheduleStop, Station, Ticket, Train, User
 from app.schemas import (
     AdminTicketOut,
@@ -26,21 +26,6 @@ from app.serializers import schedule_out, ticket_out
 from app.ticketsign import open_ticket_code
 
 router = APIRouter(prefix="/admin", tags=["admin"])
-
-
-def _load_schedule(db: Session, schedule_id: int) -> Schedule:
-    schedule = (
-        db.query(Schedule)
-        .options(
-            joinedload(Schedule.train),
-            joinedload(Schedule.stops).joinedload(ScheduleStop.station),
-        )
-        .filter(Schedule.id == schedule_id)
-        .first()
-    )
-    if schedule is None:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Schedule not found")
-    return schedule
 
 
 def _validate_stops(db: Session, stops: list[ScheduleStopIn]) -> None:
@@ -286,7 +271,7 @@ def create_schedule(
     _apply_stops(schedule, body.stops)
     db.add(schedule)
     db.commit()
-    return schedule_out(_load_schedule(db, schedule.id))
+    return schedule_out(load_schedule(db, schedule.id))
 
 
 @router.put("/schedules/{schedule_id}", response_model=ScheduleOut)
@@ -328,7 +313,7 @@ def update_schedule(
     _apply_stops(schedule, body.stops)
     db.commit()
     invalidate_schedules([schedule_id])
-    return schedule_out(_load_schedule(db, schedule_id))
+    return schedule_out(load_schedule(db, schedule_id))
 
 
 @router.delete("/schedules/{schedule_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -347,12 +332,8 @@ def delete_schedule(
     invalidate_schedules([schedule_id])
 
 
-@router.get("/tickets", response_model=list[AdminTicketOut])
-def list_tickets(
-    db: Session = Depends(get_db),
-    _: User = Depends(require_admin),
-) -> list[AdminTicketOut]:
-    rows = (
+def _admin_tickets(db: Session) -> OrmQuery[Ticket]:
+    return (
         db.query(Ticket)
         .options(
             joinedload(Ticket.user),
@@ -360,18 +341,21 @@ def list_tickets(
             joinedload(Ticket.board_stop).joinedload(ScheduleStop.station),
             joinedload(Ticket.alight_stop).joinedload(ScheduleStop.station),
         )
-        .order_by(Ticket.id.desc())
-        .all()
     )
-    return [
-        AdminTicketOut(
-            **ticket_out(t).model_dump(),
-            user_id=t.user_id,
-            user_email=t.user.email,
-            created_at=t.created_at,
-        )
-        for t in rows
-    ]
+
+
+def _locked_ticket(db: Session, ticket_id: int) -> Ticket | None:
+    """Lock before reading the status so a second gate or a refund waits for this decision."""
+    return _admin_tickets(db).filter(Ticket.id == ticket_id).with_for_update().first()
+
+
+@router.get("/tickets", response_model=list[AdminTicketOut])
+def list_tickets(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_admin),
+) -> list[AdminTicketOut]:
+    rows = _admin_tickets(db).order_by(Ticket.id.desc()).all()
+    return [_admin_ticket(ticket) for ticket in rows]
 
 
 @router.get("/booking-events", response_model=list[BookingEventOut])
@@ -418,30 +402,18 @@ def check_in_ticket(
     db: Session = Depends(get_db),
     admin: User = Depends(require_admin),
 ) -> AdminTicketOut:
-    ticket = (
-        db.query(Ticket)
-        .options(
-            joinedload(Ticket.user),
-            joinedload(Ticket.schedule).joinedload(Schedule.train),
-            joinedload(Ticket.board_stop).joinedload(ScheduleStop.station),
-            joinedload(Ticket.alight_stop).joinedload(ScheduleStop.station),
-        )
-        .filter(Ticket.id == ticket_id)
-        .with_for_update()
-        .first()
-    )
+    ticket = _locked_ticket(db, ticket_id)
     if ticket is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Ticket not found")
-    if ticket.status == "used":
-        return AdminTicketOut(
-            **ticket_out(ticket).model_dump(),
-            user_id=ticket.user_id,
-            user_email=ticket.user.email,
-            created_at=ticket.created_at,
-        )
-    if ticket.status != "paid":
-        raise HTTPException(status.HTTP_409_CONFLICT, "Only paid tickets can be checked in")
+    if ticket.status != "used":
+        _admit(db, ticket, admin, "Only paid tickets can be checked in")
+    return _admin_ticket(ticket)
 
+
+def _admit(db: Session, ticket: Ticket, admin: User, conflict: str) -> None:
+    """Record first entry while the ticket is locked by the caller."""
+    if ticket.status != "paid":
+        raise HTTPException(status.HTTP_409_CONFLICT, conflict)
     ticket.status = "used"
     record_booking_event(
         db,
@@ -452,7 +424,6 @@ def check_in_ticket(
     )
     db.commit()
     db.refresh(ticket)
-    return _admin_ticket(ticket)
 
 
 def _admin_ticket(ticket: Ticket) -> AdminTicketOut:
@@ -472,18 +443,7 @@ def scan_ticket(
 ) -> ScanOut:
     """Check the signature before looking the ticket up, then mark a genuine code used once."""
     booking_ref, ticket_id, train_code, service_date, seat_no = open_ticket_code(body.code)
-    ticket = (
-        db.query(Ticket)
-        .options(
-            joinedload(Ticket.user),
-            joinedload(Ticket.schedule).joinedload(Schedule.train),
-            joinedload(Ticket.board_stop).joinedload(ScheduleStop.station),
-            joinedload(Ticket.alight_stop).joinedload(ScheduleStop.station),
-        )
-        .filter(Ticket.id == ticket_id)
-        .with_for_update()
-        .first()
-    )
+    ticket = _locked_ticket(db, ticket_id)
     if ticket is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "No ticket matches this code")
 
@@ -497,17 +457,5 @@ def scan_ticket(
         raise HTTPException(status.HTTP_409_CONFLICT, "This code does not match the ticket on record")
     if ticket.status == "used":
         return ScanOut(result="already_used", ticket=_admin_ticket(ticket))
-    if ticket.status != "paid":
-        raise HTTPException(status.HTTP_409_CONFLICT, "This ticket has not been paid")
-
-    ticket.status = "used"
-    record_booking_event(
-        db,
-        booking_ref=ticket.booking_ref,
-        event=CHECKED_IN,
-        detail=f"Checked in {seats_phrase([ticket.seat_no])}",
-        actor_user_id=admin.id,
-    )
-    db.commit()
-    db.refresh(ticket)
+    _admit(db, ticket, admin, "This ticket has not been paid")
     return ScanOut(result="admitted", ticket=_admin_ticket(ticket))

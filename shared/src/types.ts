@@ -14,7 +14,7 @@ export interface User {
   is_admin: boolean
 }
 
-export interface Segment {
+export interface JourneyLeg {
   schedule_id: number
   train_code: string
   service_date: string
@@ -26,10 +26,25 @@ export interface Segment {
   arrive_at: string | null
   fare: Money
   path: string
-  remaining_seats: number | null
+  remaining_seats: number
 }
 
-export interface ScheduleStop {
+/** A direct train, or two trains that meet at one station. */
+export interface JourneyOffer {
+  changes: number
+  service_date: string
+  origin: string
+  destination: string
+  depart_at: string | null
+  arrive_at: string | null
+  duration_minutes: number
+  fare: Money
+  interchange: string | null
+  wait_minutes: number | null
+  legs: JourneyLeg[]
+}
+
+interface ScheduleStop {
   id: number
   seq: number
   station_id: number
@@ -67,7 +82,7 @@ export interface SeatMap {
   seats: Seat[]
 }
 
-export type TicketStatus = 'reserved' | 'paid' | 'cancelled' | 'used'
+type TicketStatus = 'reserved' | 'paid' | 'cancelled' | 'used'
 
 export interface Ticket {
   id: number
@@ -106,13 +121,19 @@ export interface Booking {
   refund_unavailable_reason?: string | null
 }
 
-export interface BookingIn {
+interface BookingLegIn {
   schedule_id: number
   board_station_id: number
   alight_station_id: number
   seat_nos: string[]
-  passenger_names: string[]
 }
+
+/** One passenger list covers either a direct train or both legs of a transfer. */
+export type BookingIn = {
+  passenger_names: string[]
+  contact_email?: string | null
+  contact_phone?: string | null
+} & (BookingLegIn | { legs: BookingLegIn[] })
 
 export interface Train {
   id: number
@@ -143,4 +164,75 @@ export interface AdminTicket extends Ticket {
 export interface ScanResult {
   result: 'admitted' | 'already_used'
   ticket: AdminTicket
+}
+
+export interface Traffic {
+  search_cache: boolean
+  async_booking: boolean
+  waiting_room: boolean
+  waiting_room_max_active: number
+  waiting_room_fail_open: boolean
+  redis_ok: boolean
+}
+
+export interface WaitingRoomStatus {
+  admitted: boolean
+  position: number | null
+  ahead: number | null
+  token: string | null
+  expires_at: string | null
+  bypass: boolean
+}
+
+export interface QueuedBooking<T = Booking> {
+  mode: 'queued' | 'sync'
+  job_id: string | null
+  status: string
+  booking: T | null
+  detail: string | null
+}
+
+export interface BookingJob<T = Booking> {
+  job_id: string
+  status: string
+  booking: T | null
+  detail: string | null
+  http_status: number | null
+}
+
+export interface ChatTurn {
+  role: 'user' | 'assistant'
+  content: string
+}
+
+export interface ChatCard {
+  action_id: string
+  kind: 'hold' | 'checkout' | 'cancel'
+  title: string
+  lines: string[]
+  confirm_label: string
+  cancel_label: string
+}
+
+/** What the hold banner needs after the assistant holds seats. */
+export interface ChatHold {
+  booking_ref: string
+  hold_expires_at: string | null
+  schedule_id: number
+  train_code: string
+  service_date: string
+  board_station_id: number
+  alight_station_id: number
+  origin: string
+  destination: string
+  depart_at: string | null
+  arrive_at: string | null
+}
+
+export interface ChatReply {
+  reply: string
+  card: ChatCard | null
+  checkout_url: string | null
+  booking_ref: string | null
+  hold: ChatHold | null
 }

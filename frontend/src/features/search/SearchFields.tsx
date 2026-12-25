@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
+import { MAX_PASSENGERS } from '../../../../shared/src/journey.ts'
 import type { Station } from '@/lib/api/types'
 import { stationLabel, stationSearchTerms } from '@/lib/stations'
 import { SwapIcon } from '@/components/icons'
@@ -10,18 +11,14 @@ function shownName(station: Station | undefined): string {
   return station ? stationLabel(station.name) : ''
 }
 
-function stationAliases(station: Station): string[] {
-  return stationSearchTerms(station)
-}
-
 function stationMatches(station: Station, query: string): boolean {
-  return stationAliases(station).some((part) => part.toLowerCase().includes(query))
+  return stationSearchTerms(station).some((part) => part.toLowerCase().includes(query))
 }
 
 function stationExact(station: Station, typed: string): boolean {
   const needle = typed.trim().toLowerCase()
   if (!needle) return false
-  return stationAliases(station).some((part) => part.toLowerCase() === needle)
+  return stationSearchTerms(station).some((part) => part.toLowerCase() === needle)
 }
 
 export function stationName(stations: Station[], code: string) {
@@ -32,7 +29,7 @@ export function stationName(stations: Station[], code: string) {
 const control =
   'tap block w-full rounded-lg border border-slate-500 bg-white px-3 py-2.5 text-lg font-semibold text-slate-900'
 
-export function StationSelect({
+function StationSelect({
   label,
   value,
   stations,
@@ -188,14 +185,7 @@ export function StationPair({
   )
 }
 
-/** The stepper can show 0. A search or a booking still needs 1 to 9. */
-export const PARTY_MAX = 9
-export const ZERO_PASSENGER_MESSAGE = 'Choose at least 1 passenger.'
-
-export function searchParty(count: number): number | null {
-  if (!Number.isInteger(count) || count < 1 || count > PARTY_MAX) return null
-  return count
-}
+export { partySize as searchParty, ZERO_PASSENGER_MESSAGE } from '../../../../shared/src/journey.ts'
 
 function passengerSummary(count: number): string {
   return count === 1 ? '1 passenger' : `${count} passengers`
@@ -237,7 +227,7 @@ export function PassengerCount({
   }, [open])
 
   const setCount = (next: number) => {
-    onChange(Math.min(PARTY_MAX, Math.max(0, next)))
+    onChange(Math.min(MAX_PASSENGERS, Math.max(0, next)))
   }
 
   return (
@@ -290,7 +280,7 @@ export function PassengerCount({
             <button
               type="button"
               aria-label="More passengers"
-              disabled={value >= PARTY_MAX}
+              disabled={value >= MAX_PASSENGERS}
               onClick={() => setCount(value + 1)}
               className="inline-flex size-11 items-center justify-center rounded-lg border border-slate-500 text-xl leading-none font-semibold text-slate-900 hover:bg-slate-50 disabled:cursor-not-allowed disabled:border-slate-300 disabled:text-slate-400"
             >

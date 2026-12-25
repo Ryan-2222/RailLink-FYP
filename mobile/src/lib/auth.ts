@@ -3,8 +3,6 @@ import { activeSession, decodeSession, watchExpiry, type Session } from '../../.
 import { queryClient } from './queryClient'
 import { deleteSecret, getSecret, plain, setSecret } from './storage'
 
-export type { Session }
-
 const TOKEN_KEY = 'raillink.token'
 type Listener = () => void
 

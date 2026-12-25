@@ -2,8 +2,6 @@ import { useSyncExternalStore } from 'react'
 import { activeSession, decodeSession, watchExpiry, type Session } from '../../../shared/src/session.ts'
 import { admission } from './admission'
 
-export type { Session }
-
 const TOKEN_KEY = 'raillink.token'
 localStorage.removeItem('raillink.walletOwner')
 

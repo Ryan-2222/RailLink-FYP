@@ -8,11 +8,11 @@ import { ResultsPage } from './features/search/ResultsPage'
 import { LoginPage, RegisterPage } from './features/auth/AuthPages'
 import { BookPage, TransferBookPage } from './features/booking/BookPage'
 import { CheckoutPage } from './features/booking/CheckoutPage'
-import { TicketsPage } from './features/tickets/TicketsPages'
 import { OrdersPage } from './features/orders/OrdersPage'
 import { AccountPage } from './features/account/AccountPage'
 import { NotFoundPage } from './features/NotFoundPage'
 
+const TicketsPage = lazy(() => import('./features/tickets/TicketsPages'))
 const AdminRoutes = lazy(() => import('./features/admin/AdminRoutes'))
 const SeatMapPreview = import.meta.env.DEV ? lazy(() => import('./features/booking/SeatMapPreview')) : null
 
@@ -65,7 +65,7 @@ export const router = createBrowserRouter([
         path: 'tickets/:ticketId?',
         element: (
           <RequireAuth>
-            <TicketsPage />
+            {lazyPage(<TicketsPage />)}
           </RequireAuth>
         ),
       },

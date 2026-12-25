@@ -71,14 +71,14 @@ blocks on a phone.
 
 | Requirement | Code |
 |---|---|
-| FSM and one-way data flow (double tap safe) | `src/lib/fsm.ts`, `src/features/booking/machines.ts` |
-| Hold timer synced to the server clock | `src/lib/serverClock.ts`, `src/lib/holds.ts`, `src/features/booking/HoldTimer.tsx`, `HoldWatcher.tsx` |
-| SVG seat map (viewBox, 2+2 / 2+3 / 2+1, business gold) | `src/features/booking/SeatMap.tsx`, `seatLayout.ts` |
-| TanStack Query cache persisted to IndexedDB | `src/lib/queryClient.ts`, `src/lib/queries.ts` |
+| FSM and one-way data flow (double tap safe) | `src/lib/fsm.ts`, `../shared/src/booking.ts` |
+| Hold timer synced to the server clock | `src/lib/serverClock.ts`, `src/lib/holds.ts`, `src/features/booking/HoldTimer.tsx`, `src/features/booking/HoldWatcher.tsx` |
+| SVG seat map (viewBox, 2+2 / 2+3 / 2+1, business gold) | `src/features/booking/SeatMap.tsx`, `src/features/booking/seatLayout.ts` |
+| Selected queries persisted to IndexedDB, excluding tickets | `src/lib/queryClient.ts`, `src/lib/queries.ts` |
 | Optimistic favourites / station swap with rollback | `useOptimistic` in `src/lib/queries.ts` |
-| Online QR tickets | `src/features/tickets/`, `../shared/src/tickets.ts` |
+| Online QR tickets | `src/features/tickets/TicketsPages.tsx`, `../shared/src/tickets.ts` |
 | Offline app shell | `VitePWA` in `vite.config.ts` |
-| WCAG 2.1 AA | semantic HTML, native `<dialog>`, focus management in `AppShell.tsx`, tokens in `src/styles.css` |
+| Keyboard and screen reader support | semantic HTML, native `<dialog>`, focus management in `AppShell.tsx`, tokens in `src/styles.css` |
 
 Developer-only pages (dev server only): `/dev/seat-map` previews all seat
 layouts, and Account → Developer can make saves fail to show the rollback.
